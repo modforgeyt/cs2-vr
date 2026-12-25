@@ -7,3 +7,13 @@ change made here.
 
 - Removed: the upstream release and weekly build workflows, and the agent skills that
   download upstream releases.
+- Moved onto HLAE 2.194.0, made for the CS2 build of December 2026.
+- SteamVR and the Valve Index, with vibration. Touch controllers still have bindings.
+- New aiming: the hand is filtered, the game's delay is accounted for, and recoil is shown
+  on the gun and never compensated.
+- The gun is drawn at the hand. New button layout for playing. Swung grenades. A flat scope.
+- A menu in VR for graphics, the gun and playing, and an fps counter with frame timing.
+- The starter program picks SteamVR, asks for a mode and a map, joins private servers and
+  refuses VAC-protected ones, and keeps its CS2 settings apart from the normal ones.
+- The original README is in `docs/upstream`; its controller pictures were removed because the
+  buttons are different.

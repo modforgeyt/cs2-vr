@@ -152,6 +152,8 @@ jobs:
           }
           Copy-Item advancedfx/resources/resources/hexfont.tga "$stage/resources/"
           Copy-Item advancedfx/LICENSE "$stage/LICENSE-advancedfx.txt"
+          New-Item -ItemType Directory -Force "$stage/LICENSES/advancedfx" | Out-Null
+          Copy-Item advancedfx/misc/THIRDPARTY.yml "$stage/LICENSES/advancedfx/"
           mod/scripts/stage-release.ps1 -HookTree stage/hook -Launcher mod/build/launcher/Release/cs2vr.exe -Version (Get-Content mod/VERSION) -Out "$env:GITHUB_WORKSPACE/out"
 
       # What Windows will be asked to load, so a missing DLL is found here and not in a

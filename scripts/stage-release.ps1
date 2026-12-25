@@ -119,7 +119,7 @@ if (Test-Path $images) {
 
 # NOTICE is not optional decoration: Apache 2.0 section 4(d) requires it to travel with
 # every distribution, and a zip is a distribution.
-foreach ($doc in @('README.md', 'LICENSE', 'NOTICE', 'THIRD-PARTY.md')) {
+foreach ($doc in @('README.md', 'CHANGES.md', 'LICENSE', 'NOTICE', 'THIRD-PARTY.md')) {
     $p = Join-Path $repo $doc
     if (Test-Path $p) {
         Copy-Item $p $stage -Force
@@ -134,7 +134,7 @@ foreach ($doc in @('README.md', 'LICENSE', 'NOTICE', 'THIRD-PARTY.md')) {
 }
 
 Set-Content -Path (Join-Path $stage 'VERSION.txt') -Encoding utf8 -Value @(
-    "cs2-vr-spectator $Version",
+    "cs2vr $Version",
     "made for CS2 build (ClientVersion) $Cs2Build",
     "https://github.com/vr-meta/cs2-vr-spectator"
 )

@@ -10,8 +10,11 @@ int g_HandAtSlot = AfxVrBody::kSlotNone;     // what the right hand is reaching 
 bool g_HandAtPouch = false;                  // and whether the left one is at the magazines
 bool g_RightTaken = false, g_LeftTaken = false;     // this squeeze was for the belt or the gun
 bool g_PrevRightSqueeze = false, g_PrevLeftSqueeze = false;
-bool g_TriggerLocked = false;                // the trigger has to come up before it counts again
+// A button that was held back has to come up once before it counts again.
+struct HeldBack { bool locked = false, was = false; };
+HeldBack g_TriggerBack, g_OtherFireBack;
 double g_LeftSeenAt = -100.0;
+const double kLeftGoneSeconds = 2.0;
 bool g_ShotNow = false;                      // set by FeelTheGame, for a bolt worked by hand
 
 // The line of words over a slot or the gun.
@@ -33,11 +36,15 @@ bool BeltWorks() {
     return g_Settings.belt && g_Facts.valid && g_Facts.alive && g_Facts.carriedCount > 0 && g_AimMethod == kAimHand;
 }
 
+// Not seen by the base stations for a while. A controller that is switched off or flat can go
+// on being reported where it was last, and a gun must not wait for it.
+bool LeftHandGone() { return NowSeconds() - g_LeftSeenAt > kLeftGoneSeconds; }
+
 // Without a left hand to do it, or a gun the mod knows, the button reloads as it always did.
 bool HandReloadWorks() {
     const AfxVrBody::Gun * gun = GunInHand();
     return g_Settings.handReload && gun && AfxVrBody::kFeedNone != gun->feed && g_Facts.clip >= 0
-        && g_AimMethod == kAimHand && NowSeconds() - g_LeftSeenAt < 1.0;
+        && g_AimMethod == kAimHand && !LeftHandGone();
 }
 
 void SayOnce(const char * text, double seconds = 1.6) {
@@ -76,8 +83,8 @@ void LetFall(const XrVector3f & at, const XrQuaternionf & turn, const AfxVrBody:
 void StopBody() {
     g_RightTaken = g_LeftTaken = false;
     g_PrevRightSqueeze = g_PrevLeftSqueeze = false;
-    g_TriggerLocked = true;
-    g_Reload.inHand = g_Reload.gripping = g_Reload.pulling = false;
+    g_TriggerBack.locked = g_OtherFireBack.locked = true;
+    g_Reload.LetGo();
     g_HandAtSlot = AfxVrBody::kSlotNone;
     g_HandAtPouch = false;
 }
@@ -87,7 +94,7 @@ void StopBody() {
 void HandsOnBody(float dt, bool eject) {
     using namespace AfxVrBody;
     const double now = NowSeconds();
-    if (g_HandValid[0]) g_LeftSeenAt = now;
+    if (g_HandValid[0] && g_LeftTracked) g_LeftSeenAt = now;
 
     static bool wasAlive = false;
     const bool alive = g_Facts.valid && g_Facts.alive;
@@ -143,6 +150,12 @@ void HandsOnBody(float dt, bool eject) {
         if (!left) g_LeftTaken = false;
         g_PrevLeftSqueeze = left;
         g_HandAtPouch = false;
+        const bool over = !g_Settings.handReload || LeftHandGone();
+        if (over ? g_Reload.GiveUp() : g_Reload.LetGo()) LetFall(g_HandPose[0].position, g_HandPose[0].orientation, nullptr);
+        static bool toldGone = false;
+        const bool gone = g_Settings.handReload && LeftHandGone() && GunInHand() && kFeedNone != GunInHand()->feed;
+        if (gone && !toldGone) SayOnce("No left controller: click the right stick to reload", 4.0);
+        toldGone = gone;
         if (eject) QueueKeyTap('R');
         g_ShotNow = false;
         return;
@@ -204,18 +217,17 @@ void HandsOnBody(float dt, bool eject) {
     }
 }
 
-// Whether the trigger may reach the game. A pull that may not says why.
-bool TriggerAllowed(bool trigger) {
+// Whether a button that fires may reach the game. A pull that may not says why.
+bool FireAllowed(bool pressed, HeldBack & button) {
     const bool may = !HandReloadWorks() || g_Reload.CanFire();
-    static bool was = false;
     if (!may) {
-        g_TriggerLocked = true;
-        if (trigger && !was) Buzz(1, 0.25f, 12.0f);
-    } else if (!trigger) {
-        g_TriggerLocked = false;
+        button.locked = true;
+        if (pressed && !button.was) Buzz(1, 0.25f, 12.0f);
+    } else if (!pressed) {
+        button.locked = false;
     }
-    was = trigger;
-    return trigger && may && !g_TriggerLocked;
+    button.was = pressed;
+    return pressed && may && !button.locked;
 }
 
 // --- drawing it -------------------------------------------------------------------------
@@ -470,9 +482,10 @@ void TellTheServer(const char * level) {
     // The mark is only true while the headset has the picture.
     static bool marked = false;
     const bool inVr = g_SessionRunning && (XR_SESSION_STATE_FOCUSED == g_State || XR_SESSION_STATE_VISIBLE == g_State);
-    if (marked && level[0] && inVr != g_MarkedInVr) {
-        g_MarkedInVr = inVr;
-        QueueCommand(inVr ? "setinfo cs2vr 1" : "setinfo cs2vr 0");
+    const bool say = inVr && g_Settings.vrTag;
+    if (marked && level[0] && say != g_MarkedInVr) {
+        g_MarkedInVr = say;
+        QueueCommand(say ? "setinfo cs2vr 1" : "setinfo cs2vr 0");
     }
     static std::string told;
     static double dueAt = 0.0;

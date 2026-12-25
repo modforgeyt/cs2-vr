@@ -713,6 +713,10 @@ inline ModeResult DecideMode(const ModeInputs & in) {
 // again at 12:18:21, all within one demo. That flapping is what made the level-read intolerable
 // and it is no reason to raise anything.
 inline bool NextSheetOverride(bool current, bool cursorNow, bool cursorWas, int mode) {
+    // Back in CS2's own menu, or with no headset at all, the switch goes back to where a map
+    // starts with it. Left up from the last map - by Escape, and "leave the match" - it would
+    // lie over the next one and keep the controllers from the game, with no edge to lower it.
+    if (kVrModeMenu == mode || kVrModeIdle == mode) return false;
     if (kVrModePlay != mode) return current;
     if (cursorNow && !cursorWas) return true;    // a modal just opened
     if (!cursorNow && cursorWas) return false;   // and now it has gone

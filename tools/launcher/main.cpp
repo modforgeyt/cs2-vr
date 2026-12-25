@@ -487,7 +487,8 @@ void FollowLog(const std::string & path, HANDLE process, int seconds) {
             size_t at = line.find("AFXVR:");
             if (std::string::npos == at) continue;
             while (!line.empty() && '\r' == line.back()) line.pop_back();
-            Say("  ", line.substr(at));
+            line = PlainLine(line.substr(at));
+            Say("  ", line);
             if (std::string::npos != line.find("submitting frames to the headset")) done = true;
             if (std::string::npos != line.find("showing the menu")) done = true;
         }
@@ -976,7 +977,10 @@ int wmain(int argc, wchar_t ** argv) {
         }
         Say("", std::string(mode.title) + " on " + args.options.map + ", filled up to " + std::to_string(players) + " players with bots");
     }
-    WriteTextFile(startMark, "");
+    // With SteamVR not up yet, a start that never reaches the headset says nothing about the
+    // graphics settings.
+    if (machine.steamVrRunning) WriteTextFile(startMark, "");
+    else DeleteFileW(Widen(startMark).c_str());
 
     // A fresh log, so what is read back afterwards belongs to this launch.
     DeleteFileW(Widen(cs2.consoleLog).c_str());
@@ -1010,6 +1014,7 @@ int wmain(int argc, wchar_t ** argv) {
                         CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT | CREATE_NEW_PROCESS_GROUP | DETACHED_PROCESS,
                         environment.data(), Widen(cs2.workingDir).c_str(), &startup, &child)) {
         Say("STOP  ", "Could not start cs2.exe: " + LastErrorText(GetLastError()));
+        DeleteFileW(Widen(startMark).c_str());
         return 1;
     }
 
@@ -1028,6 +1033,7 @@ int wmain(int argc, wchar_t ** argv) {
         CloseHandle(child.hThread);
         CloseHandle(child.hProcess);
         Say("STOP  ", "The hook did not go in: " + why);
+        DeleteFileW(Widen(startMark).c_str());     // not the graphics settings' doing
         return 1;
     }
 

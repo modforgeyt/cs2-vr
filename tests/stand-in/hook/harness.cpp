@@ -52,7 +52,8 @@ static float camYaw = 40, camPitch = 0, kickPitch = 0; static std::deque<std::pa
 static int leftDown, leftUp, rightDown, rightUp, wheel; static std::vector<std::pair<int,bool>> keys; static bool cursorShowing;
 UINT MockSendInput(UINT n, LPINPUT in, int) { int dx=0,dy=0; for (UINT i=0;i<n;i++) { if (in[i].type==INPUT_MOUSE) { DWORD f=in[i].mi.dwFlags; if ((f&MOUSEEVENTF_MOVE)&&!(f&MOUSEEVENTF_ABSOLUTE)) { dx+=in[i].mi.dx; dy+=in[i].mi.dy; } if (f&MOUSEEVENTF_LEFTDOWN) leftDown++; if (f&MOUSEEVENTF_LEFTUP) leftUp++; if (f&MOUSEEVENTF_RIGHTDOWN) rightDown++; if (f&MOUSEEVENTF_RIGHTUP) rightUp++; if (f&MOUSEEVENTF_WHEEL) wheel += (int)in[i].mi.mouseData; } else keys.push_back({in[i].ki.wVk?in[i].ki.wVk:-(int)in[i].ki.wScan, !(in[i].ki.dwFlags&KEYEVENTF_KEYUP)}); }
  if (flight.empty()) flight.push_back({0,0}); flight.back().first+=dx; flight.back().second+=dy; return n; }
-HWND MockForeground() { return wnd; }
+static bool g_front = true;
+HWND MockForeground() { return g_front ? wnd : NULL; }
 BOOL MockCursorInfo(PCURSORINFO p) { p->flags = cursorShowing ? CURSOR_SHOWING : 0; return TRUE; }
 // ---- the pretend runtime
 static double T = 1.0; static const double DT = 1.0/90;
@@ -71,10 +72,14 @@ static std::map<std::string,float> val; // input path -> value
 static std::map<std::string,std::pair<float,float>> val2;
 template<class H> static uint64_t U(H h) { return (uint64_t)h; }
 static const char * S(XrPath p) { return p<paths.size()?paths[p].c_str():"?"; }
+static int g_instances;
 #define F(ret,name) static ret XRAPI_CALL name
-F(XrResult,xrCreateInstance_m)(const XrInstanceCreateInfo*c, XrInstance*i){ EXPECT(c->type==XR_TYPE_INSTANCE_CREATE_INFO,"type"); for(uint32_t k=0;k<c->enabledExtensionCount;k++) printf("ext %s\n",c->enabledExtensionNames[k]); *i=(XrInstance)1; return XR_SUCCESS; }
+F(XrResult,xrCreateInstance_m)(const XrInstanceCreateInfo*c, XrInstance*i){ EXPECT(c->type==XR_TYPE_INSTANCE_CREATE_INFO,"type"); for(uint32_t k=0;k<c->enabledExtensionCount;k++) printf("ext %s\n",c->enabledExtensionNames[k]); *i=(XrInstance)1; g_instances++; return XR_SUCCESS; }
 F(XrResult,xrEnumerateInstanceExtensionProperties_m)(const char*,uint32_t cap,uint32_t*n,XrExtensionProperties*p){ *n=2; if(cap){ strcpy(p[0].extensionName,XR_KHR_D3D11_ENABLE_EXTENSION_NAME); strcpy(p[1].extensionName,XR_FB_DISPLAY_REFRESH_RATE_EXTENSION_NAME);} return XR_SUCCESS; }
 F(XrResult,ok1)(void*){return XR_SUCCESS;}
+// trouble: SteamVR gone, no room for the pictures, a controller switched off
+static bool g_lost, g_noPictures, g_leftOff; static int g_asked;
+F(XrResult,xrDestroyInstance_m)(XrInstance){ acts.clear(); bound.clear(); localized.clear(); g_instances--; return XR_SUCCESS; }
 F(XrResult,xrDestroySpace_m)(XrSpace s){ EXPECT(spaces.erase(U(s)),"destroy space"); return XR_SUCCESS; }
 F(XrResult,xrGetInstanceProperties_m)(XrInstance,XrInstanceProperties*p){ strcpy(p->runtimeName,"SteamVR/OpenXR"); p->runtimeVersion=XR_MAKE_VERSION(2,1,0); return XR_SUCCESS; }
 F(XrResult,xrGetSystem_m)(XrInstance,const XrSystemGetInfo*,XrSystemId*s){*s=7;return XR_SUCCESS;}
@@ -85,16 +90,16 @@ F(XrResult,xrResultToString_m)(XrInstance,XrResult r,char b[64]){sprintf(b,"R%d"
 F(XrResult,xrPollEvent_m)(XrInstance,XrEventDataBuffer*e){ if(states.empty())return XR_EVENT_UNAVAILABLE; auto*s=(XrEventDataSessionStateChanged*)e; *s={XR_TYPE_EVENT_DATA_SESSION_STATE_CHANGED}; s->state=states.front(); states.pop_front(); focused=s->state==XR_SESSION_STATE_FOCUSED; return XR_SUCCESS;}
 F(XrResult,xrCreateSession_m)(XrInstance,const XrSessionCreateInfo*,XrSession*s){*s=(XrSession)5; states={XR_SESSION_STATE_IDLE,XR_SESSION_STATE_READY}; return XR_SUCCESS;}
 F(XrResult,xrDestroySession_m)(XrSession){ return XR_SUCCESS;}
-F(XrResult,xrBeginSession_m)(XrSession,const XrSessionBeginInfo*){ states.push_back(XR_SESSION_STATE_SYNCHRONIZED);states.push_back(XR_SESSION_STATE_VISIBLE);states.push_back(XR_SESSION_STATE_FOCUSED); return XR_SUCCESS;}
+F(XrResult,xrBeginSession_m)(XrSession,const XrSessionBeginInfo*){ waits=begins=ends=0; states.push_back(XR_SESSION_STATE_SYNCHRONIZED);states.push_back(XR_SESSION_STATE_VISIBLE);states.push_back(XR_SESSION_STATE_FOCUSED); return XR_SUCCESS;}
 F(XrResult,xrCreateReferenceSpace_m)(XrSession,const XrReferenceSpaceCreateInfo*,XrSpace*s){spaces[++nextH]={0,0,0};*s=(XrSpace)nextH;return XR_SUCCESS;}
 F(XrResult,xrEnumerateSwapchainFormats_m)(XrSession,uint32_t c,uint32_t*n,int64_t*f){*n=3;if(c){f[0]=DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;f[1]=DXGI_FORMAT_B8G8R8A8_UNORM_SRGB;f[2]=DXGI_FORMAT_R8G8B8A8_UNORM;}return XR_SUCCESS;}
-F(XrResult,xrCreateSwapchain_m)(XrSession,const XrSwapchainCreateInfo*c,XrSwapchain*s){SC x;x.w=c->width;x.h=c->height;for(int i=0;i<3;i++){D3D11_TEXTURE2D_DESC d={};d.Width=c->width;d.Height=c->height;d.MipLevels=1;d.ArraySize=1;d.Format=(DXGI_FORMAT)c->format;d.SampleDesc.Count=1;d.BindFlags=D3D11_BIND_RENDER_TARGET|D3D11_BIND_SHADER_RESOURCE;ID3D11Texture2D*t=0;HRESULT h=g_pDevice->CreateTexture2D(&d,0,&t);EXPECT(SUCCEEDED(h),"swapchain tex %dx%d fmt %d",x.w,x.h,(int)c->format);x.img.push_back(t);}scs[++nextH]=x;*s=(XrSwapchain)nextH;printf("swapchain %dx%d fmt %d = %d\n",x.w,x.h,(int)c->format,(int)nextH);return XR_SUCCESS;}
+F(XrResult,xrCreateSwapchain_m)(XrSession,const XrSwapchainCreateInfo*c,XrSwapchain*s){g_asked++;if(g_noPictures&&scs.size()>=2)return XR_ERROR_RUNTIME_FAILURE;SC x;x.w=c->width;x.h=c->height;for(int i=0;i<3;i++){D3D11_TEXTURE2D_DESC d={};d.Width=c->width;d.Height=c->height;d.MipLevels=1;d.ArraySize=1;d.Format=(DXGI_FORMAT)c->format;d.SampleDesc.Count=1;d.BindFlags=D3D11_BIND_RENDER_TARGET|D3D11_BIND_SHADER_RESOURCE;ID3D11Texture2D*t=0;HRESULT h=g_pDevice->CreateTexture2D(&d,0,&t);EXPECT(SUCCEEDED(h),"swapchain tex %dx%d fmt %d",x.w,x.h,(int)c->format);x.img.push_back(t);}scs[++nextH]=x;*s=(XrSwapchain)nextH;printf("swapchain %dx%d fmt %d = %d\n",x.w,x.h,(int)c->format,(int)nextH);return XR_SUCCESS;}
 F(XrResult,xrDestroySwapchain_m)(XrSwapchain s){scs.erase(U(s));return XR_SUCCESS;}
 F(XrResult,xrEnumerateSwapchainImages_m)(XrSwapchain s,uint32_t c,uint32_t*n,XrSwapchainImageBaseHeader*b){*n=3;if(c)for(int i=0;i<3;i++)((XrSwapchainImageD3D11KHR*)b)[i].texture=scs[U(s)].img[i];return XR_SUCCESS;}
 F(XrResult,xrAcquireSwapchainImage_m)(XrSwapchain s,const XrSwapchainImageAcquireInfo*,uint32_t*i){auto it=scs.find(U(s));if(it==scs.end()){EXPECT(0,"acquire dead swapchain");return XR_ERROR_HANDLE_INVALID;}SC&x=it->second;EXPECT(x.acquired<0,"acquired twice");x.acquired=x.next;x.next=(x.next+1)%3;x.waited=false;*i=x.acquired;return XR_SUCCESS;}
 F(XrResult,xrWaitSwapchainImage_m)(XrSwapchain s,const XrSwapchainImageWaitInfo*){SC&x=scs[U(s)];EXPECT(x.acquired>=0&&!x.waited,"wait order");x.waited=true;return XR_SUCCESS;}
 F(XrResult,xrReleaseSwapchainImage_m)(XrSwapchain s,const XrSwapchainImageReleaseInfo*){SC&x=scs[U(s)];EXPECT(x.waited,"release order");x.released=x.acquired;x.acquired=-1;x.waited=false;return XR_SUCCESS;}
-F(XrResult,xrWaitFrame_m)(XrSession,const XrFrameWaitInfo*,XrFrameState*f){EXPECT(waits==begins,"wait %d begin %d",waits,begins);waits++;T+=DT;f->predictedDisplayTime=(XrTime)(T*1e9);f->predictedDisplayPeriod=(XrDuration)(DT*1e9);f->shouldRender=XR_TRUE;return XR_SUCCESS;}
+F(XrResult,xrWaitFrame_m)(XrSession,const XrFrameWaitInfo*,XrFrameState*f){if(g_lost)return XR_ERROR_SESSION_LOST;EXPECT(waits==begins,"wait %d begin %d",waits,begins);waits++;T+=DT;f->predictedDisplayTime=(XrTime)(T*1e9);f->predictedDisplayPeriod=(XrDuration)(DT*1e9);f->shouldRender=XR_TRUE;return XR_SUCCESS;}
 F(XrResult,xrBeginFrame_m)(XrSession,const XrFrameBeginInfo*){begins++;EXPECT(waits==begins,"begin w/o wait");EXPECT(begins==ends+1,"begin while open %d %d",begins,ends);return XR_SUCCESS;}
 struct Lay { int kind; XrPosef pose; float w,h; int sw; XrRect2Di r; XrFovf fov[2]; XrPosef eye[2]; int sc; };
 static std::vector<Lay> last;
@@ -118,7 +123,7 @@ F(XrResult,xrGetActionStateVector2f_m)(XrSession,const XrActionStateGetInfo*g,Xr
 F(XrResult,xrGetActionStatePose_m)(XrSession,const XrActionStateGetInfo*,XrActionStatePose*s){s->isActive=XR_TRUE;return XR_SUCCESS;}
 F(XrResult,xrApplyHapticFeedback_m)(XrSession,const XrHapticActionInfo*h,const XrHapticBaseHeader*b){EXPECT(acts[U(h->action)].type==XR_ACTION_TYPE_VIBRATION_OUTPUT,"buzz type");auto*v=(const XrHapticVibration*)b;EXPECT(v->amplitude>=0&&v->amplitude<=1,"amp");haptics++;return XR_SUCCESS;}
 F(XrResult,xrCreateActionSpace_m)(XrSession,const XrActionSpaceCreateInfo*c,XrSpace*s){spaces[++nextH]={1,c->action,strstr(S(c->subactionPath),"right")?1:0};EXPECT(acts[U(c->action)].type==XR_ACTION_TYPE_POSE_INPUT,"space type");*s=(XrSpace)nextH;return XR_SUCCESS;}
-F(XrResult,xrLocateSpace_m)(XrSpace s,XrSpace b,XrTime t,XrSpaceLocation*l){auto it=spaces.find(U(s));if(it==spaces.end()||!spaces.count(U(b))){EXPECT(0,"locate dead space");return XR_ERROR_HANDLE_INVALID;}l->locationFlags=15;l->pose=PP(hand[it->second.hand]);return XR_SUCCESS;}
+F(XrResult,xrLocateSpace_m)(XrSpace s,XrSpace b,XrTime t,XrSpaceLocation*l){auto it=spaces.find(U(s));if(it==spaces.end()||!spaces.count(U(b))){EXPECT(0,"locate dead space");return XR_ERROR_HANDLE_INVALID;}l->locationFlags=g_leftOff&&it->second.kind==1&&it->second.hand==0?3:15;l->pose=PP(hand[it->second.hand]);return XR_SUCCESS;}
 F(XrResult,xrGetD3D11GraphicsRequirementsKHR_m)(XrInstance,XrSystemId,XrGraphicsRequirementsD3D11KHR*r){r->minFeatureLevel=D3D_FEATURE_LEVEL_11_0;return XR_SUCCESS;}
 static float rate=120,askedRate; 
 F(XrResult,xrEnumerateDisplayRefreshRatesFB_m)(XrSession,uint32_t c,uint32_t*n,float*f){*n=4;if(c){f[0]=80;f[1]=90;f[2]=120;f[3]=144;}return XR_SUCCESS;}
@@ -127,7 +132,8 @@ F(XrResult,xrRequestDisplayRefreshRateFB_m)(XrSession,float f){askedRate=rate=f;
 extern "C" XrResult XRAPI_CALL Gipa(XrInstance,const char*n,PFN_xrVoidFunction*f){
 #define G(x) if(!strcmp(n,#x)){*f=(PFN_xrVoidFunction)x##_m;return XR_SUCCESS;}
 G(xrCreateInstance)G(xrEnumerateInstanceExtensionProperties)G(xrGetInstanceProperties)G(xrGetSystem)G(xrGetSystemProperties)G(xrEnumerateViewConfigurationViews)G(xrGetViewConfigurationProperties)G(xrResultToString)G(xrPollEvent)G(xrCreateSession)G(xrDestroySession)G(xrBeginSession)G(xrCreateReferenceSpace)G(xrDestroySpace)G(xrEnumerateSwapchainFormats)G(xrCreateSwapchain)G(xrDestroySwapchain)G(xrEnumerateSwapchainImages)G(xrAcquireSwapchainImage)G(xrWaitSwapchainImage)G(xrReleaseSwapchainImage)G(xrWaitFrame)G(xrBeginFrame)G(xrEndFrame)G(xrLocateViews)G(xrStringToPath)G(xrCreateActionSet)G(xrCreateAction)G(xrSuggestInteractionProfileBindings)G(xrAttachSessionActionSets)G(xrSyncActions)G(xrGetActionStateFloat)G(xrGetActionStateBoolean)G(xrGetActionStateVector2f)G(xrGetActionStatePose)G(xrApplyHapticFeedback)G(xrCreateActionSpace)G(xrLocateSpace)G(xrGetD3D11GraphicsRequirementsKHR)G(xrEnumerateDisplayRefreshRatesFB)G(xrGetDisplayRefreshRateFB)G(xrRequestDisplayRefreshRateFB)
-if(!strcmp(n,"xrDestroyInstance")||!strcmp(n,"xrEndSession")||!strcmp(n,"xrDestroyActionSet")){*f=(PFN_xrVoidFunction)ok1;return XR_SUCCESS;}
+G(xrDestroyInstance)
+if(!strcmp(n,"xrEndSession")||!strcmp(n,"xrDestroyActionSet")){*f=(PFN_xrVoidFunction)ok1;return XR_SUCCESS;}
 printf("no %s\n",n);*f=0;return XR_ERROR_FUNCTION_UNSUPPORTED;}
 extern "C" __declspec(dllexport) XrResult XRAPI_CALL xrGetInstanceProcAddr(XrInstance i,const char*n,PFN_xrVoidFunction*f){return Gipa(i,n,f);}
 // ---- a frame of the game
@@ -209,7 +215,43 @@ static void Hands(){
   facts.alive=false;facts.health=0;Step(10);EXPECT(Coloured(EyeSc(0),0)==0,"belt on a dead player");EXPECT(!ByW(640),"words for a dead player");
   size_t q=g_log.rfind("graphics card");if(q!=std::string::npos)printf("%s\n",g_log.substr(q>60?q-60:0,140).c_str());
 }
-int main(int argc,char**argv){bool hands=argc>1;
+// ---- what goes wrong of an evening
+static int Sheets(){int n=0;for(auto&l:last)if(l.kind==1&&l.r.extent.height==560)n++;return n;}
+static void Trouble(){
+  printf("== trouble\n");head={0,0,0,1.6f,0};hand[1]={0,0,.2f,1.35f,-.35f};hand[0]={0,0,-.2f,1.35f,-.3f};
+  // the revolver's other fire is a shot too
+  strcpy(facts.weapon,"weapon_revolver");facts.item=64;facts.weaponId=2064;facts.clip=3;facts.reserve=8;facts.reloadingKnown=true;Carry({64});Frames(8);
+  rightDown=rightUp=0;val[R "b/click"]=1;Frames(4);val[R "b/click"]=0;Frames(4);EXPECT(rightDown==1&&rightUp==1,"revolver's other fire");
+  g_server=true;magSize=8;keys.clear();keyAt=0;asked=0;val[R "thumbstick/click"]=1;Step(3);val[R "thumbstick/click"]=0;Step(4);EXPECT(asked==1,"revolver asked %d",asked);
+  rightDown=0;val[R "b/click"]=1;Step(4);val[R "b/click"]=0;Step(4);EXPECT(rightDown==0,"revolver fired its other way half way through a reload");
+  // the left controller goes flat now, and SteamVR goes on saying where it was
+  g_leftOff=true;{DWORD t=GetTickCount();while(GetTickCount()-t<2600)Step(1);}leftDown=leftUp=0;val[R "trigger/value"]=1;Step(4);val[R "trigger/value"]=0;Step(4);EXPECT(leftDown==1,"no left controller, and the gun never fires again");
+  facts.clip=2;keys.clear();keyAt=0;asked=0;val[R "thumbstick/click"]=1;Step(3);val[R "thumbstick/click"]=0;Step(4);EXPECT(asked==1,"no left controller, no reload");leftDown=0;Step(250);val[R "trigger/value"]=1;Step(4);val[R "trigger/value"]=0;Step(4);EXPECT(leftDown==1,"no left controller, no shot after the reload");
+  g_leftOff=false;Step(20);leftDown=0;val[R "trigger/value"]=1;Step(4);val[R "trigger/value"]=0;Step(4);EXPECT(leftDown==1,"left controller back, gun stuck");
+  // another window in front for a moment
+  keys.clear();g_front=false;val2[L "thumbstick"]={0,1};val[R "trigger/value"]=1;leftDown=0;Frames(6);EXPECT(!KeyDown('W')&&leftDown==0,"typed into another window");g_front=true;Frames(6);EXPECT(KeyDown('W'),"does not walk once the window is back");EXPECT(leftDown==1,"does not fire once the window is back");val[R "trigger/value"]=0;
+  // SteamVR's own menu comes up while walking and with the VR menu's button down
+  states.push_back(XR_SESSION_STATE_VISIBLE);val[L "trackpad/force"]=1;Frames(1);Frames(6);EXPECT(!KeyDown('W'),"walks on under SteamVR's menu");val[L "trackpad/force"]=0;val2[L "thumbstick"]={0,0};states.push_back(XR_SESSION_STATE_FOCUSED);Frames(10);EXPECT(!ByW(1024),"the VR menu opened by itself");
+  // and while a button of CS2's is being clicked
+  Con("mirv_vr_pointer send");hand[1].x=0;hand[1].y=1.6f;hand[1].yaw=hand[1].pitch=0;cursorShowing=true;Wait(400);EXPECT(Sheets()==1,"no window to click");leftDown=leftUp=0;val[R "trigger/value"]=1;Frames(5);EXPECT(leftDown==1,"click %d",leftDown);states.push_back(XR_SESSION_STATE_VISIBLE);Frames(30);EXPECT(leftDown==1&&leftUp==1,"%d clicks and %d releases under SteamVR's menu",leftDown,leftUp);val[R "trigger/value"]=0;states.push_back(XR_SESSION_STATE_FOCUSED);Frames(10);
+  // Escape, "leave", and another map: its window must not be lying over the game
+  g_level="";Wait(200);cursorShowing=false;Wait(300);g_level="de_inferno";Wait(400);EXPECT(Sheets()==0,"the last map's window over the new one");leftDown=0;val[R "trigger/value"]=1;Frames(4);val[R "trigger/value"]=0;Frames(4);EXPECT(leftDown==1,"no controls in the second map");
+  // the cursor of CS2's menu still there when the team picker is
+  g_level="";cursorShowing=true;Wait(400);g_level="de_nuke";facts.team=0;Wait(400);EXPECT(Sheets()==1,"no window for the team picker");g_sent.clear();val[L "a/click"]=1;Frames(3);val[L "a/click"]=0;Frames(4);{bool j=false;for(auto&s:g_sent)j|=s=="jointeam 2";EXPECT(j,"cannot pick a team");}
+  facts.team=2;cursorShowing=false;Wait(400);EXPECT(Sheets()==0,"team picker's window stays");
+  // SteamVR is closed in the middle of a walk, and started again
+  for(int way=0;way<2;way++){
+   keys.clear();val2[L "thumbstick"]={0,1};Frames(5);EXPECT(KeyDown('W'),"walk");
+   if(way)g_lost=true;else{states.push_back(XR_SESSION_STATE_STOPPING);states.push_back(XR_SESSION_STATE_EXITING);}
+   Frames(10);EXPECT(!KeyDown('W'),"walks on with SteamVR gone (%d)",way);EXPECT(!MirvVrXr_WantsPasses(),"still draws two eyes");EXPECT(fabsf(applied[0][3]-camPitch)<.5f&&fabsf(onceAngles[1]-camYaw)<.5f,"the monitor is not the game's own view");
+   Wait(900);EXPECT(g_instances==0&&scs.empty(),"the lost headset is still held on to");val2[L "thumbstick"]={0,0};g_lost=false;
+   Con("mirv_vr_xr start");Wait(400);EXPECT(last.size()>2&&MirvVrXr_WantsPasses(),"no picture after SteamVR came back (%d)",way);leftDown=0;val[R "trigger/value"]=1;Frames(4);val[R "trigger/value"]=0;Frames(4);EXPECT(leftDown==1,"no hands after SteamVR came back (%d)",way);}
+  // the headset sleeps and wakes in the same session
+  states.push_back(XR_SESSION_STATE_STOPPING);states.push_back(XR_SESSION_STATE_IDLE);Frames(30);states.push_back(XR_SESSION_STATE_READY);Wait(400);EXPECT(last.size()>2,"no picture after a nap");
+  // no memory for the pictures: asked again now and then, and it comes good
+  MirvVrXr_SessionStop();localized.clear();g_noPictures=true;g_asked=0;MirvVrXr_SessionStart();Wait(1200);printf("asked for pictures %d times\n",g_asked);EXPECT(g_asked<=6,"asked %d times in a second",g_asked);EXPECT(scs.empty(),"%d pictures left lying about",(int)scs.size());g_noPictures=false;Wait(2500);EXPECT(last.size()>2,"no picture once there is room");
+}
+int main(int argc,char**argv){bool hands=argc>1;bool trouble=argc>1&&!strcmp(argv[1],"trouble");
   setvbuf(stdout,0,_IONBF,0);
   char me[MAX_PATH];GetModuleFileNameA(0,me,MAX_PATH);SetEnvironmentVariableA("AFXVR_OPENXR_LOADER",me);SetEnvironmentVariableA("AFXVR_MATCH","1");
   CreateDirectoryA("set",0);FILE*mk=fopen("set\\starting","w");fclose(mk);SetEnvironmentVariableA("AFXVR_SETTINGS","set");remove("set\\cs2vr.ini");if(!hands){FILE*f=fopen("set\\cs2vr.ini","w");fputs("belt=0\nhandReload=0\n",f);fclose(f);}
@@ -227,6 +269,7 @@ int main(int argc,char**argv){bool hands=argc>1;
   facts.team=3;facts.alive=true;facts.health=100;facts.clip=30;strcpy(facts.weapon,"weapon_ak47");cursorShowing=false;Wait(400);
   printf("== playing\n");for(auto&l:last)printf("  layer %d sw %d %.2f %.2f %.2f size %.2f %.2f rect %d %d %d %d\n",l.kind,l.sw,l.pose.position.x,l.pose.position.y,l.pose.position.z,l.w,l.h,l.r.offset.x,l.r.offset.y,l.r.extent.width,l.r.extent.height);
   strcpy(facts.name,"Gr;e\"g");
+  if(trouble){Trouble();printf("DONE fails=%d\n",g_fail);return g_fail?1:0;}
   if(hands){Hands();printf("DONE fails=%d\n",g_fail);return g_fail?1:0;}
   // aim
   for(int k=0;k<4;k++){ float ys[]={0,15,-20,5},ps[]={0,10,-15,3};

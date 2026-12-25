@@ -60,6 +60,7 @@ XrSpace g_GripSpace[2] = { XR_NULL_HANDLE, XR_NULL_HANDLE };
 XrPosef g_GunGrip = {}, g_GunAim = {};
 XrPosef g_HandPose[2] = {};                   // both palms, for the frame being drawn
 bool g_HandValid[2] = { false, false };
+bool g_LeftTracked = false;                   // seen, and not only remembered
 bool g_GunPoseValid = false;
 
 XrAction g_TriggerAction = XR_NULL_HANDLE;    // 0..1, each hand
@@ -102,6 +103,12 @@ void ReadSoftButtons() {
         g_SoftSqueeze[hand].Step(GetFloatOf(g_SqueezeAction, hand, v) ? v : 0.0f, 0.35f, 0.15f);
         g_SoftPad[hand].Step(GetFloatOf(g_PadPressAction, hand, v) ? v : 0.0f, 0.30f, 0.10f);
     }
+}
+
+// Without the focus nothing new is heard from the controllers, and what they last said must
+// not go on being true: a trigger down when SteamVR's own menu came up would click for ever.
+void ForgetSoftButtons() {
+    for (int hand = 0; hand < 2; hand++) g_SoftTrigger[hand] = g_SoftSqueeze[hand] = g_SoftPad[hand] = AfxVrPlay::SoftButton();
 }
 
 void Buzz(int hand, float strength, float milliseconds) {

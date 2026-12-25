@@ -362,7 +362,15 @@ static void TestPreflight() {
     CHECK(1 == p.size() && !p[0].blocking);
 }
 
+static void TestPlainLine() {
+    check::Case("a line of the log is shown and never obeyed");
+    CHECK("AFXVR: a [2Jb" == PlainLine("AFXVR: a\x1b[2Jb"));
+    CHECK("a b c" == PlainLine("a\tb\x7f" "c"));
+    CHECK(400 == PlainLine(std::string(9000, 'x')).size());
+}
+
 static void RunTests() {
+    TestPlainLine();
     TestVdfValues();
     TestInfValue();
     TestPaths();

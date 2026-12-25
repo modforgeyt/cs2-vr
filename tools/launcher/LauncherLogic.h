@@ -472,6 +472,17 @@ inline std::string BuildGameArgs(const LaunchOptions & o) {
 // May we start?
 // ---------------------------------------------------------------------------------
 
+// A line of the game's log as it may be shown: what another player typed can be in there, and
+// a console obeys some characters instead of printing them.
+inline std::string PlainLine(const std::string & line) {
+    std::string out;
+    for (size_t i = 0; i < line.size() && out.size() < 400; i++) {
+        const unsigned char c = (unsigned char)line[i];
+        out += (c < 32 || 127 == c) ? ' ' : (char)c;
+    }
+    return out;
+}
+
 struct Machine {
     bool cs2Running = false;
     bool steamVrRunning = false;

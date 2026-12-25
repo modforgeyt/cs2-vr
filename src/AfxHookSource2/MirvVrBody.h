@@ -301,6 +301,23 @@ struct HandReload {
 
     void Reset() { *this = HandReload(); }
 
+    // The game's own button has taken over: the left hand is gone, or this was turned off.
+    // Nothing half done may be left to hold the trigger back afterwards. True if the hand
+    // was carrying something.
+    bool GiveUp() {
+        const bool had = inHand;
+        Reset();
+        return had;
+    }
+
+    // Another thing is in the right hand, and it is no gun: the magazine does not fit it.
+    bool LetGo() {
+        const bool had = inHand;
+        inHand = gripping = pulling = false;
+        gripBack = 0.0f;
+        return had;
+    }
+
     State & Of(unsigned weapon, double now) {
         int oldest = 0;
         for (int i = 0; i < kGuns; i++) {
@@ -339,6 +356,8 @@ struct HandReload {
             return events;
         }
         if (in.weapon != current) {
+            // What the left hand holds belongs to the gun before.
+            if (inHand) { inHand = false; events |= kEventDrop; }
             current = in.weapon;
             gripping = pulling = false;
             wasReloading = in.reloading;
@@ -373,7 +392,12 @@ struct HandReload {
         // --- the old magazine ---
         bool eject = in.ejectButton;
         if (in.handValid && in.grab && !inHand && kReady == s.step && !shells
-            && Away(in, in.gun->loadForward, in.gun->loadUp, 0.0f) < 0.10f) pulling = true;
+            && Away(in, in.gun->loadForward, in.gun->loadUp, 0.0f) < 0.10f) {
+            pulling = true;
+            // On a pistol this is where the other hand holds on, and a squeeze there is
+            // still a crouch.
+            if (in.gun->length >= 0.30f) consumed = true;
+        }
         if (pulling && (!in.holding || !in.handValid)) pulling = false;
         if (pulling && Away(in, in.gun->loadForward, in.gun->loadUp, 0.0f) > 0.10f + kPullOut) { pulling = false; eject = true; }
         if (eject && !shells && kReady == s.step) {

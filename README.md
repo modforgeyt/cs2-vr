@@ -2,7 +2,7 @@
 
 Play Counter-Strike 2 on a Valve Index through SteamVR, against bots or on a private server.
 
-**This version (0.2.0) has never been run in real CS2 or a headset by the people who made it.**
+**This version (0.2.1) has never been run in real CS2 or a headset by the people who made it.**
 It builds, and aiming, all 34 guns, the hand reload and the belt pass against a stand-in for
 the game. Real CS2 is what your test is for.
 
@@ -48,7 +48,8 @@ and a name tell you that you are touching it. Squeeze the grip to take it.
 Shotguns that take shells skip step 1: bring a shell to the gun, then pump. The revolver takes
 a loader, and the machine guns take a box.
 
-The gun does not fire until you have done all of it. CS2 still decides how long a reload takes
+If the left controller goes flat or is switched off, reloading goes back to the button: click
+the right stick. The gun does not fire until you have done all of it. CS2 still decides how long a reload takes
 and how much ammo you have, so your hands can be slower than the button but never faster. A gun
 you put away half loaded comes back half loaded.
 
@@ -113,6 +114,7 @@ addresses, so look it over first.
 ## If something goes wrong
 
 - Nothing in the headset: close CS2, check SteamVR shows the Index, run `cs2vr.exe check`.
+- SteamVR closed or crashed: start it again, then press `r` and Enter in the cs2vr window.
 - Game too slow: left trackpad, Graphics, Preset, Performance. Some settings need a restart.
 - To undo all settings: delete the `settings` folder beside `cs2vr.exe`.
 

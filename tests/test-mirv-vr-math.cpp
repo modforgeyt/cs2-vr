@@ -1148,8 +1148,9 @@ static void TestNextSheetOverride() {
         for (int was = 0; was < 2; was++) {
             for (int cr = 0; cr < 2; cr++) {
                 CHECK(NextSheetOverride(0 != cr, 0 != cur, 0 != was, WATCH) == (0 != cr));
-                CHECK(NextSheetOverride(0 != cr, 0 != cur, 0 != was, MENU)  == (0 != cr));
-                CHECK(NextSheetOverride(0 != cr, 0 != cur, 0 != was, IDLE)  == (0 != cr));
+                // Nothing is carried from one map to the next, or over a headset taken off.
+                CHECK(!NextSheetOverride(0 != cr, 0 != cur, 0 != was, MENU));
+                CHECK(!NextSheetOverride(0 != cr, 0 != cur, 0 != was, IDLE));
             }
         }
     }

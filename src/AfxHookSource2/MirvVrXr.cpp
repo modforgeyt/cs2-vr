@@ -633,7 +633,8 @@ std::vector<PendingCommand> g_PendingCommands;
 // smaller change of the two: it keeps sixteen globals private and exports one function.
 void MirvVrXrInternal::QueueCommand(const char * cmd, int delayFrames) {
     std::lock_guard<std::mutex> lock(g_CmdMutex);
-    if (g_PendingCommands.size() < 16) {
+    // A "-something" lets go of a button and is never the one that does not fit.
+    if (g_PendingCommands.size() < 16 || '-' == cmd[0]) {
         PendingCommand p;
         p.cmd = cmd;
         p.delay = delayFrames;
@@ -693,6 +694,8 @@ void QueueTap(const char * action) {
 struct PendingKey { unsigned short vk; int delay; bool down; };
 std::vector<PendingKey> g_PendingKeys;
 
+void KeyDidNotGo(unsigned short vk);
+
 void SendGameKey(unsigned short vk, bool down) {
     // SendInput goes to whatever has focus. With a headset on, a window that has quietly
     // lost focus is invisible - and the key would land in another application.
@@ -711,6 +714,8 @@ void SendGameKey(unsigned short vk, bool down) {
                 "AFXVR: the game window is not in the foreground, so controller buttons that\n"
                 "AFXVR: work through a key press are going nowhere. Click the game window.\n");
         }
+        // Not pressed, so not held: it is tried again for as long as the hand asks for it.
+        KeyDidNotGo(vk);
         return;
     }
 
@@ -742,7 +747,7 @@ void QueueKeyTap(unsigned short vk) {
 // One key held or released, rather than tapped. Walking needs this: a tap is a step.
 void QueueKeyState(unsigned short vk, bool down) {
     std::lock_guard<std::mutex> lock(g_CmdMutex);
-    if (g_PendingKeys.size() < 24) {
+    if (g_PendingKeys.size() < 24 || !down) {
         PendingKey k = { vk, 0, down };
         g_PendingKeys.push_back(k);
     }
@@ -803,6 +808,10 @@ void SetHeldKey(int which, bool want) {
     if (want == g_HeldKey[which]) return;
     g_HeldKey[which] = want;
     QueueKeyState(kHeldVk[which], want);
+}
+
+void KeyDidNotGo(unsigned short vk) {
+    for (int i = 0; i < kHeldCount; i++) if (vk == kHeldVk[i]) g_HeldKey[i] = false;
 }
 
 void ReleaseHeldKeys() {
@@ -1533,6 +1542,11 @@ bool EnsureSwapchains(ID3D11Texture2D * pTexture) {
         ReleaseCursorTexture();
     }
 
+    // Refused once, it is asked again now and then and not ninety times a second.
+    static ULONGLONG notBefore = 0;
+    if (GetTickCount64() < notBefore) return false;
+    notBefore = GetTickCount64() + 2000;
+
 
     D3D11_TEXTURE2D_DESC desc = {};
     pTexture->GetDesc(&desc);
@@ -1603,14 +1617,14 @@ bool EnsureSwapchains(ID3D11Texture2D * pTexture) {
         info.arraySize = 1;
         info.mipCount = 1;
 
-        if (!Check(xrCreateSwapchain_(g_Session, &info, &g_Swapchain[eye]), "xrCreateSwapchain")) return false;
+        if (!Check(xrCreateSwapchain_(g_Session, &info, &g_Swapchain[eye]), "xrCreateSwapchain")) { DestroySwapchains(); return false; }
 
         uint32_t imageCount = 0;
-        if (!Check(xrEnumerateSwapchainImages_(g_Swapchain[eye], 0, &imageCount, nullptr), "xrEnumerateSwapchainImages")) return false;
+        if (!Check(xrEnumerateSwapchainImages_(g_Swapchain[eye], 0, &imageCount, nullptr), "xrEnumerateSwapchainImages")) { DestroySwapchains(); return false; }
 
         std::vector<XrSwapchainImageD3D11KHR> images(imageCount, { XR_TYPE_SWAPCHAIN_IMAGE_D3D11_KHR });
         if (!Check(xrEnumerateSwapchainImages_(g_Swapchain[eye], imageCount, &imageCount,
-                (XrSwapchainImageBaseHeader*)images.data()), "xrEnumerateSwapchainImages")) return false;
+                (XrSwapchainImageBaseHeader*)images.data()), "xrEnumerateSwapchainImages")) { DestroySwapchains(); return false; }
 
         g_SwapchainImages[eye].clear();
         for (uint32_t i = 0; i < imageCount; i++) g_SwapchainImages[eye].push_back(images[i].texture);
@@ -1618,6 +1632,7 @@ bool EnsureSwapchains(ID3D11Texture2D * pTexture) {
 
     g_SwapchainWidth = desc.Width;
     g_SwapchainHeight = desc.Height;
+    notBefore = 0;
 
     advancedfx::Message("AFXVR: swapchains %ux%u, back buffer format %i -> swapchain %i, %u images each (two eyes and a panel).\n",
         desc.Width, desc.Height, (int)desc.Format, (int)chosen, (unsigned)g_SwapchainImages[0].size());
@@ -2050,6 +2065,14 @@ void LocateAim(XrTime displayTime) {
         if (needed != (palm.locationFlags & needed)) continue;
         g_HandPose[hand] = palm.pose;
         g_HandValid[hand] = true;
+        if (0 == hand) {
+            XrActionStateGetInfo ask = { XR_TYPE_ACTION_STATE_GET_INFO };
+            ask.action = g_GripAction;
+            ask.subactionPath = g_HandPath[0];
+            XrActionStatePose there = { XR_TYPE_ACTION_STATE_POSE };
+            g_LeftTracked = 0 != (palm.locationFlags & XR_SPACE_LOCATION_POSITION_TRACKED_BIT)
+                && XR_SUCCEEDED(xrGetActionStatePose_(g_Session, &ask, &there)) && there.isActive;
+        }
     }
 
     // The gun hand once more, a frame further on: the engine places the gun for the frame
@@ -2654,6 +2677,7 @@ void StickAim(float dt, int & sentX, int & sentY) {
 
 // Out of the game for whatever reason: nothing of ours may stay pressed or half done.
 void StopPlaying() {
+    g_ReloadOrDrop = AfxVrPlay::TapOrHold();
     SetTalking(false);
     StopBody();
     g_ScoreboardUp = false;
@@ -2672,15 +2696,17 @@ void ForgetOwnPictures() {
 // Fetch what the controllers are doing. Before the hands are located as well as before the
 // buttons are read: a pose is only as fresh as the sync it follows.
 bool SyncActions() {
-    if (!g_ActionsAttached || XR_SESSION_STATE_FOCUSED != g_State) return false;
+    if (!g_ActionsAttached || XR_SESSION_STATE_FOCUSED != g_State) { ForgetSoftButtons(); return false; }
     XrActiveActionSet active = { g_ActionSet, XR_NULL_PATH };
     XrActionsSyncInfo sync = { XR_TYPE_ACTIONS_SYNC_INFO };
     sync.countActiveActionSets = 1;
     sync.activeActionSets = &active;
-    if (XR_FAILED(xrSyncActions_(g_Session, &sync))) return false;
+    if (XR_FAILED(xrSyncActions_(g_Session, &sync))) { ForgetSoftButtons(); return false; }
     ReadSoftButtons();
     return true;
 }
+
+AfxVrPlay::TapOrHold g_MenuTap;
 
 void ProcessInput(const AfxVrMath::ModeResult & mode) {
 
@@ -2691,6 +2717,7 @@ void ProcessInput(const AfxVrMath::ModeResult & mode) {
     if (!g_ActionsAttached || XR_SESSION_STATE_FOCUSED != g_State) {
         ReleaseHeldKeys();
         ReleaseGameButtons();
+        g_MenuTap = AfxVrPlay::TapOrHold();
         return;
     }
 
@@ -2716,8 +2743,7 @@ void ProcessInput(const AfxVrMath::ModeResult & mode) {
     // the viewer wanted to point at.
     {
         // An Index has no menu button that reaches a program, so it is the left trackpad.
-        static AfxVrPlay::TapOrHold button;
-        switch (button.Step(GetPressed(g_MenuButtonAction) || g_SoftPad[0].down, NowSeconds(), 0.6)) {
+        switch (g_MenuTap.Step(GetPressed(g_MenuButtonAction) || g_SoftPad[0].down, NowSeconds(), 0.6)) {
         case 1: OpenVrMenu(!g_VrMenuOpen); break;
         case 2:
             if (g_VrMenuOpen) OpenVrMenu(false);
@@ -3112,6 +3138,22 @@ void LocateViews(XrTime displayTime) {
     }
 }
 
+// SteamVR was closed, or fell over. A session does not come back from that and neither does
+// the connection it was made on, so both are thrown away; then "r" in the launcher's window,
+// or F9, makes new ones. Until now it said "already created" for ever.
+ULONGLONG g_GoneAt = 0;
+
+void BackToTheMonitor();
+
+void HeadsetIsGone(const char * why) {
+    if (g_GoneAt) return;
+    g_GoneAt = GetTickCount64();
+    g_SessionRunning = false;
+    BackToTheMonitor();
+    advancedfx::Warning("AFXVR: the headset is gone: %s. CS2 goes on, on the monitor. Start SteamVR again, then\n"
+                        "AFXVR: press r in the cs2vr window (or F9 in the game).\n", why);
+}
+
 // The low-latency half of the split: wait for the runtime's pacing and locate the head at
 // the top of the frame that is about to be drawn, rather than a frame behind.
 void EngineThread_WaitAndLocate() {
@@ -3125,7 +3167,16 @@ void EngineThread_WaitAndLocate() {
     g_FrameState = { XR_TYPE_FRAME_STATE };
     XrFrameWaitInfo waitInfo = { XR_TYPE_FRAME_WAIT_INFO };
     LARGE_INTEGER waitStart = StageStart();
-    if (!Check(xrWaitFrame_(g_Session, &waitInfo, &g_FrameState), "xrWaitFrame")) return;
+    const XrResult waited = xrWaitFrame_(g_Session, &waitInfo, &g_FrameState);
+    if (XR_FAILED(waited)) {
+        // Nothing below runs, so nothing below would let go of what is held either.
+        ReleaseHeldKeys();
+        ReleaseGameButtons();
+        if (XR_ERROR_SESSION_LOST == waited || XR_ERROR_INSTANCE_LOST == waited) { HeadsetIsGone(ResultName(waited)); return; }
+        static double nextWarning = 0.0;
+        if (NowSeconds() >= nextWarning) { nextWarning = NowSeconds() + 5.0; Check(waited, "xrWaitFrame"); }
+        return;
+    }
     g_StageWaitFrame.Add(1000.0 * SecondsSince(waitStart));
     g_FrameWaited = true;
 
@@ -3259,6 +3310,19 @@ const char * SessionStateName(XrSessionState s) {
     }
 }
 
+// The eyes and the gun belong to a headset that is not there now: the game's own camera on
+// the monitor, until there is a head to follow again.
+void BackToTheMonitor() {
+    AfxVr_SetEye(1, false, 0, 0, 0, 0, 0, 0, 0);
+    AfxVr_SetEye(2, false, 0, 0, 0, 0, 0, 0, 0);
+    AfxVr_SetHead(false, 0, 0, 0, 0, 0, 0, 0);
+    AfxVr_SetGun(false, nullptr, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f);
+    AfxVr_SetPass0Tiny(false);
+    g_RoomRefValid = false;
+    std::lock_guard<std::mutex> lock(g_ViewMutex);
+    g_ViewsValid = false;
+}
+
 void PollEvents() {
     if (XR_NULL_HANDLE == g_Instance) return;
 
@@ -3277,6 +3341,7 @@ void PollEvents() {
                 XrSessionBeginInfo begin = { XR_TYPE_SESSION_BEGIN_INFO };
                 begin.primaryViewConfigurationType = XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;
                 if (Check(xrBeginSession_(g_Session, &begin), "xrBeginSession")) {
+                    g_FrameBegun = g_FrameWaited = false;     // whatever was open went with the last one
                     g_SessionRunning = true;
                     advancedfx::Message("AFXVR: session begun.\n");
                 }
@@ -3286,11 +3351,13 @@ void PollEvents() {
             } else if ((XR_SESSION_STATE_STOPPING == g_State) && g_SessionRunning) {
                 g_SessionRunning = false;
                 xrEndSession_(g_Session);
+                BackToTheMonitor();
                 advancedfx::Message("AFXVR: session ended by the runtime.\n");
+            } else if (XR_SESSION_STATE_EXITING == g_State || XR_SESSION_STATE_LOSS_PENDING == g_State) {
+                HeadsetIsGone("SteamVR has closed, or is closing");
             }
         } else if (XR_TYPE_EVENT_DATA_INSTANCE_LOSS_PENDING == ev.type) {
-            advancedfx::Warning("AFXVR: the runtime is going away.\n");
-            g_SessionRunning = false;
+            HeadsetIsGone("the VR runtime is going away");
         }
     }
 }
@@ -3630,6 +3697,7 @@ bool MirvVrXr_SessionStart() {
 }
 
 void MirvVrXr_SessionStop() {
+    g_GoneAt = 0;
     // Stop wanting passes FIRST, so the pass loop queues no further eye submissions, then
     // give whatever frame is in flight a moment to finish before the swapchains it is
     // copying into are destroyed.
@@ -3664,10 +3732,8 @@ void MirvVrXr_SessionStop() {
     g_GunPoseValid = false;
     g_ActionsAttached = false;
     g_VrMenuOpen = false;
-    {
-        std::lock_guard<std::mutex> lock(g_ViewMutex);
-        g_ViewsValid = false;
-    }
+    g_HandValid[0] = g_HandValid[1] = g_LeftTracked = false;
+    BackToTheMonitor();
 }
 
 void MirvVrXr_Stop() {
@@ -3697,6 +3763,11 @@ void MirvVrXr_EngineThread_Frame() {
     }
 
     PollEvents();
+    // Half a second after the last frame nothing on the render thread is still at it.
+    if (g_GoneAt && GetTickCount64() - g_GoneAt >= 500) {
+        g_GoneAt = 0;
+        MirvVrXr_Stop();
+    }
     MirvVrXrInternal::EngineThread_Pipe();
     EngineThread_AutoStart();
 
@@ -3747,6 +3818,11 @@ void MirvVrXr_EngineThread_Frame() {
             // has already landed and the latch is already clear, so dropping the release
             // strands a real mouse button down.
             bool foreground = (pid == GetCurrentProcessId());
+            if (!foreground) {
+                // As with a key: not pressed, so tried again while the trigger is down.
+                if (dueMouse.leftDown) g_FireHeld = false;
+                if (dueMouse.rightDown) g_AltFireHeld = false;
+            }
             if (foreground || dueMouse.leftUp || dueMouse.rightUp) {
                 // Five, not four: a move plus a down AND an up for both buttons, which a mode
                 // change releasing what the render thread has just pressed can produce in one
@@ -3900,7 +3976,9 @@ void MirvVrXr_EngineThread_Frame() {
                     ? "AFXVR: CS2 wants something pointed at - the window is up.\n"
                     : "AFXVR: CS2 is done with the pointer - the window is away.\n");
             }
-            cursorWas = in.cursorShowing;
+            // Only a cursor seen in this map counts as seen: one that was there in CS2's menu
+            // and still is when the map comes up belongs to the team picker.
+            cursorWas = in.cursorShowing && AfxVrMath::kVrModePlay == probe.mode;
         }
 
         AfxVrMath::ModeResult next = AfxVrMath::DecideMode(in);
@@ -5468,7 +5546,7 @@ CON_COMMAND(mirv_vr_xr, "cs2-vr-spectator: connect to the OpenXR runtime and sub
         const char * arg1 = args->ArgV(1);
         if (!_stricmp(arg1, "info"))    { MirvVrXr_Start(); return; }
         if (!_stricmp(arg1, "start"))   { MirvVrXr_SessionStart(); return; }
-        if (!_stricmp(arg1, "stop"))    { MirvVrXr_SessionStop(); AfxVr_SetEye(1,false,0,0,0,0,0,0,0); AfxVr_SetEye(2,false,0,0,0,0,0,0,0); AfxVr_SetHead(false,0,0,0,0,0,0,0); g_RoomRefValid = false; advancedfx::Message("AFXVR: session stopped.\n"); return; }
+        if (!_stricmp(arg1, "stop"))    { MirvVrXr_SessionStop(); advancedfx::Message("AFXVR: session stopped.\n"); return; }
         if (!_stricmp(arg1, "quit"))    { MirvVrXr_Stop(); advancedfx::Message("AFXVR: disconnected.\n"); return; }
         if (!_stricmp(arg1, "mono")) {
             g_Monoscopic = (3 <= args->ArgC()) ? (0 != atoi(args->ArgV(2))) : !g_Monoscopic;

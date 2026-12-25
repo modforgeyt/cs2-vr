@@ -292,6 +292,37 @@ static void TestInGun() {
     CHECK(fabsf(f - 0.5f) < 1e-5f && fabsf(u) < 1e-5f && fabsf(r) < 1e-5f);
 }
 
+static void TestLeftHanging() {
+    check::Case("what is in the left hand does not fit the next gun");
+    HandReload h;
+    ReloadInput in;
+    in.gun = GunByIndex(7); in.weapon = 70; in.clip = 5; in.reserve = 60; in.reloadingKnown = true;
+    in.handValid = in.grab = in.holding = in.atPouch = true;
+    CHECK(h.Step(in) & kEventTake);
+    in.gun = GunByIndex(4); in.weapon = 40; in.grab = false; in.atPouch = false; in.forward = -1.0f;
+    CHECK((h.Step(in) & kEventDrop) && !h.inHand);
+
+    check::Case("pulling a rifle's magazine is no crouch; holding a pistol with both hands may be");
+    for (int index : { 7, 4 }) {
+        HandReload g;
+        ReloadInput at;
+        at.gun = GunByIndex(index); at.weapon = 1; at.clip = 5; at.reserve = 60; at.reloadingKnown = true;
+        at.handValid = at.grab = at.holding = true;
+        at.forward = at.gun->loadForward; at.up = at.gun->loadUp;
+        g.Step(at);
+        CHECK(g.pulling && g.consumed == (7 == index));
+    }
+
+    check::Case("a gun that waited for a hand that is gone fires again");
+    HandReload w;
+    ReloadInput e;
+    e.gun = GunByIndex(7); e.weapon = 1; e.clip = 5; e.reserve = 60; e.reloadingKnown = true; e.ejectButton = true;
+    w.Step(e);
+    CHECK(!w.CanFire());
+    w.GiveUp();
+    CHECK(w.CanFire());
+}
+
 static void RunTests() {
     TestGuns();
     TestReload();
@@ -302,6 +333,7 @@ static void RunTests() {
     TestUnknown();
     TestBelt();
     TestInGun();
+    TestLeftHanging();
 
 }
 CHECK_MAIN()

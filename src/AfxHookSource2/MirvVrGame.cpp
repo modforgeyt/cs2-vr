@@ -29,7 +29,15 @@ struct Offsets {
 
 CEntityInstance * EntityOf(SOURCESDK::CS2::CBaseHandle handle) {
     if (!handle.IsValid() || !g_pEntityList || !*g_pEntityList || !g_GetEntityFromIndex) return nullptr;
-    return (CEntityInstance*)g_GetEntityFromIndex(*g_pEntityList, handle.GetEntryIndex());
+    CEntityInstance * entity = (CEntityInstance*)g_GetEntityFromIndex(*g_pEntityList, handle.GetEntryIndex());
+    // A place in the list is used again once its gun is gone, for something that may be no
+    // gun at all. The handle says which of the two was meant.
+    // Believed only once it has been seen to agree, so that a build of the game which keeps
+    // its handles in another way costs this check and not everything read here.
+    static bool agrees = false;
+    if (!entity) return nullptr;
+    if (entity->GetHandle() == handle) { agrees = true; return entity; }
+    return agrees ? nullptr : entity;
 }
 
 // By way of the system rather than a pointer, so that a layout that is not what it is

@@ -215,8 +215,10 @@ bool g_HandsFree = false;
 
 // Trigger and B: fire, the other fire, and - with a grenade in the hand - the throw.
 void FireButtons() {
-    const bool fire = TriggerAllowed(GetPressed(g_SeekForwardAction));     // right trigger
-    const bool alt = GetPressed(g_SlowMoAction);           // B
+    const bool fire = FireAllowed(GetPressed(g_SeekForwardAction), g_TriggerBack);     // right trigger
+    bool alt = GetPressed(g_SlowMoAction);                 // B
+    // The revolver's other fire is a shot like any other, so it waits for the reload as well.
+    if (g_Facts.valid && 64 == g_Facts.item) alt = FireAllowed(alt, g_OtherFireBack);
     const double now = NowSeconds();
     const bool grenade = g_Facts.valid && AfxVrPlay::IsGrenade(g_Facts.weapon);
 

@@ -141,6 +141,8 @@ struct SteadyAim {
     // can still be in the picture. Returns the counts to send.
     int Step(float target, float camera, float gain, bool quiet) {
         if (!(fabsf(gain) > 1e-6f)) return 0;
+        // A camera that is no camera (see NormalizeDegrees) is nothing to steer by.
+        if (!(fabsf(camera) < 1000.0f) || !(fabsf(target) < 1000.0f)) { synced = false; kick = 0.0f; return 0; }
         if (fabsf(gain - knownGain) > 0.02f * fabsf(gain)) { knownGain = gain; scale = 1.0f; ratioCount = 0; sweeping = false; }
         if (!synced) Sync(camera);
 

@@ -204,7 +204,7 @@ inline const char * SlotCommand(int slot) {
 struct BodyYaw {
     bool valid = false, following = false;
     float yaw = 0.0f;
-    static float Wrap(float d) { while (d > 180.0f) d -= 360.0f; while (d <= -180.0f) d += 360.0f; return d; }
+    static float Wrap(float d) { if (!(d > -1e6f && d < 1e6f)) return 0.0f; while (d > 180.0f) d -= 360.0f; while (d <= -180.0f) d += 360.0f; return d; }
     // `pitch` is positive looking up.
     float Step(float headYaw, float pitch, float dt) {
         if (!valid) { valid = true; yaw = headYaw; return yaw; }

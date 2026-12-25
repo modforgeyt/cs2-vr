@@ -6031,7 +6031,7 @@ CON_COMMAND(mirv_vr_frametime, "cs2-vr-spectator: sample frame times and report 
         if (seconds > 120.0) seconds = 120.0;
 
         g_SampleLabel[0] = '\0';
-        if (3 <= argc) strcpy_s(g_SampleLabel, args->ArgV(2));
+        if (3 <= argc) strncpy_s(g_SampleLabel, args->ArgV(2), _TRUNCATE);
 
         g_FrameSampleCount = 0;
         g_SampledSeconds = 0.0;

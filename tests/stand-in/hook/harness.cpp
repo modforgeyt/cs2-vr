@@ -138,6 +138,7 @@ printf("no %s\n",n);*f=0;return XR_ERROR_FUNCTION_UNSUPPORTED;}
 extern "C" __declspec(dllexport) XrResult XRAPI_CALL xrGetInstanceProcAddr(XrInstance i,const char*n,PFN_xrVoidFunction*f){return Gipa(i,n,f);}
 // ---- a frame of the game
 static float zoomFov=40; static unsigned char view[0x600]; static ID3D11Texture2D * target; static float applied[3][7]; static float vmOff[3], vmFov; static float onceAngles[3];
+static float g_noCamera;   // a CS2 update has moved the camera, and this is what is read instead
 static void Frame() {
   MirvVrXr_EngineThread_Frame(); g_AfxVrFrameIndex++;
   if (flight.empty()) flight.push_back({0,0});
@@ -146,7 +147,7 @@ static void Frame() {
   while (flight.size() > 3) { auto c = flight.front(); flight.pop_front(); camYaw = AfxVrMath::NormalizeDegrees(camYaw - c.first*0.022f*1.25f*(facts.scoped?zoomFov/90:1)); camPitch += c.second*0.022f*1.25f*(facts.scoped?zoomFov/90:1); if (camPitch>89) camPitch=89; if (camPitch<-89) camPitch=-89; }
   float * o=(float*)(view+0x4a0), * a=(float*)(view+0x4b8), * f=(float*)(view+0x498);
   AfxVr_BeforeViewSetupRead(view);
-  float ox=100,oy=200,oz=64, ax=camPitch+kickPitch, ay=camYaw, az=0, fov=facts.scoped?zoomFov:90.f;
+  float ox=100,oy=200,oz=64, ax=camPitch+kickPitch, ay=camYaw, az=0, fov=facts.scoped?zoomFov:90.f; if(g_noCamera){ox=ax=ay=g_noCamera;fov=0;}
   AfxVr_AfterViewSetup(view, ox,oy,oz,ax,ay,az,fov); o[0]=ox;o[1]=oy;o[2]=oz;a[0]=ax;a[1]=ay;a[2]=az;f[0]=fov;f[1]=68; onceAngles[0]=ax;onceAngles[1]=ay;onceAngles[2]=az;
   vmOff[0]=2;vmOff[1]=2;vmOff[2]=-2;vmFov=68; AfxVr_OverrideViewmodel(vmOff,&vmFov); f[1]=vmFov;
   bool passes=MirvVrXr_WantsPasses(); int n=passes?3:1; unsigned long long t=MirvVrXr_EngineThread_FrameTicket();
@@ -248,6 +249,8 @@ static void Trouble(){
    Con("mirv_vr_xr start");Wait(400);EXPECT(last.size()>2&&MirvVrXr_WantsPasses(),"no picture after SteamVR came back (%d)",way);leftDown=0;val[R "trigger/value"]=1;Frames(4);val[R "trigger/value"]=0;Frames(4);EXPECT(leftDown==1,"no hands after SteamVR came back (%d)",way);}
   // the headset sleeps and wakes in the same session
   states.push_back(XR_SESSION_STATE_STOPPING);states.push_back(XR_SESSION_STATE_IDLE);Frames(30);states.push_back(XR_SESSION_STATE_READY);Wait(400);EXPECT(last.size()>2,"no picture after a nap");
+  // CS2 was updated and the camera is read from the wrong place
+  for(float bad:{1e30f,-1e30f,1e30f*1e30f}){g_noCamera=bad;val2[L "thumbstick"]={0,1};Frames(20);}val2[L "thumbstick"]={0,0};g_noCamera=0;Wait(400);leftDown=0;val[R "trigger/value"]=1;Frames(4);val[R "trigger/value"]=0;Frames(4);EXPECT(leftDown==1&&fabsf(camYaw)<=180,"no controls after a bad camera");
   // no memory for the pictures: asked again now and then, and it comes good
   MirvVrXr_SessionStop();localized.clear();g_noPictures=true;g_asked=0;MirvVrXr_SessionStart();Wait(1200);printf("asked for pictures %d times\n",g_asked);EXPECT(g_asked<=6,"asked %d times in a second",g_asked);EXPECT(scs.empty(),"%d pictures left lying about",(int)scs.size());g_noPictures=false;Wait(2500);EXPECT(last.size()>2,"no picture once there is room");
 }

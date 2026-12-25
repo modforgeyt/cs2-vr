@@ -223,7 +223,27 @@ static void TestButtons() {
     CHECK(0 == h.Step(true, 2.0, 0.7) && 2 == h.Step(true, 2.8, 0.7) && 0 == h.Step(true, 3.0, 0.7) && 0 == h.Step(false, 3.1, 0.7));
 }
 
+static void TestNoCamera() {
+    check::Case("a camera read from the wrong place is refused and never waited for");
+    const float bad[] = { 1e30f, -1e30f, 3e38f, 1e30f * 1e30f, -1e30f * 1e30f, sqrtf(-1.0f), 5e7f };
+    for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
+        SteadyAim aim;
+        CHECK(0 == aim.Step(10.0f, bad[i], 0.0275f, true));
+        CHECK(0 == aim.Step(bad[i], 10.0f, 0.0275f, true));
+        CHECK(0.0f == AfxVrMath::NormalizeDegrees(bad[i]));
+        LazyYaw hud;
+        hud.Step(0.0f, 0.01f);
+        CHECK(fabsf(hud.Step(bad[i], 0.01f)) < 1.0f);
+    }
+    // And it picks up by itself once there is one.
+    SteadyAim aim;
+    aim.Step(10.0f, 1e30f, 0.0275f, true);
+    CHECK(0 != aim.Step(10.0f, 0.0f, 0.0275f, true));
+    CHECK(-170.0f == AfxVrMath::NormalizeDegrees(190.0f) && 180.0f == AfxVrMath::NormalizeDegrees(-180.0f));
+}
+
 static void RunTests() {
+    TestNoCamera();
     TestSteady(); TestSweep(); TestRecoil(); TestDrift(); TestWrongWorth();
     TestHead(); TestGun(); TestThrow(); TestButtons();
 }

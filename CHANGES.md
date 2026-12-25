@@ -19,11 +19,12 @@ change made here.
   buttons are different.
 - 0.2.0: magazines, shells and slides worked by hand; weapons, grenades and the bomb on the belt;
   [VR] asked for beside the name on a server.
-- 0.2.1, a bug check of everything. Fixed: the VR picture could not be got back after SteamVR
+- 0.2.2 (0.2.1 was never handed out), a bug check of everything. Fixed: the VR picture could not be got back after SteamVR
   closed; a window left over from the last map kept the controls from the next one; a gun never
   fired again if the left controller went off in the middle of a reload; the revolver's other fire
   went off before it was reloaded; buttons clicked over and over under SteamVR's own menu; walking
   and firing did not come back after another window had been in front; a magazine could go into a
   different gun; pulling a rifle's magazine also crouched; the graphics preset was lowered when a
   start failed for another reason; a refused picture size was asked for hundreds of times a second;
-  log lines and stale weapon entries are checked before they are used.
+  log lines and stale weapon entries are checked before they are used; a CS2 update that moves the
+  camera in memory no longer freezes the game.

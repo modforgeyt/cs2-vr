@@ -2,7 +2,7 @@
 
 Play Counter-Strike 2 on a Valve Index through SteamVR, against bots or on a private server.
 
-**This version (0.2.1) has never been run in real CS2 or a headset by the people who made it.**
+**This version (0.2.2) has never been run in real CS2 or a headset by the people who made it.**
 It builds, and aiming, all 34 guns, the hand reload and the belt pass against a stand-in for
 the game. Real CS2 is what your test is for.
 

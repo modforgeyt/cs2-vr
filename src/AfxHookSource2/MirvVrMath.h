@@ -231,7 +231,11 @@ inline void RoomOffsetToWorld(float yawDegrees, float dx, float dy, float dz, fl
 }
 
 // Fold an angle into (-180, 180].
+// Something that is no angle comes back as 0. It does happen: after a CS2 update the camera is
+// read from the wrong place until this mod is updated, and taking 360 from 1e30 changes nothing,
+// so the loop below would hold the game still for ever.
 inline float NormalizeDegrees(float degrees) {
+    if (!(degrees > -1e6f && degrees < 1e6f)) return 0.0f;
     while (degrees > 180.0f) degrees -= 360.0f;
     while (degrees <= -180.0f) degrees += 360.0f;
     return degrees;

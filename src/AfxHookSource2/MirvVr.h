@@ -167,3 +167,21 @@ void AfxVr_AddYaw(float degrees);
 
 // Put the viewer back on the demo camera.
 void AfxVr_ResetMove();
+
+// The gun in the hand, while playing: its angles in the map, how far to move it from where
+// the game holds it, and the field of view the eyes are drawn with. The gun's angles also
+// become the once-a-frame view's, which is what the engine hangs the gun on - and, for want
+// of anything better, the ears.
+void AfxVr_SetGun(bool enabled, const float angles[3], float right, float forward, float up,
+                  float eyeFov, float aspect);
+
+// From ViewModel.cpp's hook, after the game has had its say.
+void AfxVr_OverrideViewmodel(float * offsets, float * fov);
+
+// The game's own camera: its field of view, which narrows with a scope, and the same as the
+// main pass is drawn with.
+float AfxVr_BaseFovDegrees();
+float AfxVr_PassEntryFovDegrees();
+
+// Draw next to nothing in the main pass. Only while nobody needs its world.
+void AfxVr_SetPass0Tiny(bool tiny);

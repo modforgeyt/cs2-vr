@@ -1,0 +1,29 @@
+#pragma once
+
+// What the game says about the player, read once a frame on the engine thread: enough to
+// know when a shot kicked, which way a grenade should go and when to buzz a controller.
+//
+// Only the local player's own entity is read, and nothing about anyone else: not where they
+// are, not that they are there. This must never become a thing that knows more than the
+// person wearing the headset can see.
+
+struct AfxVrGameFacts {
+    bool valid = false;       // the rest means something
+    bool alive = false;
+    int health = 0;
+    int team = 0;             // 2 T, 3 CT
+    bool scoped = false;
+    bool defusing = false;
+    int shotsFired = 0;
+    int clip = -1;            // -1: no magazine, or not known
+    char weapon[40] = "";     // "weapon_ak47"
+};
+
+// Called once by SchemaSystem.cpp while the game's own list of field positions is there.
+void AfxVr_ReadGameOffsets();
+
+void AfxVr_ReadGameFacts(AfxVrGameFacts & facts);
+
+// A number setting of the game's, or `fallback` if there is none by that name or its value
+// is outside what makes sense.
+float AfxVr_ReadNumber(const char * name, float lowest, float highest, float fallback);

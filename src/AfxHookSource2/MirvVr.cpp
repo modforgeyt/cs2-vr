@@ -217,6 +217,26 @@ void RestoreWeaponFov() {
 // each eye. On for watching, where the listener wants it and there are no hands; off while
 // playing, where it is what glues the gun to the headset.
 bool g_HeadAnglesOncePerFrame = true;
+
+// The gun in the hand, while playing. The engine hangs the first-person gun on the view it
+// builds once a frame, so while that view is not the head's it may as well be the hand's.
+struct Gun {
+    bool enabled = false;
+    float angles[3] = {};
+    float right = 0.0f, forward = 0.0f, up = 0.0f;
+    float eyeFov = 0.0f;       // what the eyes are drawn with, as the passes are asked for it
+    float aspect = 1.0f;
+};
+Gun g_Gun;
+
+// The gun has a field of view of its own, 68 degrees against the eyes' hundred and more,
+// which is why it looked twice its size. It has to be the eyes' own. The number is asked for
+// where HLAE hooks it; what is not known until it has been seen is whether the engine then
+// widens it for the shape of the window, as it does the view's. So the first pass's own
+// field is read back - only read - and says which.
+enum GunFov { kGunFovUnknown = 0, kGunFovWidened, kGunFovRaw };
+int g_GunFov = kGunFovUnknown;
+float g_GunFovAsked = 0.0f;
 bool g_WarnedNoMakeMatrix = false;
 
 void RebuildViewMatrices() {
@@ -491,6 +511,10 @@ bool AfxVr_AfterViewSetup(void * pViewStruct, float & tx, float & ty, float & tz
         rx = angles[0];
         ry = angles[1];
         rz = angles[2];
+    } else if (g_Gun.enabled) {
+        rx = g_Gun.angles[0];
+        ry = g_Gun.angles[1];
+        rz = g_Gun.angles[2];
     }
 
 
@@ -535,6 +559,19 @@ void AfxVr_OnBeginRenderPass(int passIndex) {
         if (raw > 1.0f && raw < 179.0f) {
             g_PassEntryFov = raw;
             g_HavePassEntryFov = true;
+        }
+
+        if (g_Gun.enabled && kGunFovUnknown == g_GunFov && g_GunFovAsked > 0.0f) {
+            const float seen = *(float*)((unsigned char*)g_ViewStruct + AFXVR_OFS_WEAPONFOV);
+            const float widened = AfxVrMath::RenderedFovForAsked(g_GunFovAsked, g_Gun.aspect);
+            static int looks = 0;
+            if (fabsf(seen - widened) < 0.5f) g_GunFov = kGunFovWidened;
+            else if (fabsf(seen - g_GunFovAsked) < 0.5f) g_GunFov = kGunFovRaw;
+            if (kGunFovUnknown != g_GunFov || 200 == ++looks) {
+                advancedfx::Message("AFXVR: the gun's field of view: asked %.1f, the engine holds %.1f, the eyes use %.1f (%s).\n",
+                    g_GunFovAsked, seen, g_Gun.eyeFov,
+                    kGunFovWidened == g_GunFov ? "widened, as the view's is" : kGunFovRaw == g_GunFov ? "taken as it is" : "not recognised");
+            }
         }
     }
 
@@ -599,10 +636,16 @@ void AfxVr_OnBeginRenderPass(int passIndex) {
     // describe, or the eyes end up separated along the wrong axis.
     float angles[3];
     ComposeViewAngles(eye.dPitch, eye.dYaw, eye.dRoll, angles);
-    g_LastHeadYaw = eye.dYaw;
 
-    g_LastViewYaw = angles[1];
-    g_LastViewPitch = angles[0];
+    // Which way the viewer looks is the head's to say and not an eye's: an Index's screens
+    // are turned outwards, so each eye looks five degrees to its own side.
+    if (g_Head.enabled) {
+        float head[3];
+        ComposeViewAngles(g_Head.dPitch, g_Head.dYaw, g_Head.dRoll, head);
+        g_LastHeadYaw = g_Head.dYaw;
+        g_LastViewYaw = head[1];
+        g_LastViewPitch = head[0];
+    }
 
     float forward[3], right[3], up[3];
     AfxVrMath::AngleVectors(angles, forward, right, up);
@@ -678,6 +721,39 @@ void AfxVr_SetEye(int passIndex, bool enabled,
 }
 
 void AfxVr_SetFreeLook(bool enabled) { g_FreeLook = enabled; }
+
+void AfxVr_SetGun(bool enabled, const float angles[3], float right, float forward, float up,
+                  float eyeFov, float aspect) {
+    g_Gun.enabled = enabled;
+    if (!enabled) return;
+    for (int i = 0; i < 3; i++) g_Gun.angles[i] = angles[i];
+    g_Gun.right = right;
+    g_Gun.forward = forward;
+    g_Gun.up = up;
+    if (fabsf(aspect - g_Gun.aspect) > 0.001f) g_GunFov = kGunFovUnknown;
+    g_Gun.eyeFov = eyeFov;
+    g_Gun.aspect = aspect;
+}
+
+// Called from HLAE's own hook on the function that decides where the first-person gun is.
+void AfxVr_OverrideViewmodel(float * offsets, float * fov) {
+    if (!g_Gun.enabled || !g_Head.enabled || !AnyEyeEnabled() || g_HeadAnglesOncePerFrame) return;
+    if (offsets) {
+        offsets[0] = g_Gun.right;
+        offsets[1] = g_Gun.forward;
+        offsets[2] = g_Gun.up;
+    }
+    if (fov && g_Gun.eyeFov > 1.0f && g_Gun.eyeFov < 179.0f) {
+        g_GunFovAsked = kGunFovRaw == g_GunFov ? g_Gun.eyeFov
+                      : AfxVrMath::ClampFovDegrees(AfxVrMath::SourceFovForWanted(g_Gun.eyeFov, g_Gun.aspect), 10.0f, 178.0f);
+        *fov = g_GunFovAsked;
+    }
+}
+
+float AfxVr_BaseFovDegrees() { return g_BaseFov; }
+// The zoomed picture's own width: what the main pass is about to be drawn with.
+float AfxVr_PassEntryFovDegrees() { return g_HavePassEntryFov ? g_PassEntryFov : 0.0f; }
+void AfxVr_SetPass0Tiny(bool tiny) { g_Pass0Mode = tiny ? kPass0Tiny : kPass0Normal; }
 
 void AfxVr_SetWeaponFov(bool enabled) {
     if (!enabled) RestoreWeaponFov();

@@ -1,0 +1,137 @@
+#include "stdafx.h"
+
+#include "MirvVrText.h"
+
+#include <windows.h>
+#include <string.h>
+
+#pragma comment(lib, "gdi32.lib")
+
+namespace MirvVrText {
+namespace {
+
+// A memory bitmap to draw on, freed whatever happens.
+struct Canvas {
+    HDC dc = nullptr;
+    HBITMAP bitmap = nullptr;
+    HGDIOBJ before = nullptr;
+    unsigned char * bits = nullptr;
+    int width, height;
+
+    Canvas(int w, int h) : width(w), height(h) {
+        dc = CreateCompatibleDC(nullptr);
+        if (!dc) return;
+        BITMAPINFO info = {};
+        info.bmiHeader.biSize = sizeof(info.bmiHeader);
+        info.bmiHeader.biWidth = w;
+        info.bmiHeader.biHeight = -h;                 // top row first
+        info.bmiHeader.biPlanes = 1;
+        info.bmiHeader.biBitCount = 32;
+        info.bmiHeader.biCompression = BI_RGB;
+        bitmap = CreateDIBSection(dc, &info, DIB_RGB_COLORS, (void**)&bits, nullptr, 0);
+        if (!bitmap) { bits = nullptr; return; }
+        before = SelectObject(dc, bitmap);
+        SetBkMode(dc, TRANSPARENT);
+    }
+    ~Canvas() {
+        if (before) SelectObject(dc, before);
+        if (bitmap) DeleteObject(bitmap);
+        if (dc) DeleteDC(dc);
+    }
+    Canvas(const Canvas &) = delete;
+    Canvas & operator=(const Canvas &) = delete;
+
+    void Fill(int x, int y, int w, int h, COLORREF colour) {
+        RECT r = { x, y, x + w, y + h };
+        HBRUSH brush = CreateSolidBrush(colour);
+        if (brush) { FillRect(dc, &r, brush); DeleteObject(brush); }
+    }
+
+    void Text(const std::string & text, int x, int y, int w, int h, int size, UINT align, COLORREF colour, bool bold = false) {
+        HFONT font = CreateFontW(-size, 0, 0, 0, bold ? FW_BOLD : FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
+            OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, DEFAULT_PITCH | FF_SWISS, L"Segoe UI");
+        if (!font) return;
+        HGDIOBJ old = SelectObject(dc, font);
+        SetTextColor(dc, colour);
+        wchar_t wide[256] = L"";
+        MultiByteToWideChar(CP_UTF8, 0, text.c_str(), -1, wide, 255);
+        RECT r = { x, y, x + w, y + h };
+        DrawTextW(dc, wide, -1, &r, align | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
+        SelectObject(dc, old);
+        DeleteObject(font);
+    }
+
+    // GDI writes blue, green, red and no alpha; the headset wants the other order and one.
+    void Take(Picture & out, unsigned char alpha) {
+        GdiFlush();
+        out.width = width;
+        out.height = height;
+        out.rgba.resize((size_t)width * (size_t)height * 4);
+        for (size_t i = 0; i < out.rgba.size(); i += 4) {
+            out.rgba[i + 0] = (unsigned char)(bits[i + 2] * alpha / 255);
+            out.rgba[i + 1] = (unsigned char)(bits[i + 1] * alpha / 255);
+            out.rgba[i + 2] = (unsigned char)(bits[i + 0] * alpha / 255);
+            out.rgba[i + 3] = alpha;
+        }
+    }
+};
+
+const COLORREF kBack = RGB(24, 28, 34), kRow = RGB(36, 42, 51), kHot = RGB(66, 92, 130);
+const COLORREF kText = RGB(236, 239, 243), kQuiet = RGB(160, 170, 182), kAccent = RGB(240, 176, 60);
+
+} // namespace
+
+bool DrawMenu(const MenuState & s, Picture & out) {
+    using namespace AfxVrSettings;
+    Canvas c(kMenuWidth, kMenuHeight);
+    if (!c.bits) return false;
+
+    c.Fill(0, 0, kMenuWidth, kMenuHeight, kBack);
+    c.Text("VR settings", kMenuMargin, 12, 600, 70, 46, DT_LEFT, kText, true);
+
+    const int inner = kMenuWidth - 2 * kMenuMargin;
+    for (int p = 0; p < kPageCount; p++) {
+        int x = kMenuMargin + inner * p / kPageCount, next = kMenuMargin + inner * (p + 1) / kPageCount;
+        c.Fill(x + 2, kMenuTabTop, next - x - 4, kMenuTabHeight, p == s.page || p == s.hover.tab ? kHot : kRow);
+        c.Text(PageName(p), x, kMenuTabTop, next - x, kMenuTabHeight, 36, DT_CENTER, p == s.page ? kAccent : kText, p == s.page);
+    }
+
+    int index = 0;
+    const int right = kMenuWidth - kMenuMargin;
+    const std::vector<MenuRow> & rows = MenuRows();
+    for (size_t i = 0; i < rows.size(); i++) {
+        const MenuRow & row = rows[i];
+        if (row.page != s.page) continue;
+        const int y = kMenuRowTop + kMenuRowHeight * index++;
+        const int h = kMenuRowHeight - 6;
+        const bool hot = s.hover.item == row.item;
+        if (!row.adjustable) {
+            c.Fill(kMenuMargin, y, inner, h, hot ? kHot : kRow);
+            c.Text(row.label, kMenuMargin, y, inner, h, 36, DT_CENTER, kText);
+            continue;
+        }
+        c.Fill(kMenuMargin, y, inner, h, kRow);
+        c.Text(row.label, kMenuMargin + 16, y, right - 4 * kMenuButton - kMenuMargin - 24, h, 34, DT_LEFT, kText);
+        c.Fill(right - 4 * kMenuButton, y, kMenuButton, h, hot && s.hover.direction < 0 ? kHot : RGB(52, 60, 72));
+        c.Text("-", right - 4 * kMenuButton, y, kMenuButton, h, 44, DT_CENTER, kText, true);
+        c.Text(ValueText(s.settings, row.item, s.currentRate), right - 3 * kMenuButton, y, 2 * kMenuButton, h, 30, DT_CENTER, kAccent);
+        c.Fill(right - kMenuButton, y, kMenuButton, h, hot && s.hover.direction > 0 ? kHot : RGB(52, 60, 72));
+        c.Text("+", right - kMenuButton, y, kMenuButton, h, 44, DT_CENTER, kText, true);
+    }
+
+    if (s.needsRestart) c.Text("Some changes start with the next launch.", kMenuMargin, 912, inner, 44, 30, DT_LEFT, kAccent);
+    c.Text(s.status, kMenuMargin, 960, inner, 48, 28, DT_LEFT, kQuiet);
+    c.Take(out, 255);
+    return true;
+}
+
+bool DrawLine(const std::string & text, int width, int height, Picture & out) {
+    Canvas c(width, height);
+    if (!c.bits) return false;
+    c.Fill(0, 0, width, height, RGB(12, 14, 18));
+    c.Text(text, 0, 0, width, height, height * 6 / 10, DT_CENTER, kText);
+    c.Take(out, 200);
+    return true;
+}
+
+} // namespace MirvVrText

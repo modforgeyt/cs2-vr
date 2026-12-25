@@ -3,6 +3,10 @@
 #include "MirvVrXr.h"
 #include "MirvVr.h"
 #include "MirvVrMath.h"
+#include "MirvVrPlay.h"
+#include "MirvVrSettings.h"
+#include "MirvVrGame.h"
+#include "MirvVrText.h"
 #include "MirvVrXrInternal.h"
 #include "MirvTime.h"
 
@@ -19,6 +23,7 @@
 #include <string>
 #include <vector>
 #include <mutex>
+#include <algorithm>
 
 #define XR_USE_PLATFORM_WIN32
 #define XR_USE_GRAPHICS_API_D3D11
@@ -53,7 +58,7 @@ bool g_SessionRunning = false;
 // 0 and 1 are the eyes. 2 is the panel: the main pass's image, which still has the HUD and
 // the demo menu composited into it, carried as a flat quad in space rather than smeared
 // across both eyes at screen depth. See MirvVrXr_RenderThread_SubmitPanel.
-const int kSwapchainCount = 4;
+const int kSwapchainCount = 6;
 const int kPanelSwapchain = 2;
 // Eight pixels of solid white, for the pointer dot. Tiny and its own swapchain, because
 // pointing a quad at a corner of the sheet would draw whatever menu pixel happened to be
@@ -61,10 +66,15 @@ const int kPanelSwapchain = 2;
 const int kCursorSwapchain = 3;
 const uint32_t kCursorTexels = 32;
 
-// Enough for the HUD groups the sheet is cut into, with room to add one.
-const int kMaxPanelQuads = 8;
+// Our own two pictures: the VR menu and the fps counter. See MirvVrXrMenu.inl.
+const int kMenuSwapchain = 4;
+const int kFpsSwapchain = 5;
+const int kFpsWidth = 512, kFpsHeight = 48;
 
-XrSwapchain g_Swapchain[kSwapchainCount] = { XR_NULL_HANDLE, XR_NULL_HANDLE, XR_NULL_HANDLE, XR_NULL_HANDLE };
+// Enough for the HUD groups the sheet is cut into, with room to add one.
+const int kMaxPanelQuads = 12;
+
+XrSwapchain g_Swapchain[kSwapchainCount] = {};
 std::vector<ID3D11Texture2D*> g_SwapchainImages[kSwapchainCount];
 uint32_t g_SwapchainWidth = 0, g_SwapchainHeight = 0;
 // What the swapchains were actually created as, for anything else that has to copy into
@@ -138,6 +148,21 @@ struct FrameRecord {
     float aimPitch = 0.0f;
     float bodyForwardWorld = 0.0f;
     float roomForwardRadians = 0.0f;
+
+    // The scoreboard: the whole window over the world, with nothing to press on it.
+    bool scoreboard = false;
+    XrPosef scorePose = {};
+    XrExtent2Df scoreSize = {};
+
+    // Looking through a scope: the main pass is the zoomed picture and is shown as one.
+    bool scoped = false;
+    float scopeFov = 0.0f;          // its width in degrees
+    float scopeZoom = 1.0f;         // and how much it should enlarge
+
+    bool menuOpen = false;
+    XrPosef menuPose = {};
+    CursorSnapshot menuCursor;
+    bool showFps = false;
 };
 const int kFrameRing = 8;
 FrameRecord g_FrameRing[kFrameRing];
@@ -183,7 +208,7 @@ unsigned long long g_TicketMisses = 0;
 // Off by default until it has been worn. The two must stay matched one to one, which is
 // what g_FrameWaited is for: a frame the render thread never picks up must not cause a
 // second wait.
-bool g_LowLatency = false;
+bool g_LowLatency = true;
 bool g_FrameWaited = false;
 
 // A session with no map under it shows the game's own window on one screen instead of
@@ -406,12 +431,21 @@ struct StageTimer {
 
 StageTimer g_StageWaitFrame, g_StageLocate, g_StageCopy, g_StageEndFrame;
 
+// The whole of the game's own frame on the engine thread, without the wait: what a slow
+// processor shows up as. And what the graphics card spent on the eyes. The last averages
+// of both are what the fps counter prints.
+StageTimer g_StageCpu;
+StageTimer g_StageGpu;
+float g_LastCpuMs = 0.0f, g_LastGpuMs = 0.0f;
+
 double SecondsSince(const LARGE_INTEGER & start) {
     if (0 == g_PerfFrequency.QuadPart) QueryPerformanceFrequency(&g_PerfFrequency);
     LARGE_INTEGER now;
     QueryPerformanceCounter(&now);
     return (double)(now.QuadPart - start.QuadPart) / (double)g_PerfFrequency.QuadPart;
 }
+
+LARGE_INTEGER g_CpuSince = {};   // when the engine thread last came out of its wait
 
 LARGE_INTEGER StageStart() {
     if (0 == g_PerfFrequency.QuadPart) QueryPerformanceFrequency(&g_PerfFrequency);
@@ -486,8 +520,6 @@ XrAction g_AimAction = XR_NULL_HANDLE;
 // The menu button on the left controller. The right one belongs to the runtime on this
 // hardware and never reaches an application.
 XrAction g_MenuButtonAction = XR_NULL_HANDLE;
-bool g_PrevMenuButton = false;
-ULONGLONG g_MenuButtonPressedAt = 0;
 
 // Show the game's own window on a screen even though a map is loaded, so the settings and
 // the pause menu are reachable without taking the headset off.
@@ -528,6 +560,9 @@ XrAction g_ModeAction = XR_NULL_HANDLE;
 XrAction g_SeekForwardAction = XR_NULL_HANDLE;
 XrAction g_SeekBackAction = XR_NULL_HANDLE;
 bool g_ActionsAttached = false;
+
+// Whether the controllers in use are an Index's, for the words in the control table only.
+bool g_RuntimeIsSteamVr = false;
 
 // Render the eye passes with no session and no headset. Nothing reaches a runtime; the
 // point is that the pass loop, the per-pass camera and the UI compositing order can all
@@ -747,12 +782,12 @@ float ShapeStick(float v) {
 // construction, so every exit path calls one function and the list lives next to it.
 enum HeldKey {
     kHeldForward = 0, kHeldBack, kHeldLeft, kHeldRight,
-    kHeldCrouch, kHeldJump, kHeldUse, kHeldWalk, kHeldCount
+    kHeldCrouch, kHeldJump, kHeldUse, kHeldWalk, kHeldScore, kHeldCount
 };
 const unsigned short kHeldVk[kHeldCount] = {
-    'W', 'S', 'A', 'D', VK_CONTROL, VK_SPACE, 'E', VK_SHIFT
+    'W', 'S', 'A', 'D', VK_CONTROL, VK_SPACE, 'E', VK_SHIFT, VK_TAB
 };
-bool g_HeldKey[kHeldCount] = { false, false, false, false, false, false, false, false };
+bool g_HeldKey[kHeldCount] = {};
 
 void SetHeldKey(int which, bool want) {
     if (which < 0 || which >= kHeldCount) return;
@@ -815,6 +850,20 @@ bool g_CropValid[2] = { false, false };
 // SteamVR says yes, and nothing in this project checked it until the stereo would not fuse.
 bool g_FovMutable = false;
 bool g_FovMutableKnown = false;
+
+// Which way the HUD hangs while playing: it follows a player who turns round, late and all
+// the way. Watching a demo it stays where it was placed.
+AfxVrPlay::LazyYaw g_HudYaw;
+bool g_HudFollows = false;
+
+// The bot match's own rules, run again once its map is up. See LauncherLogic.h, MatchConfig.
+bool g_MatchConfigWanted = false;
+
+XrPosef MiddleOf(const XrView views[2]);
+XrPosef InFrontOf(const XrPosef & head, float metres);
+bool LookingThroughScope();
+bool g_CrosshairEnabled = true;
+bool FillCursorSwapchain(ID3D11DeviceContext * pContext);
 
 // --- the panel ------------------------------------------------------------------------
 //
@@ -892,7 +941,7 @@ PanelRegion g_PanelRegions[] = {
     // score, the round timer, health and money.
     { "score",   0.26f, 0.00f, 0.74f, 0.18f,    0.0f,  44.0f, 40.0f, 1.2f, true,  false, false },
     // Low and to the left, where a spectator's eyes go when they want the map.
-    { "radar",   0.00f, 0.00f, 0.21f, 0.28f,   78.0f, -36.0f, 20.0f, 1.0f, true,  false, false },
+    { "radar",   0.00f, 0.00f, 0.30f, 0.28f,   78.0f, -36.0f, 20.0f, 1.0f, true,  false, false },
     // Low and central, like a dashboard. It is also what a controller ray will click one
     // day, so close and below the line of sight is right.
     //
@@ -903,22 +952,19 @@ PanelRegion g_PanelRegions[] = {
     // it the viewer cannot see who they are watching, which is exactly what was needed to
     // tell whether the switch-player button had done anything.
     { "bar",     0.00f, 0.82f, 1.00f, 1.00f,    0.0f, -66.0f, 50.0f, 0.55f, true,  true,  false },
-    // Off, and NOT measured: there were no kills on screen when the sheet was captured, so
-    // this rect is a guess at where the feed appears. Turn it on with mirv_vr_panel region
-    // killfeed on and correct it with mirv_vr_panel rect.
-    { "killfeed",0.74f, 0.02f, 1.00f, 0.32f,  -40.0f,  26.0f, 24.0f, 2.0f, false, false, false },
-
-    // The player's own HUD, which only exists while playing and for which the spectator
-    // layout above has no place at all. Asked for from inside a bot game: "I cannot see
-    // what weapon I have or how many rounds are left" - and the hands are hidden, so there
-    // is not even a gun to look at.
+    // The player's own HUD, which only exists while playing. These rectangles are read out
+    // of the game's own layout files rather than off a picture: Panorama lays the HUD out in
+    // units of a 1080th of the window's HEIGHT, whatever its shape, so on the headset's tall
+    // window everything keeps its height and the sides move in.
     //
-    // These two rects are ESTIMATES, unlike every other row here. The rest were measured
-    // off a screenshot; these cannot be, because they live in the bottom 42 per cent of
-    // the sheet, which the display clamps away and no desktop capture can reach. Correct
-    // them with mirv_vr_panel rect while wearing it, then write the numbers back here.
-    { "health",  0.00f, 0.88f, 0.30f, 1.00f,   30.0f, -42.0f, 20.0f, 0.9f, true,  false, true  },
-    { "ammo",    0.68f, 0.86f, 1.00f, 1.00f,  -30.0f, -42.0f, 20.0f, 0.9f, true,  false, true  },
+    // Health, armour, ammunition, money and the kills of the round are one strip along the
+    // bottom: a dashboard, low enough to look down at and not through.
+    { "status",  0.00f, 0.80f, 1.00f, 1.00f,    0.0f, -34.0f, 50.0f, 1.10f, true,  false, true  },
+    // What is being done or asked: planting, defusing, picking up, the round's messages.
+    { "alerts",  0.18f, 0.58f, 0.82f, 0.80f,    0.0f, -17.0f, 28.0f, 1.30f, true,  false, true  },
+    // The guns and grenades carried, down the right.
+    { "weapons", 0.70f, 0.36f, 1.00f, 0.80f,  -36.0f, -26.0f, 16.0f, 1.10f, true,  false, true  },
+    { "killfeed",0.55f, 0.06f, 1.00f, 0.32f,  -30.0f,  24.0f, 26.0f, 1.80f, true,  false, true  },
 };
 const int kPanelRegionCount = (int)(sizeof(g_PanelRegions) / sizeof(g_PanelRegions[0]));
 
@@ -1014,6 +1060,7 @@ const int kPanelPlaceDelayFrames = 20;
 PFN_xrGetInstanceProcAddr xrGetInstanceProcAddr_ = nullptr;
 
 #define AFXVR_XR_FUNCS(X) \
+    X(xrGetActionStateFloat) X(xrApplyHapticFeedback) \
     X(xrCreateInstance) X(xrDestroyInstance) X(xrGetInstanceProperties) \
     X(xrGetSystem) X(xrGetSystemProperties) X(xrEnumerateViewConfigurationViews) \
     X(xrGetViewConfigurationProperties) \
@@ -1434,6 +1481,8 @@ float EffectiveFovDegrees(const XrFovf & fov) {
 }
 
 void DestroySwapchains();
+void ForgetOwnPictures();
+void ReleaseCardTimer();
 
 // Eight by eight of opaque white, for the pointer dot. Declared here because the
 // swapchains own its lifetime: it has to match their format, so it goes when they do.
@@ -1441,6 +1490,7 @@ ID3D11Texture2D * g_CursorWhite = nullptr;
 
 void ReleaseCursorTexture() {
     if (g_CursorWhite) { g_CursorWhite->Release(); g_CursorWhite = nullptr; }
+    ReleaseCardTimer();
 }
 
 bool EnsureSwapchains(ID3D11Texture2D * pTexture) {
@@ -1532,8 +1582,11 @@ bool EnsureSwapchains(ID3D11Texture2D * pTexture) {
         info.usageFlags = XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT | XR_SWAPCHAIN_USAGE_TRANSFER_DST_BIT;
         info.format = (int64_t)chosen;
         info.sampleCount = 1;
-        info.width  = (kCursorSwapchain == eye) ? kCursorTexels : desc.Width;
-        info.height = (kCursorSwapchain == eye) ? kCursorTexels : desc.Height;
+        info.width  = desc.Width;
+        info.height = desc.Height;
+        if (kCursorSwapchain == eye) { info.width = info.height = kCursorTexels; }
+        else if (kMenuSwapchain == eye) { info.width = AfxVrSettings::kMenuWidth; info.height = AfxVrSettings::kMenuHeight; }
+        else if (kFpsSwapchain == eye) { info.width = kFpsWidth; info.height = kFpsHeight; }
         info.faceCount = 1;
         info.arraySize = 1;
         info.mipCount = 1;
@@ -1576,6 +1629,7 @@ void DestroySwapchains() {
     // xrEndFrame rejected the world along with the stale panel.
     g_PanelCopied = false;
     g_PanelTicket = 0;
+    ForgetOwnPictures();
     for (int eye = 0; eye < kSwapchainCount; eye++) {
         if (g_Swapchain[eye] != XR_NULL_HANDLE && xrDestroySwapchain_) xrDestroySwapchain_(g_Swapchain[eye]);
         g_Swapchain[eye] = XR_NULL_HANDLE;
@@ -1654,6 +1708,9 @@ void CopyOrResolve(ID3D11DeviceContext * pContext, ID3D11Texture2D * pDst, ID3D1
     }
 }
 
+// One action for both hands.
+XrAction MakeActionForBoth(XrActionType type, const char * name, const char * localized);
+
 XrPath Path(const char * s) {
     XrPath p = XR_NULL_PATH;
     xrStringToPath_(g_Instance, s, &p);
@@ -1668,6 +1725,30 @@ XrAction MakeAction(XrActionType type, const char * name, const char * localized
     XrAction action = XR_NULL_HANDLE;
     if (!Check(xrCreateAction_(g_ActionSet, &info, &action), "xrCreateAction")) return XR_NULL_HANDLE;
     return action;
+}
+
+XrAction MakeActionForBoth(XrActionType type, const char * name, const char * localized) {
+    XrActionCreateInfo info = { XR_TYPE_ACTION_CREATE_INFO };
+    info.actionType = type;
+    strcpy_s(info.actionName, name);
+    strcpy_s(info.localizedActionName, localized);
+    info.countSubactionPaths = 2;
+    info.subactionPaths = g_HandPath;
+    XrAction action = XR_NULL_HANDLE;
+    if (!Check(xrCreateAction_(g_ActionSet, &info, &action), name)) return XR_NULL_HANDLE;
+    return action;
+}
+
+#include "MirvVrXrHands.inl"
+
+bool SuggestBindings(const char * profile, const std::vector<XrActionSuggestedBinding> & bindings) {
+    std::vector<XrActionSuggestedBinding> made;
+    for (size_t i = 0; i < bindings.size(); i++) if (XR_NULL_HANDLE != bindings[i].action) made.push_back(bindings[i]);
+    XrInteractionProfileSuggestedBinding suggested = { XR_TYPE_INTERACTION_PROFILE_SUGGESTED_BINDING };
+    suggested.interactionProfile = Path(profile);
+    suggested.countSuggestedBindings = (uint32_t)made.size();
+    suggested.suggestedBindings = made.data();
+    return Check(xrSuggestInteractionProfileBindings_(g_Instance, &suggested), profile);
 }
 
 bool CreateActions() {
@@ -1696,6 +1777,12 @@ bool CreateActions() {
     // The pointer. Two subaction paths on one action, so left and right are the same idea.
     g_HandPath[0] = Path("/user/hand/left");
     g_HandPath[1] = Path("/user/hand/right");
+    g_TriggerAction  = MakeActionForBoth(XR_ACTION_TYPE_FLOAT_INPUT, "trigger", "Trigger");
+    g_SqueezeAction  = MakeActionForBoth(XR_ACTION_TYPE_FLOAT_INPUT, "squeeze", "Squeeze");
+    g_PadAction      = MakeActionForBoth(XR_ACTION_TYPE_VECTOR2F_INPUT, "pad", "Trackpad position");
+    g_PadPressAction = MakeActionForBoth(XR_ACTION_TYPE_FLOAT_INPUT, "padpress", "Trackpad press");
+    g_GripAction     = MakeActionForBoth(XR_ACTION_TYPE_POSE_INPUT, "hand", "Hand");
+    g_BuzzAction     = MakeActionForBoth(XR_ACTION_TYPE_VIBRATION_OUTPUT, "buzz", "Vibration");
     {
         XrActionCreateInfo info = { XR_TYPE_ACTION_CREATE_INFO };
         info.actionType = XR_ACTION_TYPE_POSE_INPUT;
@@ -1715,41 +1802,50 @@ bool CreateActions() {
         return false;
     }
 
-    // Quest 3 controllers. One idea per control, and the two things a spectator reaches
-    // for most -- moving through the demo, and choosing who to watch -- on the triggers
-    // and the face buttons rather than wherever there happened to be room.
-    XrActionSuggestedBinding bindings[] = {
+    // The same idea on the same finger for both kinds of controller. The analogue controls
+    // are read as numbers (ReadSoftButtons), so the four old yes-or-no actions they replace
+    // are left without a binding.
+    std::vector<XrActionSuggestedBinding> shared = {
         { g_MoveAction,        Path("/user/hand/left/input/thumbstick") },
         { g_ResetAction,       Path("/user/hand/left/input/thumbstick/click") },
-        { g_PrevAction,        Path("/user/hand/left/input/x/click") },
-        { g_NextAction,        Path("/user/hand/left/input/y/click") },
-
         { g_TurnAction,        Path("/user/hand/right/input/thumbstick") },
         { g_RecenterAction,    Path("/user/hand/right/input/thumbstick/click") },
         { g_PauseAction,       Path("/user/hand/right/input/a/click") },
         { g_SlowMoAction,      Path("/user/hand/right/input/b/click") },
+        { g_TriggerAction,     Path("/user/hand/left/input/trigger/value") },
+        { g_TriggerAction,     Path("/user/hand/right/input/trigger/value") },
 
-        // Boolean actions bound to analogue inputs; the runtime picks the threshold.
-        { g_SeekBackAction,    Path("/user/hand/left/input/trigger/value") },
-        { g_SeekForwardAction, Path("/user/hand/right/input/trigger/value") },
-        { g_FreeLookAction,    Path("/user/hand/left/input/squeeze/value") },
-        { g_ModeAction,        Path("/user/hand/right/input/squeeze/value") },
-
-        // Where each hand points. "aim" is the pointing pose; "grip" is where the hand
-        // is, about twenty degrees of wrist away from it.
+        // Where each hand points, and where it is: about twenty degrees of wrist apart.
         { g_AimAction,         Path("/user/hand/left/input/aim/pose") },
         { g_AimAction,         Path("/user/hand/right/input/aim/pose") },
-
-        // The game's own menu, on a screen, over whatever is loaded.
-        { g_MenuButtonAction,  Path("/user/hand/left/input/menu/click") },
+        { g_GripAction,        Path("/user/hand/left/input/grip/pose") },
+        { g_GripAction,        Path("/user/hand/right/input/grip/pose") },
+        { g_BuzzAction,        Path("/user/hand/left/output/haptic") },
+        { g_BuzzAction,        Path("/user/hand/right/output/haptic") },
     };
 
-    XrInteractionProfileSuggestedBinding suggested = { XR_TYPE_INTERACTION_PROFILE_SUGGESTED_BINDING };
-    suggested.interactionProfile = Path("/interaction_profiles/oculus/touch_controller");
-    suggested.countSuggestedBindings = _countof(bindings);
-    suggested.suggestedBindings = bindings;
-    if (!Check(xrSuggestInteractionProfileBindings_(g_Instance, &suggested),
-               "xrSuggestInteractionProfileBindings")) return false;
+    std::vector<XrActionSuggestedBinding> index = shared;
+    index.push_back({ g_PrevAction,     Path("/user/hand/left/input/a/click") });
+    index.push_back({ g_NextAction,     Path("/user/hand/left/input/b/click") });
+    // How hard it is squeezed and not how closed the hand is: an Index is held by its grip.
+    index.push_back({ g_SqueezeAction,  Path("/user/hand/left/input/squeeze/force") });
+    index.push_back({ g_SqueezeAction,  Path("/user/hand/right/input/squeeze/force") });
+    index.push_back({ g_PadAction,      Path("/user/hand/left/input/trackpad") });
+    index.push_back({ g_PadAction,      Path("/user/hand/right/input/trackpad") });
+    index.push_back({ g_PadPressAction, Path("/user/hand/left/input/trackpad/force") });
+    index.push_back({ g_PadPressAction, Path("/user/hand/right/input/trackpad/force") });
+
+    std::vector<XrActionSuggestedBinding> touch = shared;
+    touch.push_back({ g_PrevAction,       Path("/user/hand/left/input/x/click") });
+    touch.push_back({ g_NextAction,       Path("/user/hand/left/input/y/click") });
+    touch.push_back({ g_SqueezeAction,    Path("/user/hand/left/input/squeeze/value") });
+    touch.push_back({ g_SqueezeAction,    Path("/user/hand/right/input/squeeze/value") });
+    touch.push_back({ g_MenuButtonAction, Path("/user/hand/left/input/menu/click") });
+
+    // One of the two is enough: a runtime need not know every controller there is.
+    const bool haveIndex = SuggestBindings("/interaction_profiles/valve/index_controller", index);
+    const bool haveTouch = SuggestBindings("/interaction_profiles/oculus/touch_controller", touch);
+    if (!haveIndex && !haveTouch) return false;
 
     return true;
 }
@@ -1804,32 +1900,33 @@ void PrintControls() {
         "\n"
         "PLAYING a map%s\n"
         "  left hand\n"
-        "    stick            walk, relative to your body\n"
+        "    stick            walk, the way you look\n"
         "    stick click      slow walk on / off  (currently %s)\n"
-        "    trigger          use: defuse, plant, open, pick a gun off the floor\n"
+        "    trigger          use: plant, defuse, open, pick a gun off the floor\n"
         "    grip             crouch  (held)\n"
-        "    X / Y            pick a team, while the picker is up\n"
+        "    A (X)            scoreboard  (held)\n"
+        "    B (Y)            buy menu\n"
+        "    trackpad (menu)  the VR menu.  held: Escape\n"
         "  right hand\n"
-        "    stick            turn the body\n"
-        "    stick click      reload\n"
-        "    trigger          fire  (held)\n"
-        "    grip             jump  (held)\n"
-        "    A                next weapon\n"
-        "    B                alternative fire  (held)\n"
+        "    stick            left and right turn, up and down change weapon\n"
+        "    stick click      reload.  held: drop the weapon\n"
+        "    trigger          fire, throw\n"
+        "    grip             talk  (held)\n"
+        "    A                jump\n"
+        "    B                the other fire: scope, silencer, burst, short throw\n"
+        "    trackpad         up 1, right 2, down 3, left 4, middle 5\n"
         "  aim               %s\n"
         "\n"
-        "EITHER WAY\n"
-        "    left menu        short: CS2's own window on a screen, and again to put it away\n"
-        "                     long: Escape\n"
-        "                     It is the ONLY thing that raises it. Team select and the buy\n"
-        "                     menu no longer bring it up by themselves - press this for them.\n"
+        "ON A SCREEN OR A MENU\n"
+        "    point and pull the trigger; the stick scrolls. While a team is being picked,\n"
+        "    left A joins T and left B joins CT.\n"
         "\n"
         "What the triggers do while watching is mirv_vr_triggers: players, seek or fov.\n"
         "Aiming is mirv_vr_aim hand|stick|off; vr.cfg asks for hand.\n"
         "Speeds and feel: mirv_vr_speed, mirv_vr_turn, mirv_vr_stick, mirv_vr_seek.\n",
         playing ? "   <- live" : "",
         g_HeldKey[kHeldWalk] ? "walking" : "running",
-        (kAimHand  == g_AimMethod) ? "the right controller, inside a window around where you look"
+        (kAimHand  == g_AimMethod) ? "the right controller"
       : (kAimStick == g_AimMethod) ? "the right stick"
                                    : "OFF -- nothing moves the mouse (mirv_vr_aim hand)");
 }
@@ -1860,6 +1957,17 @@ bool AttachActions() {
             }
         }
     }
+    if (XR_NULL_HANDLE != g_GripAction) {
+        for (int hand = 0; hand < 2; hand++) {
+            XrActionSpaceCreateInfo info = { XR_TYPE_ACTION_SPACE_CREATE_INFO };
+            info.action = g_GripAction;
+            info.subactionPath = g_HandPath[hand];
+            info.poseInActionSpace.orientation.w = 1.0f;
+            if (!Check(xrCreateActionSpace_(g_Session, &info, &g_GripSpace[hand]), "xrCreateActionSpace (hand)")) {
+                g_GripSpace[hand] = XR_NULL_HANDLE;
+            }
+        }
+    }
     if (XR_NULL_HANDLE == g_AimSpace[0] && XR_NULL_HANDLE == g_AimSpace[1]) {
         advancedfx::Warning("AFXVR: no pointer: neither hand's aim pose could be tracked.\n");
     }
@@ -1880,6 +1988,12 @@ bool GetVec2(XrAction action, float & x, float & y) {
 }
 
 bool GetPressed(XrAction action) {
+    // The four that are really analogue.
+    if (action == g_SeekForwardAction) return g_SoftTrigger[1].down;
+    if (action == g_SeekBackAction)    return g_SoftTrigger[0].down;
+    if (action == g_FreeLookAction)    return g_SoftSqueeze[0].down;
+    if (action == g_ModeAction)        return g_SoftSqueeze[1].down;
+
     XrActionStateGetInfo info = { XR_TYPE_ACTION_STATE_GET_INFO };
     info.action = action;
     XrActionStateBoolean state = { XR_TYPE_ACTION_STATE_BOOLEAN };
@@ -1911,6 +2025,21 @@ void LocateAim(XrTime displayTime) {
         g_AimPose[hand] = location.pose;
         g_AimValid[hand] = true;
     }
+
+    // The gun hand once more, a frame further on: the engine places the gun for the frame
+    // after this one.
+    g_GunPoseValid = false;
+    if (XR_NULL_HANDLE == g_GripSpace[1] || XR_NULL_HANDLE == g_AimSpace[1] || !xrLocateSpace_) return;
+    const XrTime next = displayTime + g_FrameState.predictedDisplayPeriod;
+    XrSpaceLocation grip = { XR_TYPE_SPACE_LOCATION }, aim = { XR_TYPE_SPACE_LOCATION };
+    if (XR_FAILED(xrLocateSpace_(g_GripSpace[1], g_Space, next, &grip))
+        || XR_FAILED(xrLocateSpace_(g_AimSpace[1], g_Space, next, &aim))) return;
+    const XrSpaceLocationFlags both =
+        XR_SPACE_LOCATION_POSITION_VALID_BIT | XR_SPACE_LOCATION_ORIENTATION_VALID_BIT;
+    if (both != (grip.locationFlags & both) || both != (aim.locationFlags & both)) return;
+    g_GunGrip = grip.pose;
+    g_GunAim = aim.pose;
+    g_GunPoseValid = true;
 }
 
 // How a hit on the sheet is turned into a mouse.
@@ -2025,6 +2154,21 @@ void MoveMouseToSheet(float u, float v, bool clickDown, bool clickUp) {
     SendInput(count, inputs, sizeof(INPUT));
 }
 
+// Upright, this far in front of a head and facing it.
+XrPosef InFrontOf(const XrPosef & head, float metres) {
+    const XrQuaternionf & q = head.orientation;
+    double yaw = atan2(2.0 * (q.w * q.y + q.z * q.x), 1.0 - 2.0 * (q.x * q.x + q.y * q.y));
+    XrPosef pose;
+    pose.position.x = head.position.x - (float)sin(yaw) * metres;
+    pose.position.y = head.position.y;
+    pose.position.z = head.position.z - (float)cos(yaw) * metres;
+    pose.orientation.x = 0.0f;
+    pose.orientation.y = (float)sin(yaw * 0.5);
+    pose.orientation.z = 0.0f;
+    pose.orientation.w = (float)cos(yaw * 0.5);
+    return pose;
+}
+
 void EngineThread_PlaceMenu() {
     if (!g_Mode.sheet) return;
 
@@ -2033,10 +2177,7 @@ void EngineThread_PlaceMenu() {
     {
         std::lock_guard<std::mutex> lock(g_ViewMutex);
         if (!g_ViewsValid) return;
-        mid = g_Views[0].pose;
-        mid.position.x = 0.5f * (g_Views[0].pose.position.x + g_Views[1].pose.position.x);
-        mid.position.y = 0.5f * (g_Views[0].pose.position.y + g_Views[1].pose.position.y);
-        mid.position.z = 0.5f * (g_Views[0].pose.position.z + g_Views[1].pose.position.z);
+        mid = MiddleOf(g_Views);
         aspect = g_MenuAspect;
     }
 
@@ -2044,16 +2185,7 @@ void EngineThread_PlaceMenu() {
     // alone. A screen that follows the eyes cannot be looked away from, and a menu is
     // exactly the thing somebody wants to glance away from and back to.
     if (!g_MenuPlaced) {
-        const XrQuaternionf & q = mid.orientation;
-        double yaw = atan2(2.0 * (q.w * q.y + q.z * q.x), 1.0 - 2.0 * (q.x * q.x + q.y * q.y));
-
-        g_MenuPose.position.x = mid.position.x - (float)sin(yaw) * g_MenuDistanceMetres;
-        g_MenuPose.position.y = mid.position.y;
-        g_MenuPose.position.z = mid.position.z - (float)cos(yaw) * g_MenuDistanceMetres;
-        g_MenuPose.orientation.x = 0.0f;
-        g_MenuPose.orientation.y = (float)sin(yaw * 0.5);
-        g_MenuPose.orientation.z = 0.0f;
-        g_MenuPose.orientation.w = (float)cos(yaw * 0.5);
+        g_MenuPose = InFrontOf(mid, g_MenuDistanceMetres);
         g_MenuPlaced = true;
 
         advancedfx::Message("AFXVR: menu screen placed, %.0f degrees wide at %.1f m.\n",
@@ -2355,10 +2487,6 @@ void ResetAimLearning() {
 }
 
 
-AfxVrMath::AimTracker g_TrackYaw;
-AfxVrMath::AimTracker g_TrackPitch;
-bool g_HandAimReady = false;     // the servo has been run, so the delay is known
-
 // Whether the hands and the gun belong to the body or to the headset while playing. Asked
 // for from inside the headset: "locking the hands to the headset is not a good idea".
 bool g_PlayFrameBody = true;
@@ -2367,55 +2495,6 @@ bool g_PlayFrameBody = true;
 // diagnosing cannot be told from a thing that looks identical: the crosshair slides across
 // the picture when the ROOM turns, whether or not the hand is doing anything at all.
 bool g_HandAimLog = true;
-
-// Where the right hand points, as world angles, from the poses that travelled with this
-// frame rather than from whatever the engine thread has since moved on to.
-//
-// Not the hand's direction copied onto the eye: the hand is half a metre from the eye, so
-// two parallel lines miss by that much at every distance. Aim the eye at a point fifteen
-// metres along the hand's ray instead, and the two cross where it matters.
-bool HandAimWorld(float & outYaw, float & outPitch) {
-    if (!g_AimValid[1]) return false;
-    if (!g_PanelFollowValid) return false;
-
-    float direction[3];
-    AfxVrMath::QuatRotate(g_AimPose[1].orientation.x, g_AimPose[1].orientation.y,
-                          g_AimPose[1].orientation.z, g_AimPose[1].orientation.w,
-                          0.0f, 0.0f, -1.0f, direction[0], direction[1], direction[2]);
-
-    const float reach = 15.0f;
-    float px = g_AimPose[1].position.x + direction[0] * reach;
-    float py = g_AimPose[1].position.y + direction[1] * reach;
-    float pz = g_AimPose[1].position.z + direction[2] * reach;
-
-    float ex = px - g_PanelFollowPos.x;
-    float ey = py - g_PanelFollowPos.y;
-    float ez = pz - g_PanelFollowPos.z;
-
-    double horizontal = sqrt((double)ex * ex + (double)ez * ez);
-    if (horizontal < 1e-4 && fabs((double)ey) < 1e-4) return false;
-
-    // Out of the room and into the world, the same mapping the crosshair uses backwards.
-    double xrYaw = atan2(-(double)ex, -(double)ez);
-    double xrPitch = atan2((double)ey, horizontal);
-
-    outYaw = AfxVrMath::NormalizeDegrees(
-        BodyForwardWorldDegrees()
-        + (float)((xrYaw - RoomForwardYawRadians()) * 180.0 / M_PI));
-    // Source counts pitch positive downwards.
-    outPitch = (float)(-xrPitch * 180.0 / M_PI);
-    if (outPitch >  89.0f) outPitch =  89.0f;
-    if (outPitch < -89.0f) outPitch = -89.0f;
-    return true;
-}
-
-void StopHandAim() {
-    g_HandAimReady = false;
-    g_ServoYaw.Cancel();
-    g_ServoPitch.Cancel();
-    g_TrackYaw.Reset();
-    g_TrackPitch.Reset();
-}
 
 // Aiming with the stick while the head keeps the picture.
 //
@@ -2427,11 +2506,6 @@ void StopHandAim() {
 // rotating smoothly under a head that is not turning is what makes people ill.
 float g_AimDeadzoneDegrees = 30.0f;
 float g_AimSnapDegrees = 30.0f;
-
-// How far off the centre of the view the hand may pull the aim. Inside this the crosshair
-// moves with the hand; beyond it the hand is simply pointing outside the picture, and the
-// way to shoot something there is to look at it.
-float g_AimWindowDegrees = 22.0f;
 
 // Counts a second at full throw. A count is not a degree - the game's own sensitivity
 // decides that - so this is a number for the person holding the controller to turn, and
@@ -2451,11 +2525,7 @@ float g_AimCarryY = 0.0f;
 
 bool g_FireHeld = false;
 bool g_AltFireHeld = false;
-bool g_PrevWeaponNext = false;
-bool g_PrevWeaponPrev = false;
-bool g_PrevReload = false;
 bool g_PrevWalkToggle = false;
-ULONGLONG g_HandAimRetryAt = 0;
 bool g_PrevAimCentre = false;
 bool g_PrevTeamT = false;
 bool g_PrevTeamCt = false;
@@ -2463,6 +2533,8 @@ bool g_PrevTeamCt = false;
 // Free look is forced on while playing; this puts back whatever it was before.
 bool g_FreeLookWasOn = false;
 bool g_FreeLookBeforePlay = false;
+
+void StopPlaying();
 
 void ReleaseGameButtons() {
     if (g_FireHeld)    { g_FireHeld = false;    QueueMouseButton(false, false); }
@@ -2477,292 +2549,96 @@ void ReleaseGameButtons() {
     // that no longer means anything.
     g_ServoYaw.Cancel();
     g_ServoPitch.Cancel();
+    StopPlaying();
 }
 
-// The whole playing layout, kept in one function so it can be read as a layout rather
-// than found scattered through the spectating one.
-//
-//   left stick    walk               right stick   aim
-//   left grip     crouch             right grip    jump
-//   left trigger  secondary fire     right trigger fire
-//   B             previous weapon    A             next weapon
-//   menu short    the window         menu long     escape
-//
-// Held things are held: crouch and jump are keys down, fire is a button down, and every
-// one of them is released by ReleaseHeldKeys and ReleaseGameButtons on any way out of
-// this mode. The weapons are edges, one notch of wheel each - which is what CS2 binds to
-// invnext and invprev by default, so nothing has to be rebound inside the game.
-void PlayingInput(float dt) {
+// Aiming with the stick instead of the hand, for whoever wants it (mirv_vr_aim stick). What
+// a count is worth is measured here, because this way has nothing better to go on.
+void StickAim(float dt, int & sentX, int & sentY) {
     float x = 0.0f, y = 0.0f;
-
-    if (GetVec2(g_MoveAction, x, y)) WalkFromStick(x, y);
-    else ReleaseHeldKeys();
-
-    // The aim.
-    //
-    // The angles are read BEFORE anything is sent this frame: that is what the gain
-    // estimator needs, and reading them afterwards would credit this frame's counts to a
-    // turn that has not happened yet.
     float base[3];
     AfxVr_GetBaseAngles(base);
     if (!g_GainInitialised) ResetAimLearning();
 
-    int sentX = 0, sentY = 0;
+    // Look at something and click the right stick to bring the aim to it. Refuses
+    // itself until a count is worth a known number of degrees.
+    bool gaze = GetPressed(g_RecenterAction);
+    if (gaze && !g_PrevAimCentre && g_AimGaze) {
+        g_GazeTargetYaw = AfxVr_ViewYawDegrees();
+        g_GazeTargetPitch = AfxVr_ViewPitchDegrees();
+        if (g_GazeTargetPitch >  89.0f) g_GazeTargetPitch =  89.0f;
+        if (g_GazeTargetPitch < -89.0f) g_GazeTargetPitch = -89.0f;
+        g_ServoYaw.Start();
+        g_ServoPitch.Start();
+    }
+    g_PrevAimCentre = gaze;
 
-    if (kAimHand == g_AimMethod) {
-        float handYaw = 0.0f, handPitch = 0.0f;
-        if (!HandAimWorld(handYaw, handPitch)) {
-            StopHandAim();
-        } else if (!g_HandAimReady) {
-            // Bring the aim onto the hand once, with the servo, because it measures the
-            // delay while it does it - and the tracker needs that number and does not
-            // measure it for itself.
-            if (!g_ServoYaw.Running() && !g_ServoPitch.Running()) {
-                if (AfxVrMath::AimServo::kReached == g_ServoYaw.outcome
-                    && AfxVrMath::AimServo::kReached == g_ServoPitch.outcome) {
-                    g_TrackYaw.Reset();
-                    g_TrackPitch.Reset();
-                    g_TrackPitch.wraps = false;
-                    g_TrackYaw.lagFrames = g_ServoYaw.lagFrames > 0 ? g_ServoYaw.lagFrames : 2;
-                    g_TrackPitch.lagFrames = g_TrackYaw.lagFrames;
-                    g_HandAimReady = true;
-                    advancedfx::Message("AFXVR: aiming with the hand; the game answers in %i frame(s).\n",
-                        g_TrackYaw.lagFrames);
-                } else if (AfxVrMath::AimServo::kGaveUp == g_ServoYaw.outcome
-                           || AfxVrMath::AimServo::kRefused == g_ServoYaw.outcome) {
-                    // Try again, on a slower beat.
-                    //
-                    // Cancel alone was a deadlock, and a review named it before a headset
-                    // did: Cancel does not clear the outcome, so the next frame reads the
-                    // same refusal, cancels again, and never starts anything. Worn, that is
-                    // "I can walk and shoot but the crosshair will not move", for ever,
-                    // with the log showing ready 0 and nothing ever sent.
-                    //
-                    // Putting it back to idle is what lets the next frame start a run. Half
-                    // a second between attempts, so a genuinely deaf game is not hammered
-                    // sixty times a second while the player is in a menu or dead.
-                    g_ServoYaw.Cancel();
-                    g_ServoPitch.Cancel();
-                    g_ServoYaw.outcome = AfxVrMath::AimServo::kIdle;
-                    g_ServoPitch.outcome = AfxVrMath::AimServo::kIdle;
-                    g_HandAimRetryAt = GetTickCount64() + 500;
-                } else if (GetTickCount64() >= g_HandAimRetryAt) {
-
-                    g_GazeTargetYaw = handYaw;
-                    g_GazeTargetPitch = handPitch;
-                    g_ServoYaw.Start();
-                    g_ServoPitch.Start();
-                }
-            }
-            if (g_ServoYaw.Running()) {
-                sentX = g_ServoYaw.Step(AfxVrMath::NormalizeDegrees(g_GazeTargetYaw - base[1]),
-                                        EffectiveGain(g_GainYaw, kSeedGainYaw));
-            }
-            if (g_ServoPitch.Running()) {
-                sentY = g_ServoPitch.Step(g_GazeTargetPitch - base[0],
-                                          EffectiveGain(g_GainPitch, kSeedGainPitch));
-            }
-        } else {
-            // The hand aims inside the area you are looking at; the head decides where
-            // that area is.
-            //
-            // Asked for from inside the headset, after the first attempt: "the turning is
-            // horrible - past a point it starts turning my head, in jerks. Either turn only
-            // when the head turns, and with the stick; and let the hand only aim within the
-            // region we are looking at."
-            //
-            // So the target is the GAZE, with the hand allowed to pull it a limited
-            // distance off centre. Turning the head moves the target and the body follows
-            // it smoothly, through the same tracker - no threshold, no snap, nothing to
-            // cross. The stick turns the room, which turns the gaze, which the body
-            // follows. And the crosshair stays in front of you where it can be seen
-            // instead of wandering to the edge of the picture.
-            //
-            // The cone this replaces was not wrong in principle - it is what a stick-aimed
-            // headset needs - but with the hand aiming it put a lurch in the middle of
-            // every wide movement, which is exactly the thing VR must not do.
-            float headYaw = AfxVr_ViewYawDegrees();
-            float headPitch = AfxVr_ViewPitchDegrees();
-
-            float offYaw = AfxVrMath::NormalizeDegrees(handYaw - headYaw);
-            float offPitch = handPitch - headPitch;
-            if (offYaw >  g_AimWindowDegrees) offYaw =  g_AimWindowDegrees;
-            if (offYaw < -g_AimWindowDegrees) offYaw = -g_AimWindowDegrees;
-            if (offPitch >  g_AimWindowDegrees) offPitch =  g_AimWindowDegrees;
-            if (offPitch < -g_AimWindowDegrees) offPitch = -g_AimWindowDegrees;
-
-            float targetYaw = AfxVrMath::NormalizeDegrees(headYaw + offYaw);
-            float targetPitch = headPitch + offPitch;
-            if (targetPitch >  89.0f) targetPitch =  89.0f;
-            if (targetPitch < -89.0f) targetPitch = -89.0f;
-
-            sentX = g_TrackYaw.Step(targetYaw, base[1], EffectiveGain(g_GainYaw, kSeedGainYaw));
-            sentY = g_TrackPitch.Step(targetPitch, base[0], EffectiveGain(g_GainPitch, kSeedGainPitch));
-        }
-
-        // What it decided FROM, not what it decided - the rule this project keeps learning.
-        // Once a second, so it can be left on while playing.
-        {
-            static ULONGLONG lastLogged = 0;
-            ULONGLONG now = GetTickCount64();
-            if (g_HandAimLog && now - lastLogged >= 1000) {
-                lastLogged = now;
-                advancedfx::Message(
-                    "AFXVR: hand %.1f/%.1f  game %.1f/%.1f  sent %i/%i  gain %.5f%s  lag %i  ready %i\n",
-                    handYaw, handPitch, base[1], base[0], sentX, sentY,
-                    EffectiveGain(g_GainYaw, kSeedGainYaw), g_GainYaw.Converged() ? " measured" : " seeded",
-                    g_TrackYaw.lagFrames, g_HandAimReady ? 1 : 0);
-            }
-        }
-
-
-    } else if (kAimStick == g_AimMethod) {
-        // Look at something and click the right stick to bring the aim to it. Refuses
-        // itself until a count is worth a known number of degrees.
-        bool gaze = GetPressed(g_RecenterAction);
-        if (gaze && !g_PrevAimCentre && g_AimGaze) {
-            g_GazeTargetYaw = AfxVr_ViewYawDegrees();
-            g_GazeTargetPitch = AfxVr_ViewPitchDegrees();
-            if (g_GazeTargetPitch >  89.0f) g_GazeTargetPitch =  89.0f;
-            if (g_GazeTargetPitch < -89.0f) g_GazeTargetPitch = -89.0f;
-            g_ServoYaw.Start();
-            g_ServoPitch.Start();
-        }
-        g_PrevAimCentre = gaze;
-
-        if (g_ServoYaw.Running()) {
-            sentX = g_ServoYaw.Step(AfxVrMath::NormalizeDegrees(g_GazeTargetYaw - base[1]),
-                                    EffectiveGain(g_GainYaw, kSeedGainYaw));
-        }
-        if (g_ServoPitch.Running()) {
-            sentY = g_ServoPitch.Step(g_GazeTargetPitch - base[0], EffectiveGain(g_GainPitch, kSeedGainPitch));
-        }
-
-        if (GetVec2(g_TurnAction, x, y)) {
-            float turn = ShapeStick(x);
-            float pitch = ShapeStick(y);
-            float gainYaw = EffectiveGain(g_GainYaw, kSeedGainYaw);
-            float gainPitch = EffectiveGain(g_GainPitch, kSeedGainPitch);
-
-            if (!g_ServoYaw.Running()) {
-                float wanted = (0.0f != gainYaw && g_GainYaw.Converged())
-                    ? (turn * g_AimDegreesPerSecond * dt / gainYaw) * -1.0f
-                    : turn * g_AimSpeed * dt;
-                sentX = AfxVrMath::TakeWholeUnits(wanted, g_AimCarryX);
-            }
-            if (!g_ServoPitch.Running()) {
-                float wanted = (0.0f != gainPitch && g_GainPitch.Converged())
-                    ? (-pitch * g_AimDegreesPerSecond * dt / gainPitch)
-                    : -pitch * g_AimSpeed * dt;
-                sentY = AfxVrMath::TakeWholeUnits(wanted, g_AimCarryY);
-            }
-        }
-
-        // And the body follows only when the aim reaches the edge of the cone.
-        float relative = AfxVrMath::NormalizeDegrees(base[1] - BodyForwardWorldDegrees());
-        float step = AfxVrMath::BodyTurnStep(relative, g_AimDeadzoneDegrees, g_AimSnapDegrees);
-        if (0.0f != step) AfxVr_AddYaw(step);
+    if (g_ServoYaw.Running()) {
+        sentX = g_ServoYaw.Step(AfxVrMath::NormalizeDegrees(g_GazeTargetYaw - base[1]),
+                                EffectiveGain(g_GainYaw, kSeedGainYaw));
+    }
+    if (g_ServoPitch.Running()) {
+        sentY = g_ServoPitch.Step(g_GazeTargetPitch - base[0], EffectiveGain(g_GainPitch, kSeedGainPitch));
     }
 
-    // Turning, whatever is driving the aim - including nothing.
-    //
-    // This lived inside the hand and stick branches, so with aiming switched off, which is
-    // the default, the right stick did nothing at all in a game. Reported from the headset
-    // as "the right stick will not let me turn round": it was not that a hundred and eighty
-    // degrees was too far, it was that no angle worked.
-    //
-    // In stick-aim the stick is the aim and the body follows through the cone, so turning
-    // is handled there instead.
-    if (kAimStick != g_AimMethod && GetVec2(g_TurnAction, x, y)) {
-        if (0.0f < g_SnapTurnDegrees) {
-            float step = AfxVrMath::SnapTurn(g_SnapTurn, x, g_SnapTurnDegrees);
-            if (step) AfxVr_AddYaw(step);
-        } else {
-            float t = ShapeStick(x);
-            if (t) AfxVr_AddYaw(-t * g_TurnSpeed * dt);
+    if (GetVec2(g_TurnAction, x, y)) {
+        float turn = ShapeStick(x);
+        float pitch = ShapeStick(y);
+        float gainYaw = EffectiveGain(g_GainYaw, kSeedGainYaw);
+        float gainPitch = EffectiveGain(g_GainPitch, kSeedGainPitch);
+
+        if (!g_ServoYaw.Running()) {
+            float wanted = (0.0f != gainYaw && g_GainYaw.Converged())
+                ? (turn * g_AimDegreesPerSecond * dt / gainYaw) * -1.0f
+                : turn * g_AimSpeed * dt;
+            sentX = AfxVrMath::TakeWholeUnits(wanted, g_AimCarryX);
+        }
+        if (!g_ServoPitch.Running()) {
+            float wanted = (0.0f != gainPitch && g_GainPitch.Converged())
+                ? (-pitch * g_AimDegreesPerSecond * dt / gainPitch)
+                : -pitch * g_AimSpeed * dt;
+            sentY = AfxVrMath::TakeWholeUnits(wanted, g_AimCarryY);
         }
     }
 
-    if (sentX || sentY) QueueMouseMove(sentX, sentY);
+    // And the body follows only when the aim reaches the edge of the cone.
+    float relative = AfxVrMath::NormalizeDegrees(base[1] - BodyForwardWorldDegrees());
+    float step = AfxVrMath::BodyTurnStep(relative, g_AimDeadzoneDegrees, g_AimSnapDegrees);
+    if (0.0f != step) AfxVr_AddYaw(step);
 
+    // Source stops the view at 89 degrees up and down, and a count that does nothing there
+    // must not teach that a count is worth nothing.
+    g_GainYaw.Feed(sentX, base[1]);
+    if (base[0] < 88.5f && base[0] > -88.5f) g_GainPitch.Feed(sentY, base[0]);
+}
 
-    // Everything sent this frame, servo, tracker and stick together: those bursts are the
-    // best training data there is.
-    //
-    // Except at a stop. Source clamps pitch at plus or minus 89 degrees, so once the view
-    // is looking straight up or straight down, further counts change nothing - and an
-    // estimator told "we sent a hundred counts and the angle did not move" learns that a
-    // count is worth zero degrees. After that the tracker refuses a zero gain and the
-    // vertical is dead for the rest of the session while the horizontal carries on working.
-    //
-    // That is exactly what was reported from inside the headset: "at first it moved in all
-    // directions, then only horizontally". A clamp is not a measurement; feed nothing there.
-    //
-    // The same reasoning covers a view that is not ours to move at all - dead, spectating a
-    // fixed camera, or frozen at a round start. A whole second of counts against an angle
-    // that cannot move would teach the same lie, so a view that has not moved AT ALL while
-    // counts were being sent is treated as not listening rather than as infinitely heavy.
-    {
-        bool pitchAtStop = (base[0] >= 88.5f) || (base[0] <= -88.5f);
+#include "MirvVrXrPlaying.inl"
 
-        static float lastYaw = 0.0f, lastPitch = 0.0f;
-        static int frozenFrames = 0;
-        bool moved = (fabsf(AfxVrMath::NormalizeDegrees(base[1] - lastYaw)) > 0.001f)
-                  || (fabsf(base[0] - lastPitch) > 0.001f);
-        if (moved || (0 == sentX && 0 == sentY)) frozenFrames = 0;
-        else frozenFrames++;
-        lastYaw = base[1];
-        lastPitch = base[0];
-        bool deaf = frozenFrames > 15;
+// Out of the game for whatever reason: nothing of ours may stay pressed or half done.
+void StopPlaying() {
+    SetTalking(false);
+    g_ScoreboardUp = false;
+    StopHandAim();
+}
 
-        if (!deaf) {
-            g_GainYaw.Feed(sentX, base[1]);
-            if (!pitchAtStop) g_GainPitch.Feed(sentY, base[0]);
-        }
-    }
+#include "MirvVrXrMenu.inl"
 
+void ForgetOwnPictures() {
+    g_MenuLayer.shown = 0;
+    g_FpsLayer.shown = 0;
+}
 
-    // The buttons.
-    //
-    //   left grip      crouch            right grip        jump
-    //   left trigger   use / defuse      right trigger     fire
-    //   left stick     walk              right stick       turn
-    //   left click     slow walk         right click       reload
-    //   X / Y          team, while a picker is up          A  next weapon
-    //                                                      B  alternative fire
-    //
-    // "Use" earns a trigger because it is the most needed contextual action in the game:
-    // defuse, plant, open, and pick a weapon off the ground - which CS2 does automatically
-    // only into an empty slot, so without this key a gun you are standing on stays there.
-    // Reported that way from the headset: "I step on a weapon and it does not pick up."
-    SetHeldKey(kHeldCrouch, GetPressed(g_FreeLookAction));   // left grip
-    SetHeldKey(kHeldJump,   GetPressed(g_ModeAction));       // right grip
-    SetHeldKey(kHeldUse,    GetPressed(g_SeekBackAction));   // left trigger
-
-    bool fire = GetPressed(g_SeekForwardAction);             // right trigger
-    if (fire != g_FireHeld) { g_FireHeld = fire; QueueMouseButton(false, fire); }
-
-    bool altFire = GetPressed(g_SlowMoAction);               // B
-    if (altFire != g_AltFireHeld) { g_AltFireHeld = altFire; QueueMouseButton(true, altFire); }
-
-    bool next = GetPressed(g_PauseAction);                   // A
-    if (next && !g_PrevWeaponNext) QueueMouseWheel(1);
-    g_PrevWeaponNext = next;
-
-    // Reload on the right stick's click, asked for by name. A tap, not a hold.
-    bool reload = GetPressed(g_RecenterAction);
-    if (reload && !g_PrevReload) QueueKeyTap('R');
-    g_PrevReload = reload;
-
-    // Slow walk toggles rather than being held: Shift in this game is held for whole
-    // crossings, and a thumb resting on a stick click for that long is not a thing anyone
-    // should have to do.
-    bool walkPress = GetPressed(g_ResetAction);              // left stick click
-    if (walkPress && !g_PrevWalkToggle) {
-        SetHeldKey(kHeldWalk, !g_HeldKey[kHeldWalk]);
-        advancedfx::Message("AFXVR: %s.\n", g_HeldKey[kHeldWalk] ? "walking" : "running");
-    }
-    g_PrevWalkToggle = walkPress;
+// Fetch what the controllers are doing. Before the hands are located as well as before the
+// buttons are read: a pose is only as fresh as the sync it follows.
+bool SyncActions() {
+    if (!g_ActionsAttached || XR_SESSION_STATE_FOCUSED != g_State) return false;
+    XrActiveActionSet active = { g_ActionSet, XR_NULL_PATH };
+    XrActionsSyncInfo sync = { XR_TYPE_ACTIONS_SYNC_INFO };
+    sync.countActiveActionSets = 1;
+    sync.activeActionSets = &active;
+    if (XR_FAILED(xrSyncActions_(g_Session, &sync))) return false;
+    ReadSoftButtons();
+    return true;
 }
 
 void ProcessInput(const AfxVrMath::ModeResult & mode) {
@@ -2774,15 +2650,8 @@ void ProcessInput(const AfxVrMath::ModeResult & mode) {
     if (!g_ActionsAttached || XR_SESSION_STATE_FOCUSED != g_State) {
         ReleaseHeldKeys();
         ReleaseGameButtons();
-        StopHandAim();
         return;
     }
-
-    XrActiveActionSet active = { g_ActionSet, XR_NULL_PATH };
-    XrActionsSyncInfo sync = { XR_TYPE_ACTIONS_SYNC_INFO };
-    sync.countActiveActionSets = 1;
-    sync.activeActionSets = &active;
-    if (XR_FAILED(xrSyncActions_(g_Session, &sync))) return;
 
     // The performance counter, not GetTickCount64.
     //
@@ -2805,21 +2674,22 @@ void ProcessInput(const AfxVrMath::ModeResult & mode) {
     // exists for: with a team picker or a buy menu ALREADY up, Escape dismisses the thing
     // the viewer wanted to point at.
     {
-        bool b = GetPressed(g_MenuButtonAction);
-        if (b && !g_PrevMenuButton) {
-            g_MenuButtonPressedAt = GetTickCount64();
-        } else if (!b && g_PrevMenuButton) {
-            if (GetTickCount64() - g_MenuButtonPressedAt >= 500) {
-                QueueKeyTap(VK_ESCAPE);
-                advancedfx::Message("AFXVR: escape.\n");
-            } else {
-                g_MenuOverride = !g_MenuOverride;
-                advancedfx::Message("AFXVR: the window %s.\n",
-                    g_MenuOverride ? "is on a screen in front of you" : "is off the screen");
-            }
+        // An Index has no menu button that reaches a program, so it is the left trackpad.
+        static AfxVrPlay::TapOrHold button;
+        switch (button.Step(GetPressed(g_MenuButtonAction) || g_SoftPad[0].down, NowSeconds(), 0.6)) {
+        case 1: OpenVrMenu(!g_VrMenuOpen); break;
+        case 2:
+            if (g_VrMenuOpen) OpenVrMenu(false);
+            QueueKeyTap(VK_ESCAPE);
+            Buzz(0, 0.5f, 40.0f);
+            break;
+        default: break;
         }
-        g_PrevMenuButton = b;
     }
+
+    // Our own menu has the hands while it is open. The gun still follows, so that moving it
+    // about can be seen.
+    if (g_VrMenuOpen) return;
 
     // Picking a team, without needing the pointer to work.
     //
@@ -2829,9 +2699,18 @@ void ProcessInput(const AfxVrMath::ModeResult & mode) {
     // team picker they cannot answer is stuck completely. jointeam is a plain console
     // command, so X and Y answer it directly - and those two buttons have no other job
     // while a modal is up, so this overloads nothing.
-    if (AfxVrMath::kVrModePlay == mode.mode && mode.pointer) {
-        bool t  = GetPressed(g_PrevAction);   // X
-        bool ct = GetPressed(g_NextAction);   // Y
+    //
+    // Only while there is no team yet. The same screen carries the buy menu, and there left
+    // B puts it away again; joining the other side by mistake would cost the round.
+    const bool noTeam = g_Facts.valid ? (2 != g_Facts.team && 3 != g_Facts.team) : false;
+    if (AfxVrMath::kVrModePlay == mode.mode && mode.pointer && !noTeam) {
+        const bool away = GetPressed(g_NextAction);
+        if (away && !g_PrevBuy) QueueKeyTap('B');
+        g_PrevBuy = away;
+    }
+    if (AfxVrMath::kVrModePlay == mode.mode && mode.pointer && noTeam) {
+        bool t  = GetPressed(g_PrevAction);   // left A, X
+        bool ct = GetPressed(g_NextAction);   // left B, Y
         if (t && !g_PrevTeamT) {
             QueueCommand("jointeam 2");
             advancedfx::Message("AFXVR: joining T.\n");
@@ -3134,6 +3013,7 @@ XrPosef PlaceRegion(const PanelRegion & region) {
 
     double anchorYaw = 2.0 * atan2((double)g_PanelPose.orientation.y,
                                    (double)g_PanelPose.orientation.w);
+    if (g_HudFollows && g_HudYaw.valid) anchorYaw = g_HudYaw.yaw * d2r;
     double yaw = anchorYaw + region.azimuthDegrees * g_PanelSpread * d2r;
     double el  = region.elevationDegrees * g_PanelSpread * d2r;
 
@@ -3208,15 +3088,28 @@ void EngineThread_WaitAndLocate() {
     g_StageWaitFrame.Add(1000.0 * SecondsSince(waitStart));
     g_FrameWaited = true;
 
-    // Input here too, which it was never going to hurt: one sync per frame either way, and
-    // a stick read at the top of the frame acts on the frame it was read for.
-    ProcessInput(g_Mode);
-
+    // The hands and the eyes at one instant, and then the buttons: a stick or a hand read at
+    // the top of the frame acts on the frame it was read for.
+    SyncActions();
     LocateViews(g_FrameState.predictedDisplayTime);
-
-    // The hands, at the same instant as the eyes. The caller places the sheet and then
-    // tests these rays on this thread, so the mouse and the ticket's dot share one hit.
     LocateAim(g_FrameState.predictedDisplayTime);
+
+    // Where the hand has been, for a throw.
+    if (g_AimValid[1]) {
+        const float at[3] = { g_AimPose[1].position.x, g_AimPose[1].position.y, g_AimPose[1].position.z };
+        g_Throw.Feed(at, (double)g_FrameState.predictedDisplayTime / 1e9);
+    } else {
+        g_Throw.Reset();
+    }
+
+    ProcessInput(g_Mode);
+}
+
+// A scope up, and a zoomed main pass to show for it.
+bool LookingThroughScope() {
+    const float fov = AfxVr_BaseFovDegrees();
+    return AfxVrMath::kVrModePlay == g_Mode.mode && !g_Mode.sheet && g_Facts.valid && g_Facts.alive && g_Facts.scoped
+        && fov > 1.0f && fov < 60.0f && AfxVr_PassEntryFovDegrees() > 0.5f;
 }
 
 void PublishFrameRecord(const XrView * rendered) {
@@ -3243,16 +3136,27 @@ void PublishFrameRecord(const XrView * rendered) {
     // for itself and g_FrameState here is a frame old.
     record.timingValid = g_LowLatency;
 
+    record.scoreboard = g_ScoreboardUp && AfxVrMath::kVrModePlay == g_Mode.mode && !g_Mode.sheet;
+    record.scorePose = g_ScorePose;
+    record.scoreSize.width = 2.0f * g_MenuDistanceMetres * tanf(0.5f * g_MenuWidthDegrees * (float)(M_PI / 180.0));
+    record.scoreSize.height = record.scoreSize.width * g_MenuAspect;
+    record.scoped = LookingThroughScope();
+    if (record.scoped) {
+        record.scopeFov = AfxVr_PassEntryFovDegrees();
+        record.scopeZoom = 90.0f / AfxVr_BaseFovDegrees();
+    }
+    record.menuOpen = g_VrMenuOpen;
+    record.menuPose = g_VrMenuPose;
+    record.menuCursor = g_VrMenuCursor;
+    record.showFps = g_Settings.showFps;
+
     if (rendered) {
         // Remember exactly what this frame is being rendered with, for the layer.
         g_RenderedViews[0] = record.rendered[0] = rendered[0];
         g_RenderedViews[1] = record.rendered[1] = rendered[1];
         g_RenderedViewsValid = record.renderedValid = true;
 
-        float base[3];
-        AfxVr_GetBaseAngles(base);
-        record.aimYaw = base[1];
-        record.aimPitch = base[0];
+        AimNow(record.aimYaw, record.aimPitch);
         record.bodyForwardWorld = BodyForwardWorldDegrees();
         record.roomForwardRadians = RoomForwardYawRadians();
     }
@@ -3516,11 +3420,26 @@ bool MirvVrXr_Start() {
 
     if (!LoadLoader()) return false;
 
-    const char * extensions[] = { XR_KHR_D3D11_ENABLE_EXTENSION_NAME };
+    std::vector<const char *> extensions(1, XR_KHR_D3D11_ENABLE_EXTENSION_NAME);
+    PFN_xrEnumerateInstanceExtensionProperties enumerate = nullptr;
+    xrGetInstanceProcAddr_(XR_NULL_HANDLE, "xrEnumerateInstanceExtensionProperties", (PFN_xrVoidFunction*)&enumerate);
+    bool rates = false;
+    if (enumerate) {
+        uint32_t n = 0;
+        if (XR_SUCCEEDED(enumerate(nullptr, 0, &n, nullptr)) && n) {
+            std::vector<XrExtensionProperties> have(n, { XR_TYPE_EXTENSION_PROPERTIES });
+            if (XR_SUCCEEDED(enumerate(nullptr, n, &n, have.data()))) {
+                for (uint32_t i = 0; i < n; i++) {
+                    rates = rates || 0 == strcmp(have[i].extensionName, XR_FB_DISPLAY_REFRESH_RATE_EXTENSION_NAME);
+                }
+            }
+        }
+    }
+    if (rates) extensions.push_back(XR_FB_DISPLAY_REFRESH_RATE_EXTENSION_NAME);
 
     XrInstanceCreateInfo createInfo = { XR_TYPE_INSTANCE_CREATE_INFO };
-    createInfo.enabledExtensionCount = _countof(extensions);
-    createInfo.enabledExtensionNames = extensions;
+    createInfo.enabledExtensionCount = (uint32_t)extensions.size();
+    createInfo.enabledExtensionNames = extensions.data();
     strcpy_s(createInfo.applicationInfo.applicationName, "cs2-vr-spectator");
     createInfo.applicationInfo.applicationVersion = 1;
     strcpy_s(createInfo.applicationInfo.engineName, "AfxHookSource2");
@@ -3536,10 +3455,18 @@ bool MirvVrXr_Start() {
 
     if (!LoadInstanceFunctions()) { MirvVrXr_Stop(); return false; }
 
+    g_xrEnumerateRates = nullptr; g_xrGetRate = nullptr; g_xrRequestRate = nullptr;
+    if (rates) {
+        xrGetInstanceProcAddr_(g_Instance, "xrEnumerateDisplayRefreshRatesFB", (PFN_xrVoidFunction*)&g_xrEnumerateRates);
+        xrGetInstanceProcAddr_(g_Instance, "xrGetDisplayRefreshRateFB", (PFN_xrVoidFunction*)&g_xrGetRate);
+        xrGetInstanceProcAddr_(g_Instance, "xrRequestDisplayRefreshRateFB", (PFN_xrVoidFunction*)&g_xrRequestRate);
+    }
+
     XrInstanceProperties instanceProps = { XR_TYPE_INSTANCE_PROPERTIES };
     if (XR_SUCCEEDED(xrGetInstanceProperties_(g_Instance, &instanceProps))) {
         // Narrow before printing: advancedfx::Message does not take 64-bit arguments,
         // and passing them shifts the whole list.
+        g_RuntimeIsSteamVr = nullptr != strstr(instanceProps.runtimeName, "SteamVR");
         advancedfx::Message("AFXVR: runtime \"%s\" version %u.%u.%u\n",
             instanceProps.runtimeName,
             (unsigned int)XR_VERSION_MAJOR(instanceProps.runtimeVersion),
@@ -3637,9 +3564,12 @@ bool MirvVrXr_SessionStart() {
     if (CreateActions()) AttachActions();
 
     // Cheap, once, and it turns an hour of bisecting a hang into one line of log.
-    if (SteamVrIsRunning()) {
+    ReadRates();
+    ApplyRate();
+
+    if (!g_RuntimeIsSteamVr && SteamVrIsRunning()) {
         advancedfx::Warning(
-            "AFXVR: SteamVR is running.\n"
+            "AFXVR: SteamVR is running, and it is not the runtime this game was given.\n"
             "AFXVR: On a Quest over Link, SteamVR is a client of the Oculus runtime and holds\n"
             "AFXVR: the headset. A session opened underneath it is not scheduled: xrWaitFrame\n"
             "AFXVR: takes hundreds of milliseconds, the frame rate collapses, and CS2 stops\n"
@@ -3682,6 +3612,12 @@ void MirvVrXr_SessionStop() {
     g_FrameBegun = false;
     g_FrameWaited = false;
     g_ProjViewsValid = false;
+    // An action set is attached to one session for good and its spaces went with it. The
+    // next session needs its own, or it has a picture and no hands.
+    for (int hand = 0; hand < 2; hand++) { g_AimSpace[hand] = g_GripSpace[hand] = XR_NULL_HANDLE; g_AimValid[hand] = false; }
+    g_GunPoseValid = false;
+    g_ActionsAttached = false;
+    g_VrMenuOpen = false;
     {
         std::lock_guard<std::mutex> lock(g_ViewMutex);
         g_ViewsValid = false;
@@ -3693,11 +3629,26 @@ void MirvVrXr_Stop() {
     if (XR_NULL_HANDLE != g_Instance && xrDestroyInstance_) xrDestroyInstance_(g_Instance);
     g_Instance = XR_NULL_HANDLE;
     g_SystemId = XR_NULL_SYSTEM_ID;
+    g_ActionSet = XR_NULL_HANDLE;     // destroyed with the instance
 }
 
 void MirvVrXr_EngineThread_Frame() {
     // First, before anything this function does can be counted as part of the frame.
     SampleFrameTime();
+
+    if (!g_SettingsLoaded) {
+        LoadSettingsOnce();
+        ApplyLiveSettings();
+        char match[8] = "";
+        DWORD n = GetEnvironmentVariableA("AFXVR_MATCH", match, sizeof(match));
+        g_MatchConfigWanted = 1 == n && '1' == match[0];
+    }
+    AfxVr_ReadGameFacts(g_Facts);
+    {
+        // From the end of the last wait to here is the game's own work.
+        if (g_CpuSince.QuadPart) g_StageCpu.Add(1000.0 * SecondsSince(g_CpuSince));
+        g_CpuSince.QuadPart = 0;
+    }
 
     PollEvents();
     MirvVrXrInternal::EngineThread_Pipe();
@@ -3908,6 +3859,27 @@ void MirvVrXr_EngineThread_Frame() {
 
         AfxVrMath::ModeResult next = AfxVrMath::DecideMode(in);
 
+        // A bot match's own rules, a moment after its map is up: the game mode's config runs
+        // as the map loads and would undo them. Again on every map of the same mode; a mode
+        // the player picked in CS2's own menu keeps the game's rules.
+        {
+            static std::string seenLevel;
+            static double dueAt = 0.0;
+            static int kind = -1;
+            const std::string now = in.mapLoaded && !in.demoPlaying ? level : "";
+            if (now != seenLevel) {
+                seenLevel = now;
+                dueAt = !now.empty() && g_MatchConfigWanted ? NowSeconds() + 2.0 : 0.0;
+            }
+            if (dueAt > 0.0 && NowSeconds() >= dueAt) {
+                dueAt = 0.0;
+                const int current = 10 * (int)AfxVr_ReadNumber("game_type", 0.0f, 9.0f, 0.0f)
+                                       + (int)AfxVr_ReadNumber("game_mode", 0.0f, 9.0f, 0.0f);
+                if (kind < 0) kind = current;
+                if (kind == current && g_MatchConfigWanted) QueueCommand("exec cs2vr/match");
+            }
+        }
+
         if (next.mode != g_Mode.mode || next.sheet != g_Mode.sheet) {
             // The inputs, not just the verdict. Every mode fault this project has had was
             // a signal that was wrong and said nothing about why.
@@ -4056,8 +4028,12 @@ void MirvVrXr_EngineThread_Frame() {
     // In low-latency mode this is where the frame's poses come from, located a few
     // microseconds ago rather than a whole frame ago.
     EngineThread_WaitAndLocate();
+    g_CpuSince = StageStart();
     EngineThread_PlaceMenu();
-    EngineThread_PointAtMenu();
+    // One hand, one menu: while ours is under the ray, the screen behind it is not clicked.
+    if (!EngineThread_PointAtVrMenu() && !g_VrMenuOpen) EngineThread_PointAtMenu();
+    else PublishCursor(CursorSnapshot());
+    EngineThread_DrawText();
 
     XrView views[2];
     bool haveViews;
@@ -4069,14 +4045,16 @@ void MirvVrXr_EngineThread_Frame() {
             views[1] = g_Views[1];
         }
     }
-    if (!haveViews) { PublishFrameRecord(nullptr); return; }
+    if (!haveViews) {
+        AfxVr_SetGun(false, nullptr, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f);
+        AfxVr_SetPass0Tiny(false);
+        PublishFrameRecord(nullptr);
+        return;
+    }
 
     // The head is the midpoint between the eyes: the spectator camera stays where the
     // demo put it, and each eye is offset from it.
-    XrPosef base = views[0].pose;
-    base.position.x = 0.5f * (views[0].pose.position.x + views[1].pose.position.x);
-    base.position.y = 0.5f * (views[0].pose.position.y + views[1].pose.position.y);
-    base.position.z = 0.5f * (views[0].pose.position.z + views[1].pose.position.z);
+    const XrPosef base = MiddleOf(views);
 
     // One orientation per eye, built as a quaternion, and both halves derived from it.
     //
@@ -4143,11 +4121,7 @@ void MirvVrXr_EngineThread_Frame() {
     if (g_PanelPlaceCountdown > 0) {
         g_PanelPlaceCountdown--;
         if (0 == g_PanelPlaceCountdown && g_PanelEnabled) {
-            XrPosef mid = views[0].pose;
-            mid.position.x = 0.5f * (views[0].pose.position.x + views[1].pose.position.x);
-            mid.position.y = 0.5f * (views[0].pose.position.y + views[1].pose.position.y);
-            mid.position.z = 0.5f * (views[0].pose.position.z + views[1].pose.position.z);
-            PlacePanelFrom(mid);
+            PlacePanelFrom(base);
             advancedfx::Message("AFXVR: panel placed in front of where you are looking.\n");
         }
     }
@@ -4190,6 +4164,21 @@ void MirvVrXr_EngineThread_Frame() {
         // not moving.
         if (g_MenuMode) AfxVr_SetHead(false, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f);
         else AfxVr_SetHead(true, hPitch, hYaw, hRoll, EffectiveFovDegrees(views[0].fov), rx, ry, rz);
+
+        // The HUD turns with a player who has turned, late and smoothly.
+        const bool playing = AfxVrMath::kVrModePlay == g_Mode.mode;
+        const double now = NowSeconds();
+        static double last = 0.0;
+        float dt = (float)(now - last);
+        last = now;
+        if (dt < 0.0f || dt > 0.1f) dt = 0.1f;
+        g_HudFollows = playing;
+        if (playing) g_HudYaw.Step(hYaw, dt); else g_HudYaw.valid = false;
+
+        EngineThread_PlaceGun(base, EffectiveFovDegrees(views[0].fov));
+        // The flat picture of the world is wasted work while the headset has its own two,
+        // unless a scope is being looked through or the picture is the sheet itself.
+        AfxVr_SetPass0Tiny(g_Settings.boost && playing && !g_Mode.sheet && !LookingThroughScope());
     }
 
     // What the projection layer reports has to be what was rendered, so publish the
@@ -4236,6 +4225,7 @@ void MirvVrXr_RenderThread_ClearForPanel(ID3D11DeviceContext * pContext, ID3D11T
     FrameRecord frame;
     if (!pContext || !pTexture || !ReadFrameRecord(ticket, frame)) return;
     if (!ModeWantsPanelClear(frame.mode)) return;
+    if (frame.scoped) return;          // the world in this picture is what is wanted
 
     if (pTexture != g_PanelClearFor) {
         MirvVrXr_ReleasePanelClearView();
@@ -4471,29 +4461,34 @@ bool EnsureCursorTexture(ID3D11Device * pDevice, DXGI_FORMAT format) {
     return true;
 }
 
+// The white mark, copied into its swapchain. The pointer, the crosshair and the VR menu's
+// dot all show it.
+namespace {
+bool FillCursorSwapchain(ID3D11DeviceContext * pContext) {
+    if (XR_NULL_HANDLE == g_Swapchain[kCursorSwapchain]) return false;
+    if (!EnsureCursorTexture(g_pDevice, g_SwapchainFormat)) return false;
+    uint32_t imageIndex = 0;
+    XrSwapchainImageAcquireInfo acquire = { XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO };
+    if (!Check(xrAcquireSwapchainImage_(g_Swapchain[kCursorSwapchain], &acquire, &imageIndex),
+               "xrAcquireSwapchainImage (mark)")) return false;
+    XrSwapchainImageWaitInfo wait = { XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO };
+    wait.timeout = XR_INFINITE_DURATION;
+    const bool ok = Check(xrWaitSwapchainImage_(g_Swapchain[kCursorSwapchain], &wait), "xrWaitSwapchainImage (mark)");
+    if (ok) pContext->CopyResource(g_SwapchainImages[kCursorSwapchain][imageIndex], g_CursorWhite);
+    XrSwapchainImageReleaseInfo release = { XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO };
+    xrReleaseSwapchainImage_(g_Swapchain[kCursorSwapchain], &release);
+    return ok;
+}
+} // namespace
+
 // Copies the white patch into the cursor swapchain and fills in the quad that shows it.
 // Returns false if there is nothing to draw.
 bool BuildCursorQuad(ID3D11DeviceContext * pContext, XrCompositionLayerQuad & quad,
                      const FrameRecord & frame) {
     if (!frame.valid || !frame.mode.sheet || !frame.mode.pointer || !frame.cursor.hit) return false;
-    if (XR_NULL_HANDLE == g_Swapchain[kCursorSwapchain]) return false;
     if (!EnsureCursorTexture(g_pDevice, g_SwapchainFormat)) return false;
 
-    uint32_t imageIndex = 0;
-    XrSwapchainImageAcquireInfo acquire = { XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO };
-    if (!Check(xrAcquireSwapchainImage_(g_Swapchain[kCursorSwapchain], &acquire, &imageIndex),
-               "xrAcquireSwapchainImage (cursor)")) return false;
-
-    bool ok = false;
-    XrSwapchainImageWaitInfo wait = { XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO };
-    wait.timeout = XR_INFINITE_DURATION;
-    if (Check(xrWaitSwapchainImage_(g_Swapchain[kCursorSwapchain], &wait), "xrWaitSwapchainImage (cursor)")) {
-        pContext->CopyResource(g_SwapchainImages[kCursorSwapchain][imageIndex], g_CursorWhite);
-        ok = true;
-    }
-    XrSwapchainImageReleaseInfo release = { XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO };
-    xrReleaseSwapchainImage_(g_Swapchain[kCursorSwapchain], &release);
-    if (!ok) return false;
+    if (!FillCursorSwapchain(pContext)) return false;
 
     quad = XrCompositionLayerQuad{ XR_TYPE_COMPOSITION_LAYER_QUAD };
     quad.layerFlags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
@@ -4523,7 +4518,6 @@ bool BuildCursorQuad(ID3D11DeviceContext * pContext, XrCompositionLayerQuad & qu
 // Both eyes at ten metres: the disparity error against a target at any real distance is
 // under half a degree, which is invisible, and one eye only is a trick that costs more
 // than it saves here.
-bool g_CrosshairEnabled = true;
 float g_CrosshairDistanceMetres = 10.0f;
 float g_CrosshairSizeDegrees = 0.8f;
 
@@ -4535,6 +4529,8 @@ bool BuildCrosshairQuad(ID3D11DeviceContext * pContext, XrCompositionLayerQuad &
     // world; even the two eyes must name the same record before its aim can be used.
     if (!ticket || !frame.valid || !frame.renderedValid || frame.serial != ticket) return false;
     if (AfxVrMath::kVrModePlay != frame.mode.mode || frame.mode.pointer) return false;
+    // A scope has its own, and with our menu up nothing is being aimed at.
+    if (frame.scoped || frame.scoreboard || frame.menuOpen) return false;
     if (XR_NULL_HANDLE == g_Swapchain[kCursorSwapchain]) return false;
     if (!g_PanelFollowValid) return false;
     if (!EnsureCursorTexture(g_pDevice, g_SwapchainFormat)) return false;
@@ -4555,21 +4551,7 @@ bool BuildCrosshairQuad(ID3D11DeviceContext * pContext, XrCompositionLayerQuad &
     direction.y = (float)( sin(pitch));
     direction.z = (float)(-cos(yaw) * cosPitch);
 
-    uint32_t imageIndex = 0;
-    XrSwapchainImageAcquireInfo acquire = { XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO };
-    if (!Check(xrAcquireSwapchainImage_(g_Swapchain[kCursorSwapchain], &acquire, &imageIndex),
-               "xrAcquireSwapchainImage (crosshair)")) return false;
-
-    bool ok = false;
-    XrSwapchainImageWaitInfo wait = { XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO };
-    wait.timeout = XR_INFINITE_DURATION;
-    if (Check(xrWaitSwapchainImage_(g_Swapchain[kCursorSwapchain], &wait), "xrWaitSwapchainImage (crosshair)")) {
-        pContext->CopyResource(g_SwapchainImages[kCursorSwapchain][imageIndex], g_CursorWhite);
-        ok = true;
-    }
-    XrSwapchainImageReleaseInfo release = { XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO };
-    xrReleaseSwapchainImage_(g_Swapchain[kCursorSwapchain], &release);
-    if (!ok) return false;
+    if (!FillCursorSwapchain(pContext)) return false;
 
     quad = XrCompositionLayerQuad{ XR_TYPE_COMPOSITION_LAYER_QUAD };
     quad.layerFlags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
@@ -4591,6 +4573,130 @@ bool BuildCrosshairQuad(ID3D11DeviceContext * pContext, XrCompositionLayerQuad &
     quad.size.width = 2.0f * g_CrosshairDistanceMetres * half;
     quad.size.height = quad.size.width;
     return true;
+}
+
+// What a scope sees. The main pass is drawn from the player's own eye along the aim, with
+// the game's zoomed field of view; its middle is hung two metres away along that same aim
+// and enlarged as much as the scope enlarges. The eyes themselves are never zoomed, which
+// would swing the whole world with every turn of the head.
+static bool BuildScopeQuad(XrCompositionLayerQuad & quad, const FrameRecord & frame) {
+    if (!frame.valid || !frame.scoped || !g_PanelFollowValid || !g_SwapchainWidth || !g_SwapchainHeight) return false;
+    const double d2r = M_PI / 180.0;
+    const double halfSource = tan(0.5 * frame.scopeFov * d2r);          // the whole picture's half width
+    const double halfShown = tan(22.0 * d2r);
+    double share = halfShown / (halfSource * frame.scopeZoom);          // of it that fills the scope
+    const double tallest = (double)g_SwapchainHeight / (double)g_SwapchainWidth;
+    if (share > 1.0) share = 1.0;
+    if (share > tallest) share = tallest;
+    const int size = (int)(share * (double)g_SwapchainWidth) & ~1;
+    if (size < 16) return false;
+
+    const double yaw = frame.roomForwardRadians
+        + AfxVrMath::NormalizeDegrees(frame.aimYaw - frame.bodyForwardWorld) * d2r;
+    const double pitch = -frame.aimPitch * d2r;
+    const float distance = 2.0f;
+
+    quad = XrCompositionLayerQuad{ XR_TYPE_COMPOSITION_LAYER_QUAD };
+    quad.space = g_Space;
+    quad.eyeVisibility = XR_EYE_VISIBILITY_BOTH;
+    quad.pose.position.x = g_PanelFollowPos.x + (float)(-sin(yaw) * cos(pitch)) * distance;
+    quad.pose.position.y = g_PanelFollowPos.y + (float)(sin(pitch)) * distance;
+    quad.pose.position.z = g_PanelFollowPos.z + (float)(-cos(yaw) * cos(pitch)) * distance;
+    AfxVrMath::YawThenPitchQuat((float)yaw, (float)pitch,
+                                quad.pose.orientation.x, quad.pose.orientation.y,
+                                quad.pose.orientation.z, quad.pose.orientation.w);
+    quad.subImage.swapchain = g_Swapchain[kPanelSwapchain];
+    quad.subImage.imageRect.offset = { ((int32_t)g_SwapchainWidth - size) / 2, ((int32_t)g_SwapchainHeight - size) / 2 };
+    quad.subImage.imageRect.extent = { size, size };
+    quad.size.width = quad.size.height = 2.0f * distance * (float)(halfSource * frame.scopeZoom * share);
+    return true;
+}
+
+// The scoreboard: the whole window's HUD, over the world, for as long as it is held up.
+static bool BuildScoreQuad(XrCompositionLayerQuad & quad, const FrameRecord & frame) {
+    if (!frame.valid || !frame.scoreboard || !g_SwapchainWidth || !g_SwapchainHeight) return false;
+    quad = XrCompositionLayerQuad{ XR_TYPE_COMPOSITION_LAYER_QUAD };
+    quad.layerFlags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
+    quad.space = g_Space;
+    quad.eyeVisibility = XR_EYE_VISIBILITY_BOTH;
+    quad.pose = frame.scorePose;
+    quad.subImage.swapchain = g_Swapchain[kPanelSwapchain];
+    quad.subImage.imageRect.extent = { (int32_t)g_SwapchainWidth, (int32_t)g_SwapchainHeight };
+    quad.size = frame.scoreSize;
+    return true;
+}
+
+// What the graphics card spends on a frame's two eyes, from the end of the main picture to
+// the end of the second one. Asked for with timestamps, and read whenever they are ready:
+// waiting for the answer would cost more than the thing being measured.
+struct CardTimer {
+    static const int kRing = 6;
+    ID3D11Query * span[kRing] = {}, * start[kRing] = {}, * stop[kRing] = {};
+    bool asked[kRing] = {};
+    int at = 0;
+    bool open = false, failed = false;
+
+    bool Make(int i) {
+        if (span[i]) return true;
+        if (failed || !g_pDevice) return false;
+        D3D11_QUERY_DESC desc = {};
+        desc.Query = D3D11_QUERY_TIMESTAMP_DISJOINT;
+        failed = FAILED(g_pDevice->CreateQuery(&desc, &span[i]));
+        desc.Query = D3D11_QUERY_TIMESTAMP;
+        failed = failed || FAILED(g_pDevice->CreateQuery(&desc, &start[i])) || FAILED(g_pDevice->CreateQuery(&desc, &stop[i]));
+        return !failed;
+    }
+    void Begin(ID3D11DeviceContext * context) {
+        if (D3D11_DEVICE_CONTEXT_IMMEDIATE != context->GetType()) return;
+        if (open) { context->End(span[at]); open = false; }
+        at = (at + 1) % kRing;
+        if (!Make(at)) return;
+        Read(context, at);
+        context->Begin(span[at]);
+        context->End(start[at]);
+        open = true;
+    }
+    void Finish(ID3D11DeviceContext * context) {
+        if (!open || D3D11_DEVICE_CONTEXT_IMMEDIATE != context->GetType()) return;
+        context->End(stop[at]);
+        context->End(span[at]);
+        asked[at] = true;
+        open = false;
+    }
+    void Read(ID3D11DeviceContext * context, int i) {
+        if (!asked[i]) return;
+        asked[i] = false;
+        D3D11_QUERY_DATA_TIMESTAMP_DISJOINT clock = {};
+        UINT64 from = 0, to = 0;
+        if (S_OK != context->GetData(span[i], &clock, sizeof(clock), D3D11_ASYNC_GETDATA_DONOTFLUSH)
+            || S_OK != context->GetData(start[i], &from, sizeof(from), D3D11_ASYNC_GETDATA_DONOTFLUSH)
+            || S_OK != context->GetData(stop[i], &to, sizeof(to), D3D11_ASYNC_GETDATA_DONOTFLUSH)) return;
+        if (clock.Disjoint || !clock.Frequency || to < from) return;
+        g_StageGpu.Add(1000.0 * (double)(to - from) / (double)clock.Frequency);
+    }
+    void Release() {
+        for (int i = 0; i < kRing; i++) {
+            if (span[i]) span[i]->Release();
+            if (start[i]) start[i]->Release();
+            if (stop[i]) stop[i]->Release();
+            span[i] = start[i] = stop[i] = nullptr;
+            asked[i] = false;
+        }
+        open = failed = false;
+    }
+} g_CardTimer;
+
+namespace { void ReleaseCardTimer() { g_CardTimer.Release(); } }
+
+static void KeepTimings() {
+    g_LastCpuMs = (float)g_StageCpu.Mean();
+    g_LastGpuMs = (float)g_StageGpu.Mean();
+    if (g_LogFps) {
+        advancedfx::Message("AFXVR:   game %.2f ms (worst %.2f)  graphics card, both eyes %.2f ms (worst %.2f)\n",
+            g_StageCpu.Mean(), g_StageCpu.worstMs, g_StageGpu.Mean(), g_StageGpu.worstMs);
+    }
+    g_StageCpu.Reset();
+    g_StageGpu.Reset();
 }
 
 static bool BuildSheetQuad(XrCompositionLayerQuad & quad, const FrameRecord & frame) {
@@ -4704,11 +4810,15 @@ static void RenderThread_MenuFrame(ID3D11DeviceContext * pContext, ID3D11Texture
     XrCompositionLayerQuad cursor = {};
     bool haveCursor = haveSheet && BuildCursorQuad(pContext, cursor, frame);
 
-    const XrCompositionLayerBaseHeader * layers[2];
+    XrCompositionLayerQuad own[3];
+    const int ownCount = haveSheet ? BuildOwnQuads(pContext, frame, own) : 0;
+
+    const XrCompositionLayerBaseHeader * layers[2 + 3];
     int layerCount = 0;
     if (haveSheet) {
         layers[layerCount++] = (XrCompositionLayerBaseHeader*)&quad;
         if (haveCursor) layers[layerCount++] = (XrCompositionLayerBaseHeader*)&cursor;
+        for (int i = 0; i < ownCount; i++) layers[layerCount++] = (XrCompositionLayerBaseHeader*)&own[i];
     }
 
     XrFrameEndInfo endInfo = { XR_TYPE_FRAME_END_INFO };
@@ -4730,6 +4840,7 @@ static void RenderThread_MenuFrame(ID3D11DeviceContext * pContext, ID3D11Texture
     // never announces itself, because "submitting frames to the headset" is reported on two
     // eyes being copied and menu mode copies none. A minute of silence and then "still
     // nothing from the hook" is what success looked like.
+    if (layerCount > 0) PictureHasReachedTheHeadset();
     if (!g_ReportedFirstMenu && layerCount > 0) {
         g_ReportedFirstMenu = true;
         advancedfx::Message("AFXVR: showing the menu in the headset. Point a controller at it.\n");
@@ -4748,6 +4859,8 @@ static void RenderThread_MenuFrame(ID3D11DeviceContext * pContext, ID3D11Texture
                 (XR_SESSION_STATE_FOCUSED == g_State) ? "" : "  session ",
                 (XR_SESSION_STATE_FOCUSED == g_State) ? "" : SessionStateName(g_State));
         }
+        KeepTimings();
+        g_StageWaitFrame.Reset();
     }
 }
 
@@ -4768,6 +4881,7 @@ void MirvVrXr_RenderThread_SubmitPanel(ID3D11DeviceContext * pContext, ID3D11Tex
     }
 
     if (!g_SessionRunning || !haveRecord) return;
+    if (frame.mode.worldInEyes) g_CardTimer.Begin(pContext);
 
     // No map: the whole frame happens here, because nothing else will.
     //
@@ -4861,6 +4975,7 @@ void MirvVrXr_RenderThread_SubmitEye(int eyeIndex, ID3D11DeviceContext * pContex
         g_FrameBegun = true;
 
         if (!g_LowLatency) {
+            SyncActions();
             ProcessInput(g_SubmittedFrame.mode);
             LocateViews(g_RtFrameState.predictedDisplayTime);
         }
@@ -5076,6 +5191,7 @@ void MirvVrXr_RenderThread_SubmitEye(int eyeIndex, ID3D11DeviceContext * pContex
     // A begun frame must always be ended, with or without a layer. Leaving one open is
     // what stalls the runtime.
     if (1 == eyeIndex) {
+        g_CardTimer.Finish(pContext);
         for (int eye = 0; eye < 2; eye++) {
             // g_ProjViews is indexed by *view*, which the runtime requires to be left then
             // right. The swapchain it points at is the one the pass that rendered that
@@ -5113,6 +5229,7 @@ void MirvVrXr_RenderThread_SubmitEye(int eyeIndex, ID3D11DeviceContext * pContex
             && XR_NULL_HANDLE != g_Swapchain[kPanelSwapchain]
             && g_SwapchainWidth > 0 && g_SwapchainHeight > 0;
         bool havePanel = havePanelImage && !g_SubmittedFrame.mode.sheet
+            && !g_SubmittedFrame.scoped && !g_SubmittedFrame.scoreboard
             && g_PanelEnabled && g_PanelShown && g_PanelPlaced;
         bool haveSheet = havePanelImage && g_SubmittedFrame.mode.worldInEyes
             && BuildSheetQuad(quads[quadCount], g_SubmittedFrame);
@@ -5134,6 +5251,10 @@ void MirvVrXr_RenderThread_SubmitEye(int eyeIndex, ID3D11DeviceContext * pContex
                 g_PanelFollowPos.z += (mid.z - g_PanelFollowPos.z) * kPanelFollowAlpha;
             }
         }
+
+        if (havePanelImage && !haveSheet && g_SubmittedFrame.scoped
+            && BuildScopeQuad(quads[quadCount], g_SubmittedFrame)) quadCount++;
+        else if (havePanelImage && !haveSheet && BuildScoreQuad(quads[quadCount], g_SubmittedFrame)) quadCount++;
 
         if (havePanel && g_PanelCutUp) {
             for (int i = 0; i < kPanelRegionCount && quadCount < kMaxPanelQuads; i++) {
@@ -5188,7 +5309,7 @@ void MirvVrXr_RenderThread_SubmitEye(int eyeIndex, ID3D11DeviceContext * pContex
         }
 
         // The world, the sheet or HUD groups, and the pointer or crosshair.
-        const XrCompositionLayerBaseHeader * layers[3 + kMaxPanelQuads];
+        const XrCompositionLayerBaseHeader * layers[3 + kMaxPanelQuads + 3];
         int layerCount = 0;
 
         XrFrameEndInfo endInfo = { XR_TYPE_FRAME_END_INFO };
@@ -5207,6 +5328,9 @@ void MirvVrXr_RenderThread_SubmitEye(int eyeIndex, ID3D11DeviceContext * pContex
         XrCompositionLayerQuad cursor = {};
         bool haveCursor = haveWorld && haveSheet && BuildCursorQuad(pContext, cursor, g_SubmittedFrame);
 
+        XrCompositionLayerQuad own[3];
+        const int ownCount = haveWorld ? BuildOwnQuads(pContext, g_SubmittedFrame, own) : 0;
+
         if (haveWorld) layers[layerCount++] = (XrCompositionLayerBaseHeader*)&layer;
         // Only with a world layer under them: a frame of nothing but HUD quads is a frame
         // with no world in it, which is worse than a frame with no HUD.
@@ -5214,6 +5338,7 @@ void MirvVrXr_RenderThread_SubmitEye(int eyeIndex, ID3D11DeviceContext * pContex
             for (int i = 0; i < quadCount; i++) layers[layerCount++] = (XrCompositionLayerBaseHeader*)&quads[i];
             if (haveCursor) layers[layerCount++] = (XrCompositionLayerBaseHeader*)&cursor;
             if (haveCrosshair) layers[layerCount++] = (XrCompositionLayerBaseHeader*)&crosshair;
+            for (int i = 0; i < ownCount; i++) layers[layerCount++] = (XrCompositionLayerBaseHeader*)&own[i];
         }
 
         endInfo.layerCount = (uint32_t)layerCount;
@@ -5259,12 +5384,14 @@ void MirvVrXr_RenderThread_SubmitEye(int eyeIndex, ID3D11DeviceContext * pContex
                     g_TicketMisses ? "  SOME FRAMES FELL OUT OF THE RING" : "");
                 g_TicketLagSum = 0; g_TicketLagCount = 0; g_TicketLagWorst = 0; g_TicketMisses = 0;
             }
+            KeepTimings();
             g_StageWaitFrame.Reset();
             g_StageLocate.Reset();
             g_StageCopy.Reset();
             g_StageEndFrame.Reset();
         }
 
+        if (haveWorld) PictureHasReachedTheHeadset();
         if (!g_ReportedFirstSubmit && 2 == g_EyesCopied) {
             g_ReportedFirstSubmit = true;
             advancedfx::Message("AFXVR: submitting frames to the headset.\n");
@@ -5800,7 +5927,7 @@ CON_COMMAND(mirv_vr_panel, "cs2-vr-spectator: the demo menu on a flat panel in s
             // Place it where the viewer is looking now, rather than wherever it was left.
             {
                 std::lock_guard<std::mutex> lock(g_ViewMutex);
-                if (g_ViewsValid) PlacePanelFrom(g_Views[0].pose);
+                if (g_ViewsValid) PlacePanelFrom(MiddleOf(g_Views));
             }
             advancedfx::Message(
                 "mirv_vr_panel: on, %.2f m wide at %.2f m.\n"
@@ -5820,7 +5947,7 @@ CON_COMMAND(mirv_vr_panel, "cs2-vr-spectator: the demo menu on a flat panel in s
         if (!_stricmp(arg1, "place")) {
             std::lock_guard<std::mutex> lock(g_ViewMutex);
             if (g_ViewsValid) {
-                PlacePanelFrom(g_Views[0].pose);
+                PlacePanelFrom(MiddleOf(g_Views));
                 advancedfx::Message("mirv_vr_panel: placed in front of you.\n");
             } else {
                 advancedfx::Warning("mirv_vr_panel: no head pose yet; start the session first.\n");

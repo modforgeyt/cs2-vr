@@ -136,7 +136,8 @@ foreach ($doc in @('README.md', 'CHANGES.md', 'LICENSE', 'NOTICE', 'THIRD-PARTY.
 Set-Content -Path (Join-Path $stage 'VERSION.txt') -Encoding utf8 -Value @(
     "cs2vr $Version",
     "made for CS2 build (ClientVersion) $Cs2Build",
-    "https://github.com/vr-meta/cs2-vr-spectator"
+    "a changed copy of https://github.com/vr-meta/cs2-vr-spectator",
+    "early test version: not yet run in CS2 or a headset"
 )
 
 # --- checks that fail the release rather than the user ----------------------------------

@@ -27,7 +27,6 @@ struct AfxVrGameFacts {
     int carried[kMostCarried] = {};
     int carriedCount = 0;
     char name[64] = "";       // the player's own
-    float origin[3] = {};     // their feet, in the map
     bool vrTag = false;       // the scoreboard's tag beside it is VR
 
     bool inBombSite = false, bombSiteKnown = false;

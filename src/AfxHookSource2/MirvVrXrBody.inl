@@ -643,8 +643,8 @@ void EngineThread_BuildBody(const XrPosef & head, float dt) {
 // --- "VR" beside the name ----------------------------------------------------------------
 
 // CS2 takes a name from Steam when it connects. What is asked for here is for this server
-// alone and touches no profile; whether the server listens is the server's to say. The
-// other line is a mark that a server's own plugin can read.
+// alone and touches no profile; whether the server listens is the server's to say. A server
+// with the add-on is told instead that this player is in VR, and shows the tag itself.
 void TellTheServer(const char * level) {
     const bool inVr = g_SessionRunning && (XR_SESSION_STATE_FOCUSED == g_State || XR_SESSION_STATE_VISIBLE == g_State);
     const double now = NowSeconds();
@@ -653,13 +653,11 @@ void TellTheServer(const char * level) {
     const bool live = g_Link.Live();
     const bool say = inVr && g_Settings.vrTag;
     const char * line = g_Link.Step(now, level,
-        say && (g_Facts.valid || AfxVrBomb::ServerLink::kOff != g_Link.state), tag, g_Facts.valid ? g_Facts.team : 0);
+        say && (g_Facts.valid || AfxVrBomb::ServerLink::kOff != g_Link.state), tag,
+        g_Facts.valid && (2 == g_Facts.team || 3 == g_Facts.team));
     if (line) {
-        // The mark is only true while the headset has the picture.
-        const bool yes = 0 == strcmp(line, "cs2vr_hello 1");
-        if (yes || !say) QueueCommand(yes ? "setinfo cs2vr 1" : "setinfo cs2vr 0");
-        QueueCommand(line, 1);
-        if (yes) advancedfx::Message("AFXVR: told the server this player is in VR.\n");
+        QueueCommand(line);
+        if (0 == strcmp(line, "cs2vr_hello 1")) advancedfx::Message("AFXVR: told the server this player is in VR.\n");
     }
     if (live != g_Link.Live()) advancedfx::Message(live ? "AFXVR: the server's VR add-on is gone.\n" : "AFXVR: the server has the VR add-on.\n");
 
@@ -667,7 +665,7 @@ void TellTheServer(const char * level) {
     // leaves a name alone that says VR already, and then never answers.
     static std::string named;
     if (!level[0]) { named.clear(); return; }
-    if (!say || named == level || !g_Facts.valid || !g_Link.NoAnswer()) return;
+    if (!say || named == level || !g_Facts.valid || !g_Link.NoAnswer(now)) return;
     named = level;
     const std::string name = AfxVrSettings::TaggedName(g_Facts.name);
     if (!name.empty()) QueueCommand(("setinfo name \"" + name + "\"").c_str(), 2);

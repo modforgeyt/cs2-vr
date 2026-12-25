@@ -86,15 +86,16 @@ ground near you shows a keypad too, or reach down to it and pull a trigger to pi
 | A bomb on the ground | Bot matches, servers without the add-on | Private server with the VR add-on |
 |---|---|---|
 | Type the code | your player picks it up and plants it at your feet | it is armed where it lies |
-| Touch it with your feet | CS2 picks it up; no setting stops that | it stays until you pull a trigger |
+| Touch it with your feet | CS2 picks it up; no setting stops that | in a bomb site it stays until you pull a trigger |
 
-Friends on a normal screen plant the usual way. If the left controller is off, so do you.
+Friends on a normal screen plant the usual way, and pick a lying bomb up with E there. If the left controller is off, so do you.
 
 ### Friends seeing your hands
 
 A private server with the VR add-on is told where your two hands and your magazine are, twenty
 times a second, over the game's own connection. The mod asks first. Without an answer it sends
-nothing more than that question, three times on a map at most. The add-on is a separate download.
+nothing more than that question, three times on a map at most. The add-on comes with the private
+server kit, from version 1.2.0.
 
 ## Controllers
 

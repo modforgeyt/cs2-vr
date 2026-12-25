@@ -12,7 +12,6 @@
 #include <stdio.h>
 #include <string.h>
 #include <string>
-#include <vector>
 
 namespace AfxVrBomb {
 
@@ -99,7 +98,7 @@ struct BombInput {
     bool grab = false;               // a trigger was pulled this frame with a hand at the lying bomb
     bool walk = false;               // the stick is pushed: no longer standing still
     bool aimed = false;              // the game's aim has reached the bomb
-    bool server = false;             // the add-on is there, and plants or hands over a lying one itself
+    bool server = false;             // the add-on is there, and in a bomb site a lying one is its business
 };
 
 enum BombAsk {
@@ -200,7 +199,11 @@ struct BombHands {
             return;
         case kServer:
             if (!in.lying) { Go(kNothing, in.now); return; }
-            if (in.now - since > 2.0) { say = "The server did not take that"; Go(kNothing, in.now); }
+            // It says no without a word. It may only want the bomb to come to rest first.
+            if (in.now - since > 0.7) {
+                if (++tries < 3) { ask = plant ? kAskServerArm : kAskServerTake; since = in.now; }
+                else { say = "The server did not take that"; Go(kNothing, in.now); }
+            }
             return;
         default:
             break;
@@ -228,68 +231,71 @@ inline bool IsVrTag(const char * tag) { return tag && 0 == strcmp(tag, "VR"); }
 
 // Whether there is anybody at the other end. CS2 throws out players who send too many commands
 // a server does not know, so nothing is streamed until the add-on has answered a hello by
-// turning the player's tag into VR. Without an answer the hello is said again when the player
-// joins a team, three times on one map at most.
+// turning the player's tag into VR. Without an answer the hello is said three times on a map,
+// ten seconds apart, and no more.
 struct ServerLink {
-    enum State { kOff = 0, kCleared, kAsked, kLive };
+    enum State { kOff = 0, kClearing, kAsked, kLive };
     State state = kOff;
-    bool wanted = false;             // a hello is owed
     int hellos = 0;
     double at = 0.0, next = 0.0, tagSeen = 0.0;
-    int team = 0;
+    bool joined = false;             // a team has been picked on this map
     std::string map;
 
     bool Live() const { return kLive == state; }
     // It was asked and has had its time: there is no add-on here.
-    bool NoAnswer() const { return kOff == state && !wanted && hellos > 0; }
+    bool NoAnswer(double now) const { return kOff == state && hellos >= 3 && now >= next; }
 
-    // What to send now, or null. `playerTeam` is 2 or 3 once one has been joined.
-    const char * Step(double now, const char * level, bool want, bool tag, int playerTeam) {
-        if (map != level) { map = level; state = kOff; wanted = true; hellos = 0; team = 0; next = now + 4.0; }
+    // What to send now, or null.
+    const char * Step(double now, const char * level, bool want, bool tag, bool hasTeam) {
+        if (map != level) { map = level; state = kOff; hellos = 0; joined = false; next = now + 4.0; }
         if (map.empty()) return nullptr;
-        if ((2 == playerTeam || 3 == playerTeam) && playerTeam != team) {
-            team = playerTeam;
-            if (kOff == state && !wanted) { wanted = true; next = now + 2.0; }
-        }
+        if (hasTeam) joined = true;
         if (!want) {
-            const bool told = kLive == state || kAsked == state;
+            const bool told = kOff != state;
             state = kOff;
-            if (told) { wanted = true; next = now + 1.0; return "cs2vr_hello 0"; }
-            return nullptr;
+            if (!told) return nullptr;
+            next = now + 1.5;
+            return "cs2vr_hello 0";
         }
         switch (state) {
         case kOff:
-            if (!wanted || !team || now < next) return nullptr;
-            if (hellos >= 3) { wanted = false; return nullptr; }
+            if (!joined || now < next || hellos >= 3) return nullptr;
             hellos++;
-            wanted = false;
+            next = now + 10.0;
             at = now;
-            // A tag that is there already is a leftover or a Steam group's. Only a change is an answer.
-            if (tag) { state = kCleared; return "cs2vr_hello 0"; }
+            // A tag that is there already is left from the last map, or a Steam group's. The
+            // add-on takes its own away when told to. Only a change is an answer.
+            if (tag) { state = kClearing; return "cs2vr_hello 0"; }
             state = kAsked;
             return "cs2vr_hello 1";
-        case kCleared:
-            if (!tag && now - at >= 0.5) { state = kAsked; at = now; return "cs2vr_hello 1"; }
-            if (now - at > 3.0) { state = kOff; hellos = 3; }
+        case kClearing:
+            if (!tag && now - at >= 1.0) { state = kAsked; at = now; return "cs2vr_hello 1"; }
+            if (now - at > 5.0) { state = kOff; hellos = 3; }
             return nullptr;
         case kAsked:
-            if (tag) { state = kLive; tagSeen = now; hellos = 1; }
+            if (tag) { state = kLive; tagSeen = now; hellos = 0; }
             else if (now - at > 5.0) state = kOff;
             return nullptr;
         case kLive:
             if (tag) tagSeen = now;
-            else if (now - tagSeen > 3.0) { state = kOff; wanted = true; next = now + 10.0; }
+            else if (now - tagSeen > 3.0) { state = kOff; next = now + 10.0; }
             return nullptr;
         }
         return nullptr;
     }
 };
 
-// A thing as it is told to the server: from the player's feet, along the map's own axes and in
+// A hand as it is told to the server: from the player's eyes, along the map's own axes and in
 // its units, and which way it is turned.
-struct SentThing {
+struct SentHand {
     bool shown = false;
     float at[3] = {}, angles[3] = {};
+};
+
+// What the left hand holds, by the add-on's numbers.
+enum SentItem {
+    kSentNothing = 0, kSentRifleMagazine, kSentPistolMagazine, kSentShell, kSentBox, kSentLoader,
+    kSentPin, kSentLighter, kSentNote
 };
 
 inline int Whole(float v) { return (int)floorf(v + 0.5f); }
@@ -307,25 +313,23 @@ struct HandsTeller {
     double sentAt = -10.0;
     std::string last;                // empty: nothing of ours is showing
 
-    static std::string Numbers(const SentThing things[3]) {
+    static std::string Numbers(const SentHand hands[2], int item, int gun) {
         std::string out;
-        int flags = 0;
-        for (int i = 0; i < 3; i++) {
-            const SentThing & s = things[i];
+        for (int i = 0; i < 2; i++) {
+            const SentHand & s = hands[i];
             float away = 0.0f;
             for (int k = 0; k < 3; k++) away += s.at[k] * s.at[k];
-            // Further from the feet than any arm is a mistake, and so is a number that is none.
-            if (!s.shown || !(away < 140.0f * 140.0f)) { out += " 0 0 0 0 0 0"; continue; }
-            flags |= 1 << i;
+            // Further from the eyes than any arm is a mistake, and so is a number that is none.
+            if (!s.shown || !(away < 60.0f * 60.0f)) { out += " 0 0 0 0 0 0"; if (0 == i) item = kSentNothing; continue; }
             char text[96];
             snprintf(text, sizeof(text), " %d %d %d %d %d %d",
                 Whole(s.at[0] * 10.0f), Whole(s.at[1] * 10.0f), Whole(s.at[2] * 10.0f),
                 Whole(HalfTurn(s.angles[0])), Whole(HalfTurn(s.angles[1])), Whole(HalfTurn(s.angles[2])));
             out += text;
         }
-        char head[16];
-        snprintf(head, sizeof(head), " %d", flags);
-        return head + out;
+        char tail[32];
+        snprintf(tail, sizeof(tail), " %d %d", item, gun);
+        return out + tail;
     }
 
     std::string Line(double now, const std::string & numbers) {
@@ -336,12 +340,13 @@ struct HandsTeller {
         return head + numbers;
     }
 
-    // Left hand, right hand, magazine. Twenty times a second while something moves, and often
-    // enough otherwise that the add-on does not take them down. Empty: nothing to say now.
-    std::string Step(double now, const SentThing things[3]) {
+    // Left hand, right hand, what the left one holds, and how far the gun is: 0 ready, 1 its
+    // magazine is out, 2 not cocked. Twenty times a second while something moves, once a second
+    // otherwise. Empty: nothing to say now.
+    std::string Step(double now, const SentHand hands[2], int item, int gun) {
         if (now - sentAt < 0.05) return std::string();
-        const std::string numbers = Numbers(things);
-        if (numbers == last && now - sentAt < 0.5) return std::string();
+        const std::string numbers = Numbers(hands, item, gun);
+        if (numbers == last && now - sentAt < 1.0) return std::string();
         last = numbers;
         return Line(now, numbers);
     }
@@ -349,7 +354,8 @@ struct HandsTeller {
     std::string Stop(double now) {
         if (last.empty()) return std::string();
         last.clear();
-        return Line(now, Numbers(std::vector<SentThing>(3).data()));
+        const SentHand none[2];
+        return Line(now, Numbers(none, 0, 0));
     }
 };
 

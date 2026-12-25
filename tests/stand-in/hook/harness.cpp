@@ -245,7 +245,7 @@ static void Knife(){
 static void Hands(){
   printf("== hands\n");g_server=true;head={0,0,0,1.6f,0};hand[1]={0,0,.2f,1.35f,-.35f};hand[0]={0,0,-.2f,1.35f,-.3f};
   const float eyes[3]={0,1.6f,0};float p[3];
-  bool tag=false,mark=false;Wait(3500);Wait(7500);EXPECT(Sent("cs2vr_hello 1")==1&&Sent("cs2vr_pose")==0,"hello %d pose %d",Sent("cs2vr_hello 1"),Sent("cs2vr_pose"));for(auto&s:g_sent){tag|=s=="setinfo name \"[VR] Greg\"";mark|=s=="setinfo cs2vr 1";}EXPECT(tag&&mark,"name tag");
+  bool tag=false;Wait(3500);Wait(32000);EXPECT(Sent("cs2vr_hello 1")==3&&Sent("cs2vr_hello 0")==0&&Sent("cs2vr_pose")==0,"hello %d pose %d",Sent("cs2vr_hello 1"),Sent("cs2vr_pose"));for(auto&s:g_sent){tag|=s=="setinfo name \"[VR] Greg\"";}EXPECT(tag,"name tag");
   float white[4]={0,0,0,1};(void)white;
   int guns[]={1,2,3,4,7,8,9,10,11,13,14,16,17,19,23,24,26,27,28,30,32,33,34,36,38,39,40,60,61,63,64,25,29,35};
   for(int gi:guns){const B::Gun*g=B::GunByIndex(gi);strcpy(facts.weapon,"weapon_x");facts.item=gi;facts.weaponId=1000+gi;magSize=g->feed==B::kFeedShells?8:20;facts.clip=5;facts.reserve=60;facts.reloading=false;facts.reloadingKnown=true;Carry({gi,42});asked=0;
@@ -317,7 +317,7 @@ static void Hold(){facts.bombLying=false;Carry({7,49});strcpy(facts.weapon,"weap
 static void Ak(){Carry({7});strcpy(facts.weapon,"weapon_ak47");facts.item=7;facts.weaponId=6001;facts.clip=30;leftDown=leftUp=0;keys.clear();keyAt=0;g_plants=g_pickups=g_slot5=g_serverArm=g_serverGrab=0;Run(6);}
 static void Lie(float ahead,float left){float a=AfxVr_YawOffsetDegrees()*(float)M_PI/180;Ak();facts.bombLying=true;facts.bombId=5151;facts.bombAt[0]=100+ahead*cosf(a)-left*sinf(a);facts.bombAt[1]=200+ahead*sinf(a)+left*cosf(a);facts.bombAt[2]=1;Run(6);}
 static void Bomb(){
-  printf("== bomb\n");head={0,0,0,1.6f,0};hand[1]={0,0,.2f,1.35f,-.35f};Away();facts.team=2;facts.inBombSite=facts.bombSiteKnown=true;facts.origin[0]=100;facts.origin[1]=200;facts.origin[2]=0;g_holdAt=-1;g_touch=true;
+  printf("== bomb\n");head={0,0,0,1.6f,0};hand[1]={0,0,.2f,1.35f,-.35f};Away();facts.team=2;facts.inBombSite=facts.bombSiteKnown=true;g_holdAt=-1;g_touch=true;
   const float eyes[3]={0,1.6f,0};float p[3];Wait(1200);g_heard=g_sent.size();
   // in the hand
   Hold();EXPECT(ByW(384),"no keypad");EXPECT(!ByW(448),"note out of nowhere");EXPECT((int)last.size()<=16,"%d layers",(int)last.size());head.pitch=-55;head.yaw=50;Run(3);EXPECT(Coloured(EyeSc(0),"bombeye.pam")>60,"no note on the belt");head.pitch=head.yaw=0;Run(3);{const Lay l=Pad();printf("pad at %.2f %.2f %.2f, %.2f by %.2f\n",l.pose.position.x,l.pose.position.y,l.pose.position.z,l.w,l.h);Dump("pad0.pam",l.sc);}
@@ -351,19 +351,22 @@ static void Bomb(){
   // everything so far was a server that never answered
   EXPECT(Sent("cs2vr_pose")==0&&Sent("cs2vr_bomb")==0&&Sent("cs2vr_hello")<=3,"unanswered: %d %d %d",Sent("cs2vr_pose"),Sent("cs2vr_bomb"),Sent("cs2vr_hello"));
   // the add-on
-  printf("== add-on\n");g_sent.clear();g_heard=0;g_adds=true;g_level="de_nuke";RunFor(9000);EXPECT(facts.vrTag&&Sent("cs2vr_hello 1")==1,"no hello");EXPECT(Sent("setinfo name")==0,"named beside the tag");
+  printf("== add-on\n");g_sent.clear();g_heard=0;g_adds=true;g_level="de_nuke";RunFor(7000);EXPECT(facts.vrTag&&Sent("cs2vr_hello 1")==1,"no hello");facts.team=2;EXPECT(Sent("setinfo name")==0,"named beside the tag");
   Ak();hand[1]={0,0,.2f,1.35f,-.35f};hand[0]={0,0,-.2f,1.35f,-.35f};g_sent.clear();g_heard=0;{DWORD t=GetTickCount();while(GetTickCount()-t<2000){hand[0].x+=.001f;if(hand[0].x>.1f)hand[0].x=-.2f;Run(1);}int n=Sent("cs2vr_pose");printf("%d poses in 2 s\n",n);EXPECT(n>=25&&n<=42,"%d poses in 2 s",n);}
-  hand[0]={0,0,-.2f,1.35f,-.35f};RunFor(300);{int seq,fl,v[18]={};std::string lastPose;for(auto&s:g_sent)if(!strncmp(s.c_str(),"cs2vr_pose",10))lastPose=s;int n=sscanf(lastPose.c_str(),"cs2vr_pose %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d",&seq,&fl,v,v+1,v+2,v+3,v+4,v+5,v+6,v+7,v+8,v+9,v+10,v+11,v+12,v+13,v+14,v+15,v+16,v+17);printf("%s\n",lastPose.c_str());EXPECT(n==20&&fl==3,"%d numbers, flags %d",n,fl);
+  hand[0]={0,0,-.2f,1.35f,-.35f};RunFor(300);int v[15]={};auto LastPose=[&](){std::string l;for(auto&s:g_sent)if(!strncmp(s.c_str(),"cs2vr_pose",10))l=s;for(int k=0;k<15;k++)v[k]=-9999;int n=sscanf(l.c_str(),"cs2vr_pose %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d",v,v+1,v+2,v+3,v+4,v+5,v+6,v+7,v+8,v+9,v+10,v+11,v+12,v+13,v+14);printf("%s\n",l.c_str());return n;};{int n=LastPose();EXPECT(n==15&&v[13]==0&&v[14]==0,"%d numbers, item %d gun %d",n,v[13],v[14]);
    // both hands .35 m before and .25 m below the eyes, .2 m to each side
-   float a=AfxVr_YawOffsetDegrees()*(float)M_PI/180;for(int h=0;h<2;h++){float f=.35f*39.37f,l=(h?-.2f:.2f)*39.37f;float w[3]={f*cosf(a)-l*sinf(a),f*sinf(a)+l*cosf(a),64-.25f*39.37f};for(int k=0;k<3;k++)EXPECT(fabsf(v[h*6+k]*.1f-w[k])<1.f,"hand %d axis %d: %.1f want %.1f",h,k,v[h*6+k]*.1f,w[k]);EXPECT(Diff(v[h*6+4],AfxVr_YawOffsetDegrees())<4&&abs(v[h*6+3])<3,"hand %d turned %d %d",h,v[h*6+3],v[h*6+4]);}}
-  // the magazine in the hand
-  facts.reserve=60;facts.clip=5;facts.reloadingKnown=true;magSize=30;val[R "thumbstick/click"]=1;Run(3);val[R "thumbstick/click"]=0;Run(3);B::ToRoom(B::PouchPlace(.62f),eyes,0,p);Put(0,p);Run(4);val[L "squeeze/force"]=1;Run(3);val[L "squeeze/force"]=0;RunFor(300);{std::string lastPose;for(auto&s:g_sent)if(!strncmp(s.c_str(),"cs2vr_pose",10))lastPose=s;int seq=0,fl=0;sscanf(lastPose.c_str(),"cs2vr_pose %d %d",&seq,&fl);EXPECT(fl==7,"no magazine told: %s",lastPose.c_str());}
+   float a=AfxVr_YawOffsetDegrees()*(float)M_PI/180;for(int h=0;h<2;h++){float f=.35f*39.37f,l=(h?-.2f:.2f)*39.37f;float w[3]={f*cosf(a)-l*sinf(a),f*sinf(a)+l*cosf(a),-.25f*39.37f};for(int k=0;k<3;k++)EXPECT(fabsf(v[1+h*6+k]*.1f-w[k])<1.f,"hand %d axis %d: %.1f want %.1f",h,k,v[1+h*6+k]*.1f,w[k]);EXPECT(Diff(v[1+h*6+4],AfxVr_YawOffsetDegrees())<4&&abs(v[1+h*6+3])<3,"hand %d turned %d %d",h,v[1+h*6+3],v[1+h*6+4]);}}
+  // leaning: the server's eyes stay where they are, the hands come along
+  {int was=v[7];head.x=.1f;hand[0].x+=.1f;hand[1].x+=.1f;RunFor(300);LastPose();int moved=abs(v[7]-was);printf("leaned .1 m: right hand moved %d tenths along x\n",moved);EXPECT(moved>10,"a lean is not told");head.x=0;hand[0].x-=.1f;hand[1].x-=.1f;RunFor(300);}
+  // a reload in words: magazine out, one in the hand, not cocked
+  facts.reserve=60;facts.clip=5;facts.reloadingKnown=true;magSize=30;val[R "thumbstick/click"]=1;Run(3);val[R "thumbstick/click"]=0;RunFor(200);LastPose();EXPECT(v[13]==0&&v[14]==1,"magazine out: %d %d",v[13],v[14]);B::ToRoom(B::PouchPlace(.62f),eyes,0,p);Put(0,p);Run(4);val[L "squeeze/force"]=1;Run(3);val[L "squeeze/force"]=0;RunFor(200);LastPose();EXPECT(v[13]==1&&v[14]==1,"magazine in the hand: %d %d",v[13],v[14]);
+  g_leftOff=true;RunFor(2800);LastPose();EXPECT(!v[1]&&!v[2]&&!v[3]&&v[13]==0&&v[7],"left controller off: %d %d %d item %d",v[1],v[2],v[3],v[13]);g_leftOff=false;
   // a lying bomb is the server's to arm and to hand over
   Away();RunFor(300);Lie(40,0);facts.weaponId=6002;TypeKeys("7355608");Away();Run(60);EXPECT(g_serverArm==1&&g_plants==1&&g_pickups==0&&g_slot5==0,"add-on arm %d plants %d pickups %d",g_serverArm,g_plants,g_pickups);
   RunFor(300);Lie(40,0);{const Lay l=Pad();float g[3]={l.pose.position.x/.85f,1.6f+(l.pose.position.y-.2f-1.6f)/.85f,l.pose.position.z/.85f};Put(1,g);}Run(4);val[R "trigger/value"]=1;Run(30);val[R "trigger/value"]=0;Run(4);EXPECT(g_serverGrab==1&&g_pickups==0&&leftDown==0,"add-on grab %d",g_serverGrab);
   // dead, or gone from the server: nothing more
   facts.alive=false;facts.health=0;Run(20);g_sent.clear();g_heard=0;RunFor(1200);EXPECT(Sent("cs2vr_pose")==0,"poses of a dead player");facts.alive=true;facts.health=100;RunFor(800);EXPECT(Sent("cs2vr_pose")>0,"no poses in a new life");
-  g_adds=false;facts.vrTag=false;RunFor(3500);g_sent.clear();g_heard=0;RunFor(3000);EXPECT(Sent("cs2vr_")==0,"%d lines to an add-on that has gone",Sent("cs2vr_"));
+  g_adds=false;facts.vrTag=false;RunFor(3500);g_sent.clear();g_heard=0;RunFor(5000);EXPECT(Sent("cs2vr_")==0,"%d lines to an add-on that has gone",Sent("cs2vr_"));
 }
 // ---- what goes wrong of an evening
 static int Sheets(){int n=0;for(auto&l:last)if(l.kind==1&&l.r.extent.height==560)n++;return n;}

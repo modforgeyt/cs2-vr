@@ -145,7 +145,6 @@ void AfxVr_ReadGameFacts(AfxVrGameFacts & facts) {
 
     facts.health = (int)pawn->GetHealth();
     facts.team = pawn->GetTeam();
-    pawn->GetOrigin(facts.origin[0], facts.origin[1], facts.origin[2]);
     // A dead player's pawn becomes an observer: no health, or watching somebody.
     facts.alive = facts.health > 0 && 0 == pawn->GetObserverMode() && (2 == facts.team || 3 == facts.team);
 

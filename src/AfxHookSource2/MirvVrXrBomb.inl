@@ -56,7 +56,7 @@ void BombWithHands(bool walking) {
     in.inSite = g_Facts.inBombSite;
     in.siteKnown = g_Facts.bombSiteKnown;
     in.walk = walking;
-    in.server = g_Link.Live();
+    in.server = g_Link.Live() && (in.inSite || !in.siteKnown);
     const bool trigger = g_HandsFree && GetPressed(g_SeekForwardAction), use = g_HandsFree && GetPressed(g_SeekBackAction);
     in.trigger = trigger;
 
@@ -187,28 +187,38 @@ void EngineThread_TellHands() {
         return;
     }
 
-    float eyes[3], offset[3];
-    AfxVr_GetBaseOrigin(eyes);
+    // From the game's own eyes, which are what the server knows, and not the player's in the room.
+    float offset[3];
     AfxVr_GetEyeOffset(offset);
-    for (int k = 0; k < 3; k++) eyes[k] += offset[k] - g_Facts.origin[k];
-    SentThing things[3];
-    auto Tell = [&](SentThing & s, const XrVector3f & at, const XrQuaternionf & turn) {
-        s.shown = true;
-        AfxVrMath::RoomOffsetToWorld(AfxVr_YawOffsetDegrees(), at.x - head.position.x, at.y - head.position.y, at.z - head.position.z, s.at);
-        for (int k = 0; k < 3; k++) s.at[k] += eyes[k];
-        XrQuatToSourceAngles(turn, s.angles[0], s.angles[1], s.angles[2]);
+    SentHand hands[2];
+    for (int h = 0; h < 2; h++) {
+        SentHand & s = hands[h];
+        s.shown = g_HandValid[h] && g_AimValid[h] && !(0 == h && LeftHandGone());
+        if (!s.shown) continue;
+        AfxVrMath::RoomOffsetToWorld(AfxVr_YawOffsetDegrees(), g_HandPose[h].position.x - head.position.x,
+            g_HandPose[h].position.y - head.position.y, g_HandPose[h].position.z - head.position.z, s.at);
+        for (int k = 0; k < 3; k++) s.at[k] += offset[k];
+        XrQuatToSourceAngles(g_AimPose[h].orientation, s.angles[0], s.angles[1], s.angles[2]);
         s.angles[1] += AfxVr_YawOffsetDegrees();
-    };
-    if (g_HandValid[0] && g_AimValid[0] && !LeftHandGone()) Tell(things[0], g_HandPose[0].position, g_AimPose[0].orientation);
-    if (g_HandValid[1] && g_AimValid[1]) Tell(things[1], g_HandPose[1].position, g_AimPose[1].orientation);
-    if (things[0].shown && HandReloadWorks() && g_Reload.inHand) {
-        // Its middle, as it is drawn in the headset.
-        const XrQuaternionf q = QuatMul(g_AimPose[0].orientation, QuatAxisAngle(1.0f, 0.0f, 0.0f, 0.35f));
-        const float down = AfxVrBody::kFeedMagazine == GunInHand()->feed ? (GunInHand()->length < 0.30f ? 0.045f : 0.055f) : 0.0f;
-        const XrVector3f d = Turned(q, 0.0f, 0.03f - down, -0.03f);
-        const XrVector3f at = { g_HandPose[0].position.x + d.x, g_HandPose[0].position.y + d.y, g_HandPose[0].position.z + d.z };
-        Tell(things[2], at, q);
     }
-    const std::string line = g_Teller.Step(now, things);
+
+    int item = kSentNothing, state = 0;
+    if (HandReloadWorks()) {
+        const AfxVrBody::Gun * gun = GunInHand();
+        const int step = g_Reload.StepNow();
+        state = AfxVrBody::kEmpty == step ? 1 : (AfxVrBody::kUncocked == step ? 2 : 0);
+        if (g_Reload.inHand) {
+            switch (gun->feed) {
+            case AfxVrBody::kFeedShells:   item = kSentShell; break;
+            case AfxVrBody::kFeedBelt:     item = kSentBox; break;
+            case AfxVrBody::kFeedCylinder: item = kSentLoader; break;
+            default: item = gun->length < 0.30f ? kSentPistolMagazine : kSentRifleMagazine; break;
+            }
+        }
+    }
+    if (g_Grenade.gripping || g_Grenade.ring) item = kSentPin;
+    if (g_Grenade.lighter) item = kSentLighter;
+    if (g_NoteInHand) item = kSentNote;
+    const std::string line = g_Teller.Step(now, hands, item, state);
     if (!line.empty()) QueueCommand(line.c_str());
 }

@@ -2618,6 +2618,7 @@ void StickAim(float dt, int & sentX, int & sentY) {
 void StopPlaying() {
     SetTalking(false);
     g_ScoreboardUp = false;
+    g_HandsFree = false;
     StopHandAim();
 }
 

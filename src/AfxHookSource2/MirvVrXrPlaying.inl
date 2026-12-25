@@ -203,6 +203,10 @@ void SetTalking(bool want) {
     QueueCommand(want ? "+voicerecord" : "-voicerecord");
 }
 
+// The trigger that closed a menu is still down when the game gets the hands back, and must
+// not be the first shot: nothing is pressed until every trigger has been up once.
+bool g_HandsFree = false;
+
 // Trigger and B: fire, the other fire, and - with a grenade in the hand - the throw.
 void FireButtons() {
     const bool fire = GetPressed(g_SeekForwardAction);     // right trigger
@@ -307,11 +311,12 @@ void PlayingInput(float dt) {
     if (sentX || sentY) QueueMouseMove(sentX, sentY);
 
     SetHeldKey(kHeldCrouch, GetPressed(g_FreeLookAction));   // left grip
-    SetHeldKey(kHeldUse,    GetPressed(g_SeekBackAction));   // left trigger
+    if (!GetPressed(g_SeekBackAction) && !GetPressed(g_SeekForwardAction) && !GetPressed(g_SlowMoAction)) g_HandsFree = true;
+    SetHeldKey(kHeldUse,    g_HandsFree && GetPressed(g_SeekBackAction));   // left trigger
     SetHeldKey(kHeldJump,   GetPressed(g_PauseAction));      // right A
     SetTalking(GetPressed(g_ModeAction));                    // right grip
 
-    FireButtons();
+    if (g_HandsFree) FireButtons();
 
     const double now = NowSeconds();
     switch (g_ReloadOrDrop.Step(GetPressed(g_RecenterAction), now, 0.7)) {

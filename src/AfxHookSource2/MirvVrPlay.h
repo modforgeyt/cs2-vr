@@ -309,6 +309,145 @@ inline float AimPitchForThrow(float pitch) {
 }
 
 // ---------------------------------------------------------------------------------
+// The knife
+// ---------------------------------------------------------------------------------
+
+// Metres a second the blade has to do, for the setting's 1 to 3.
+inline float SwingSpeed(int setting) { return setting <= 1 ? 3.8f : (2 == setting ? 2.8f : 2.0f); }
+
+// A knife swung or thrust, without a button. One swing is one attack: the hand has to slow
+// down before the next one counts. When, how hard and how far a knife hits stays CS2's.
+//
+// What is watched is the blade and not the palm, because half of a slash is in the wrist. Its
+// speed counts only if it is there both in the room and as seen from the body: walking and
+// leaning carry the hand along, turning round swings it in the room, and shaking the head
+// swings it past the eyes, and none of those is an attack.
+struct KnifeSwing {
+    enum Kind { kNothing = 0, kSlash, kStab };
+
+    struct Input {
+        bool valid = false;           // the hand is seen, and a swing may be a swing now
+        double when = 0.0;            // the moment the poses are for, in seconds
+        float blade[3] = {};          // the middle of the blade, in the room
+        float points[3] = {};         // which way the blade points
+        float head[3] = {};
+        float headYaw = 0.0f;         // degrees, turning left is positive, 0 looks along -z
+        float speed = 2.8f;           // from SwingSpeed
+    };
+
+    // What came of it: the attack, and the direction from the eyes it goes in.
+    float yaw = 0.0f, pitch = 0.0f;   // as SwingDirection gives them
+    float velocity[3] = {};           // of the blade, when it was fastest
+
+    static const int kKept = 8;
+    struct Sample { double when; float room[3], body[3]; };
+    Sample kept[kKept];
+    int count = 0;
+    bool armed = false, swinging = false, ignored = false;
+    double slowSince = -1.0, began = 0.0;
+    int steady = 0;                   // frames in a row that were fast by themselves
+    float slowAt[3] = {};             // where it last was slow
+    float peak = 0.0f, peakAt[3] = {}, peakPoints[3] = {}, peakVelocity[3] = {};
+
+    void Reset() { count = 0; armed = swinging = ignored = false; slowSince = -1.0; steady = 0; peak = 0.0f; }
+
+    static float Length(const float v[3]) { return sqrtf(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]); }
+    static float Dot(const float a[3], const float b[3]) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
+
+    int Step(const Input & in) {
+        if (!in.valid) { Reset(); return kNothing; }
+        if (count > 0) {
+            const double gap = in.when - kept[(count - 1) % kKept].when;
+            if (gap == 0.0) return kNothing;
+            if (gap < 0.0 || gap > 0.1) Reset();
+        }
+
+        Sample now;
+        now.when = in.when;
+        float from[3];
+        for (int k = 0; k < 3; k++) { now.room[k] = in.blade[k]; from[k] = in.blade[k] - in.head[k]; }
+        const float a = in.headYaw * 3.14159265f / 180.0f, c = cosf(a), s = sinf(a);
+        now.body[0] = from[0] * c - from[2] * s;
+        now.body[1] = from[1];
+        now.body[2] = from[0] * s + from[2] * c;
+        kept[count % kKept] = now;
+        count++;
+        if (count < 3) return kNothing;
+
+        // Over a fortieth of a second or so, and over this frame alone.
+        const int have = count < kKept ? count : kKept;
+        int back = 1;
+        while (back + 1 < have && now.when - kept[(count - 1 - back) % kKept].when < 0.024) back++;
+        const Sample & old = kept[(count - 1 - back) % kKept];
+        const Sample & last = kept[(count - 2) % kKept];
+        float room[3], body[3], roomStep[3];
+        const float span = (float)(now.when - old.when), one = (float)(now.when - last.when);
+        for (int k = 0; k < 3; k++) {
+            // The body's own movement is taken off the room's.
+            room[k] = (now.room[k] - old.room[k]) / span;
+            body[k] = (now.body[k] - old.body[k]) / span;
+            roomStep[k] = (now.room[k] - last.room[k]) / one;
+        }
+        const float inRoom = Length(room), onBody = Length(body);
+        const float speed = inRoom < onBody ? inRoom : onBody;
+        if (!(speed < 15.0f) || !(Length(roomStep) < 25.0f)) { Reset(); return kNothing; }     // no arm does that: the tracking jumped
+        steady = Length(roomStep) > 0.5f * in.speed ? steady + 1 : 0;
+
+        if (speed < 0.45f * in.speed) {
+            if (slowSince < 0.0) slowSince = in.when;
+            if (in.when - slowSince >= 0.02) { armed = true; ignored = false; }
+            for (int k = 0; k < 3; k++) slowAt[k] = in.blade[k];
+        } else {
+            slowSince = -1.0;
+        }
+
+        if (!swinging) {
+            if (!armed || speed < in.speed || steady < 3) return kNothing;
+            swinging = true;
+            began = in.when;
+            peak = 0.0f;
+        }
+        if (speed > peak) {
+            peak = speed;
+            for (int k = 0; k < 3; k++) { peakAt[k] = in.blade[k]; peakPoints[k] = in.points[k]; peakVelocity[k] = room[k]; }
+        }
+        // The middle of a swing is where it is fastest, and that is where it hits.
+        if (speed > 0.92f * peak && in.when - began < 0.12) return kNothing;
+        swinging = false;
+        armed = false;
+
+        float path[3], out[3];
+        for (int k = 0; k < 3; k++) { path[k] = in.blade[k] - slowAt[k]; velocity[k] = peakVelocity[k]; out[k] = peakAt[k] - in.head[k]; }
+        if (Length(path) < 0.15f) return kNothing;             // a twitch
+        const float fast = Length(peakVelocity), flat = sqrtf(out[0] * out[0] + out[2] * out[2]);
+        if (!(fast > 0.0f)) return kNothing;
+        const float along = Dot(peakVelocity, peakPoints) / fast;
+        const float away = flat > 0.05f ? (peakVelocity[0] * out[0] + peakVelocity[2] * out[2]) / (flat * fast) : 0.0f;
+        const int kind = along > 0.75f && away > 0.0f ? kStab : kSlash;
+        if (kSlash == kind && (away < -0.6f || along < -0.75f)) return kNothing;   // drawing back for the next one
+
+        // A slash hits what the blade passes in front of, a thrust what it is heading for.
+        if (kStab == kind) for (int k = 0; k < 3; k++) out[k] += peakVelocity[k] / fast * 0.6f;
+        const float level = sqrtf(out[0] * out[0] + out[2] * out[2]);
+        const float r2d = 57.2957795f;
+        yaw = atan2f(-out[0], -out[2]) * r2d;
+        pitch = -atan2f(out[1], level) * r2d;
+        // Down at the belt or behind the back is not at anybody.
+        if (pitch > 65.0f || fabsf(AfxVrMath::NormalizeDegrees(yaw - in.headYaw)) > 100.0f) return kNothing;
+        return kind;
+    }
+};
+
+// When a knife can attack again. CS2 decides, and a press that comes too early is lost, so a
+// swing that is early by a little waits for it. The times are Counter-Strike's own as far as
+// is known, a little on the long side.
+struct KnifePace {
+    double readyAt = 0.0;
+    double Wait(double now) const { return readyAt > now ? readyAt - now : 0.0; }
+    void Attacked(double now, bool stab) { readyAt = now + (stab ? 1.1 : 0.5); }
+};
+
+// ---------------------------------------------------------------------------------
 // Buttons
 // ---------------------------------------------------------------------------------
 

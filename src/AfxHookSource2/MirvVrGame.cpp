@@ -100,9 +100,8 @@ void AfxVr_ReadGameFacts(AfxVrGameFacts & facts) {
                 strncpy_s(facts.weapon, name, _TRUNCATE);
                 const unsigned char * w = (const unsigned char *)weapon;
                 if (g_Offsets.haveClip) facts.clip = *(const int *)(w + g_Offsets.clip);
-                facts.item = ItemOf(weapon);
+                facts.item = AfxVrBody::Identify(ItemOf(weapon), name);
                 facts.weaponId = (unsigned)pawn->GetActiveWeaponHandle().ToInt();
-                if (AfxVrBody::IndexByClass(name) && 0 == facts.item) facts.item = AfxVrBody::IndexByClass(name);
 
                 // Only a gun has these two; a knife is a shorter thing.
                 const AfxVrBody::Gun * gun = AfxVrBody::GunByIndex(facts.item);
@@ -131,9 +130,7 @@ void AfxVr_ReadGameFacts(AfxVrGameFacts & facts) {
             for (int i = 0; i < list.count; i++) {
                 CEntityInstance * weapon = EntityOf(SOURCESDK::CS2::CEntityHandle(handles[i]));
                 if (!weapon) continue;
-                int item = ItemOf(weapon);
-                const char * name = weapon->GetClassName();
-                if (0 == item && name) item = AfxVrBody::IndexByClass(name);
+                const int item = AfxVrBody::Identify(ItemOf(weapon), weapon->GetClassName());
                 if (0 != item) facts.carried[facts.carriedCount++] = item;
             }
         }

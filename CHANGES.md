@@ -28,3 +28,6 @@ change made here.
   start failed for another reason; a refused picture size was asked for hundreds of times a second;
   log lines and stale weapon entries are checked before they are used; a CS2 update that moves the
   camera in memory no longer freezes the game.
+- 0.3.0: the knife is swung and thrust by hand; a grenade's pin is pulled and the molotov lit by
+  hand before either can be thrown; the right trackpad inspects. Every knife goes by its class if
+  its number is not known, so one that CS2 adds later still hangs on the belt.

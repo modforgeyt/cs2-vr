@@ -2,7 +2,7 @@
 
 Play Counter-Strike 2 on a Valve Index through SteamVR, against bots or on a private server.
 
-**This version (0.2.2) has never been run in real CS2 or a headset by the people who made it.**
+**This version (0.3.0) has never been run in real CS2 or a headset by the people who made it.**
 It builds, and aiming, all 34 guns, the hand reload and the belt pass against a stand-in for
 the game. Real CS2 is what your test is for.
 
@@ -35,7 +35,7 @@ and a name tell you that you are touching it. Squeeze the grip to take it.
 - **Right hand:** rifle at the front right, pistol on the right hip, Zeus behind it, knife at
   the front left, bomb in the middle. Grenades hang in a row on your chest: decoy, HE, flash,
   smoke, fire.
-- **Left hand:** ammo on the left hip.
+- **Left hand:** ammo on the left hip, and a lighter there while you hold a molotov.
 
 ### Reloading
 
@@ -53,17 +53,34 @@ the right stick. The gun does not fire until you have done all of it. CS2 still 
 and how much ammo you have, so your hands can be slower than the button but never faster. A gun
 you put away half loaded comes back half loaded.
 
+### Knife
+
+Swing it to slash, thrust it forward to stab. One swing is one attack, and it goes where the
+blade went. Trigger and B still slash and stab. CS2 decides the damage, the reach and how soon
+you can attack again, so very fast swings do not all count.
+
+### Grenades
+
+1. Put your left hand on the glowing ring and squeeze.
+2. Pull it out. Now the grenade can be thrown: hold the trigger, swing, let go.
+
+For a molotov, squeeze your left hip to take the lighter and hold the flame to the rag for a
+moment. The incendiary grenade has a pin like the others.
+
+A grenade you put away has its pin back in. If the left controller is off, the trigger throws
+without any of this.
+
 ## Controllers
 
 | | Left | Right |
 |---|---|---|
 | Stick | walk, the way you look | turn |
 | Stick click | slow walk on / off | old magazine out; hold to drop the gun |
-| Trigger | use: defuse, open, pick up | fire, throw, plant |
-| Grip squeeze | ammo and the slide; anywhere else, crouch | take from the belt; anywhere else, talk |
+| Trigger | use: defuse, open, pick up | fire, slash, throw, plant |
+| Grip squeeze | ammo, the slide, a grenade's pin, the lighter; anywhere else, crouch | take from the belt; anywhere else, talk |
 | A | scoreboard while held | jump |
-| B | buy menu | second fire: scope, silencer, short throw |
-| Trackpad press | VR menu; hold for Escape | |
+| B | buy menu | second fire: scope, silencer, stab, short throw |
+| Trackpad press | VR menu; hold for Escape | look at your weapon (inspect) |
 
 On a CS2 screen, point with the right hand and pull the trigger. While you have no team,
 left A joins T and left B joins CT.
@@ -71,8 +88,9 @@ left A joins T and left B joins CT.
 A grenade goes where you swing your hand as you let go of the trigger. Let go with the hand
 still, and it goes where you point.
 
-**VR menu, Belt page:** move the belt up or down, turn hand reloading or the belt off, or work
-bolts and pumps after every shot.
+**VR menu, Belt page:** move the belt up or down, turn hand reloading, grenade pins, knife
+swings or the belt off, choose how hard a knife swing has to be, or work bolts and pumps after
+every shot.
 
 ## Test
 
@@ -85,7 +103,13 @@ Start a bot match in Practice and stop at the first check that fails.
 5. Reload a Glock and an AK-47 by hand, start to finish.
 6. The same with a Nova, an AWP, a Negev and the R8 revolver.
 7. Pull the trigger halfway through a reload: it must not fire.
-8. On your private server, ask a friend whether your name says [VR].
+8. Take the knife: a swing slashes once, a thrust stabs once, and walking or reaching for the
+   belt does nothing. Press the right trackpad to inspect it.
+9. Pull a grenade's pin and throw it. Light a molotov and throw that. Without the pin or the
+   flame, the trigger must do nothing.
+10. Equip a weapon skin and a knife you own in normal CS2. See whether both show in a bot match,
+    and then on your private server.
+11. On your private server, ask a friend whether your name says [VR].
 
 Then close the game and send back `game\csgo\console.log`. It has the frame timing, a line for
 each shot and a line for each step of a reload. It can also hold player names and server
@@ -100,7 +124,12 @@ addresses, so look it over first.
 - CS2 plays its own reload animation on the gun, with its own left hand, while you do yours.
   Its magazine and slide cannot be moved by yours, so the glowing shapes stand for them.
 - After the first shell, CS2 keeps feeding shells by itself until you pump and fire.
-- The belt and the magazines are simple shapes, always drawn in front of the game's picture.
+- Skins are CS2's own business: the mod changes nothing about them and cannot show ones you do
+  not own. Whether CS2 loads yours when it is started this way is not known yet. On the private
+  server they may also depend on its login token.
+- When you hold the trigger, CS2 still plays its own animation of pulling the pin or lighting
+  the rag, after yours.
+- The belt, the magazines, the pins and the lighter are simple shapes, always drawn in front of the game's picture.
 - The gun hand is the right one. There is no left-handed layout yet.
 - [VR] by your name is a request to the server. A real server may ignore it.
 - Players on a normal screen see CS2's own body and reload, not your real arms.

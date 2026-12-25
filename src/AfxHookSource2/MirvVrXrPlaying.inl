@@ -20,6 +20,20 @@ struct Release {
     float yaw = 0.0f, pitch = 0.0f;
 } g_Release;
 
+// A knife that was swung: the aim goes where the blade went, then the attack is pressed for a
+// moment, and the aim stays until the game has seen it.
+AfxVrPlay::KnifeSwing g_Swing;
+AfxVrPlay::KnifePace g_KnifePace;
+struct Strike {
+    bool pending = false;
+    bool stab = false;
+    int frames = 0;
+    unsigned weapon = 0;
+    double asked = 0.0, downUntil = 0.0, until = 0.0;
+    float yaw = 0.0f, pitch = 0.0f;
+} g_Strike;
+unsigned g_HeldWeapon = 0;                    // what was in the hand when a fire button went down
+
 double NowSeconds() {
     static LARGE_INTEGER start = StageStart();
     return SecondsSince(start);
@@ -102,6 +116,8 @@ void StopHandAim() {
     g_FilterPitch.Reset();
     g_SteadyLive = false;
     g_Release = Release();
+    g_Swing.Reset();
+    g_Strike = Strike();
     g_ServoYaw.Cancel();
     g_ServoPitch.Cancel();
 }
@@ -126,6 +142,7 @@ void AimWithHand(float dt, int & sentX, int & sentY) {
 
     const double now = NowSeconds();
     if (g_Release.pending || now < g_Release.until) { yaw = g_Release.yaw; pitch = g_Release.pitch; }
+    else if (g_Strike.pending || now < g_Strike.until) { yaw = g_Strike.yaw; pitch = g_Strike.pitch; }
 
     float base[3];
     AfxVr_GetBaseAngles(base);
@@ -198,6 +215,7 @@ void EngineThread_PlaceGun(const XrPosef & head, float eyeFov) {
 
 AfxVrPlay::TapOrHold g_ReloadOrDrop;
 AfxVrPlay::Flick g_WeaponFlick;
+AfxVrPlay::TapOrHold g_PadHold;
 bool g_PrevBuy = false, g_PrevPad = false;
 bool g_ScoreboardUp = false;
 XrPosef g_ScorePose = {};
@@ -213,14 +231,118 @@ void SetTalking(bool want) {
 // not be the first shot: nothing is pressed until every trigger has been up once.
 bool g_HandsFree = false;
 
+bool KnifeInHand() {
+    const AfxVrBody::Gun * gun = GunInHand();
+    return gun && AfxVrBody::kSlotKnife == gun->slot;
+}
+
+// The knife swung by hand. Presses nothing itself: says for a moment that the trigger, or B,
+// is down.
+void SwingTheKnife(bool & fire, bool & alt) {
+    const double now = NowSeconds();
+    static unsigned weapon = 0;
+    static double drawnAt = 0.0;
+    const bool knife = KnifeInHand();
+    if (!knife || weapon != g_Facts.weaponId) {
+        weapon = knife ? g_Facts.weaponId : 0;
+        drawnAt = now;
+        g_Swing.Reset();
+        g_Strike = Strike();
+        if (!knife) return;
+        g_KnifePace = AfxVrPlay::KnifePace();
+    }
+
+    AfxVrPlay::KnifeSwing::Input in;
+    // A hand at the belt, or squeezing for something, is not fighting; nor is one that has
+    // only just drawn the knife.
+    in.valid = 0 != g_Settings.knifeSwing && kAimHand == g_AimMethod && g_HandValid[1] && g_AimValid[1] && g_RightTracked
+        && !g_SoftSqueeze[1].down && AfxVrBody::kSlotNone == g_HandAtSlot && now - drawnAt > 0.3;
+    XrPosef head = {};
+    if (in.valid) {
+        std::lock_guard<std::mutex> lock(g_ViewMutex);
+        in.valid = g_ViewsValid;
+        if (in.valid) head = MiddleOf(g_Views);
+    }
+    const float eyes[3] = { head.position.x, head.position.y, head.position.z };
+    if (in.valid) {
+        const XrQuaternionf q = TiltedAim(g_AimPose[1].orientation);
+        AfxVrMath::QuatRotate(q.x, q.y, q.z, q.w, 0.0f, 0.0f, -1.0f, in.points[0], in.points[1], in.points[2]);
+        const float palm[3] = { g_HandPose[1].position.x, g_HandPose[1].position.y, g_HandPose[1].position.z };
+        for (int k = 0; k < 3; k++) { in.blade[k] = palm[k] + 0.18f * in.points[k]; in.head[k] = eyes[k]; }
+        float pitch, roll;
+        XrQuatToSourceAngles(head.orientation, pitch, in.headYaw, roll);
+        in.when = (double)g_FrameState.predictedDisplayTime / 1e9;
+        in.speed = AfxVrPlay::SwingSpeed(g_Settings.knifeSwing);
+    }
+    int kind = g_Swing.Step(in);
+    if (kind) {
+        // On its way to the belt after all?
+        float soon[3];
+        for (int k = 0; k < 3; k++) soon[k] = in.blade[k] - 0.18f * in.points[k] + 0.1f * g_Swing.velocity[k];
+        if (g_BeltFilled && AfxVrBody::kSlotNone != AfxVrBody::SlotAt(soon, eyes, g_Body.yaw, g_Settings.beltDown * 0.01f, g_BeltFilled)) kind = 0;
+    }
+    if (kind && !g_FireHeld && !g_AltFireHeld && g_KnifePace.Wait(now) < 0.35) {
+        g_Strike = Strike();
+        g_Strike.pending = true;
+        g_Strike.stab = AfxVrPlay::KnifeSwing::kStab == kind;
+        g_Strike.weapon = weapon;
+        g_Strike.asked = now;
+        g_Strike.yaw = AfxVrMath::NormalizeDegrees(g_Swing.yaw + AfxVr_YawOffsetDegrees());
+        g_Strike.pitch = g_Swing.pitch > 88.0f ? 88.0f : (g_Swing.pitch < -88.0f ? -88.0f : g_Swing.pitch);
+    }
+
+    if (g_Strike.pending) {
+        g_Strike.frames++;
+        const bool there = fabsf(AfxVrMath::NormalizeDegrees((float)g_SteadyYaw.aim - g_Strike.yaw)) < 1.0f
+                        && fabsf((float)g_SteadyPitch.aim - g_Strike.pitch) < 1.0f;
+        const bool aimed = (there && g_Strike.frames >= g_SteadyYaw.lag + 1) || g_Strike.frames >= 10;
+        if (aimed && g_KnifePace.Wait(now) <= 0.0) {
+            g_Strike.pending = false;
+            g_Strike.downUntil = now + 0.06;
+            g_Strike.until = now + 0.12;
+            g_KnifePace.Attacked(now, g_Strike.stab);
+            Buzz(1, 0.6f, 30.0f);
+            advancedfx::Message("AFXVR: knife %s at %.1f/%.1f, blade %.1f m/s\n", g_Strike.stab ? "stab" : "slash", g_Strike.yaw, g_Strike.pitch, g_Swing.peak);
+        } else if (now - g_Strike.asked > 0.6) {
+            g_Strike = Strike();
+        }
+    }
+    if (now < g_Strike.downUntil) (g_Strike.stab ? alt : fire) = true;
+    else if (fire || alt) g_KnifePace.Attacked(now, alt);
+}
+
 // Trigger and B: fire, the other fire, and - with a grenade in the hand - the throw.
 void FireButtons() {
-    const bool fire = FireAllowed(GetPressed(g_SeekForwardAction), g_TriggerBack);     // right trigger
+    bool fire = FireAllowed(GetPressed(g_SeekForwardAction), g_TriggerBack);     // right trigger
     bool alt = GetPressed(g_SlowMoAction);                 // B
     // The revolver's other fire is a shot like any other, so it waits for the reload as well.
     if (g_Facts.valid && 64 == g_Facts.item) alt = FireAllowed(alt, g_OtherFireBack);
     const double now = NowSeconds();
     const bool grenade = g_Facts.valid && AfxVrPlay::IsGrenade(g_Facts.weapon);
+    SwingTheKnife(fire, alt);
+
+    // A grenade in hand waits for its pin or its flame. One whose button is down already is
+    // left alone: letting go of it is the throw. A button still down from another weapon
+    // comes up, and does not count here.
+    const bool heldHere = (g_FireHeld || g_AltFireHeld) && g_HeldWeapon == g_Facts.weaponId;
+    if (grenade && GrenadeByHand() && !g_Release.pending) {
+        const bool trigger = GetPressed(g_SeekForwardAction), other = GetPressed(g_SlowMoAction);
+        static bool pressed = false;
+        if (g_Grenade.armed || heldHere) {
+            // The trigger may be down before the pin comes out, as fingers hold the lever.
+            fire = trigger;
+            alt = other;
+        } else {
+            if ((trigger || other) && !pressed) {
+                Buzz(1, 0.25f, 12.0f);
+                if (const char * advice = g_Grenade.Advice(GunInHand())) SayOnce(advice);
+            }
+            g_TriggerBack.locked = trigger;
+            g_OtherFireBack.locked = other;
+            fire = alt = false;
+        }
+        pressed = trigger || other;
+    }
 
     if (g_Release.pending) {
         g_Release.frames++;
@@ -232,12 +354,14 @@ void FireButtons() {
             g_Release.until = now + 0.25;
             if (g_FireHeld)    { g_FireHeld = false;    QueueMouseButton(false, false); }
             if (g_AltFireHeld) { g_AltFireHeld = false; QueueMouseButton(true, false); }
+            g_Grenade.Thrown();
             Buzz(1, 0.6f, 30.0f);
         }
         return;
     }
 
-    if (grenade && (g_FireHeld || g_AltFireHeld) && !fire && !alt) {
+    if (grenade && heldHere && !fire && !alt) {
+        g_Grenade.Thrown();
         float velocity[3], yaw = 0.0f, pitch = 0.0f;
         if (g_SteadyLive && g_Throw.Velocity(velocity) && AfxVrPlay::SwingDirection(velocity, yaw, pitch)) {
             g_Release.pending = true;
@@ -249,6 +373,7 @@ void FireButtons() {
             return;
         }
     }
+    if (fire || alt) { if (!g_FireHeld && !g_AltFireHeld) g_HeldWeapon = g_Facts.weaponId; }
     if (fire != g_FireHeld)   { g_FireHeld = fire;   QueueMouseButton(false, fire); }
     if (alt != g_AltFireHeld) { g_AltFireHeld = alt; QueueMouseButton(true, alt); }
 }
@@ -296,14 +421,16 @@ void FeelTheGame() {
 //   stick        walk                               turn
 //   stick click  slow walk on and off               magazine out; held, drop the weapon
 //   trigger      use: defuse, open, pick up         fire, throw, plant
-//   grip         take ammo, pull the slide;         take a weapon off the belt;
+//                                                   a knife is swung or thrust instead
+//   grip         take ammo, a lighter; pull the
+//                slide or a grenade's pin;         take a weapon off the belt;
 //                anywhere else, crouch              anywhere else, talk
 //   A            scoreboard, while held             jump
 //   B            buy menu                           the other fire: scope, silencer, burst
-//   trackpad     VR menu; held, Escape              -
+//   trackpad     VR menu; held, Escape              look the weapon over (inspect)
 //
 // With the belt or the hand reload turned off in the VR menu, the right stick's up and down
-// and the right trackpad change weapon, and the stick's click reloads.
+// and the right trackpad change weapon (held, it inspects), and the stick's click reloads.
 void PlayingInput(float dt) {
     float x = 0.0f, y = 0.0f;
 
@@ -313,7 +440,7 @@ void PlayingInput(float dt) {
     int sentX = 0, sentY = 0;
     ReadGameNumbers();
     FeelTheGame();
-    if (g_FireHeld && !AfxVrPlay::IsGrenade(g_Facts.weapon)) g_LastKickAt = NowSeconds();
+    if (g_FireHeld && !AfxVrPlay::IsGrenade(g_Facts.weapon) && !KnifeInHand()) g_LastKickAt = NowSeconds();
 
     if (kAimHand == g_AimMethod) {
         AimWithHand(dt, sentX, sentY);
@@ -371,7 +498,13 @@ void PlayingInput(float dt) {
     if (buy && !g_PrevBuy) QueueKeyTap('B');
     g_PrevBuy = buy;
 
+    // The right trackpad looks the weapon over. Without the belt a press there picks a weapon,
+    // and holding it looks that one over.
     const bool pad = g_SoftPad[1].down;
+    if (BeltWorks() ? pad && !g_PrevPad : 2 == g_PadHold.Step(pad, NowSeconds(), 0.6)) {
+        QueueKeyTap('F');
+        Buzz(1, 0.3f, 15.0f);
+    }
     if (pad && !g_PrevPad && !BeltWorks() && GetPadOf(1, x, y)) {
         static const unsigned short slots[5] = { '5', '1', '2', '3', '4' };
         QueueKeyTap(slots[AfxVrPlay::PadZone(x, y)]);

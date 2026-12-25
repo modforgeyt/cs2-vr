@@ -1930,7 +1930,8 @@ void PrintControls() {
         "    stick            walk, the way you look\n"
         "    stick click      slow walk on / off  (currently %s)\n"
         "    trigger          use: defuse, open, pick a gun off the floor\n"
-        "    grip             at the left hip: take a magazine. at the slide: pull it back.\n"
+        "    grip             at the left hip: take a magazine or the lighter. at the slide\n"
+        "                     or a grenade's pin: pull it.\n"
         "                     anywhere else: crouch  (held)\n"
         "    A (X)            scoreboard  (held)\n"
         "    B (Y)            buy menu\n"
@@ -1938,12 +1939,13 @@ void PrintControls() {
         "  right hand\n"
         "    stick            left and right turn\n"
         "    stick click      magazine out.  held: drop the weapon\n"
-        "    trigger          fire, throw, plant\n"
+        "    trigger          fire, throw, plant. A knife can be swung or thrust instead\n"
         "    grip             at the belt: take that weapon. anywhere else: talk  (held)\n"
         "    A                jump\n"
-        "    B                the other fire: scope, silencer, burst, short throw\n"
+        "    B                the other fire: scope, silencer, burst, stab, short throw\n"
+        "    trackpad         look the weapon over (inspect)\n"
         "  With the belt turned off in the VR menu: stick up and down and the right\n"
-        "  trackpad change weapon. With the hand reload off: the stick click reloads.\n"
+        "  trackpad change weapon (hold it to inspect). With the hand reload off: the stick click reloads.\n"
         "  aim               %s\n"
         "\n"
         "ON A SCREEN OR A MENU\n"
@@ -2057,6 +2059,7 @@ void LocateAim(XrTime displayTime) {
 
     for (int hand = 0; hand < 2; hand++) {
         g_HandValid[hand] = false;
+        if (1 == hand) g_RightTracked = false;
         if (XR_NULL_HANDLE == g_GripSpace[hand]) continue;
         XrSpaceLocation palm = { XR_TYPE_SPACE_LOCATION };
         if (XR_FAILED(xrLocateSpace_(g_GripSpace[hand], g_Space, displayTime, &palm))) continue;
@@ -2065,6 +2068,7 @@ void LocateAim(XrTime displayTime) {
         if (needed != (palm.locationFlags & needed)) continue;
         g_HandPose[hand] = palm.pose;
         g_HandValid[hand] = true;
+        if (1 == hand) g_RightTracked = 0 != (palm.locationFlags & XR_SPACE_LOCATION_POSITION_TRACKED_BIT);
         if (0 == hand) {
             XrActionStateGetInfo ask = { XR_TYPE_ACTION_STATE_GET_INFO };
             ask.action = g_GripAction;
@@ -2678,6 +2682,7 @@ void StickAim(float dt, int & sentX, int & sentY) {
 // Out of the game for whatever reason: nothing of ours may stay pressed or half done.
 void StopPlaying() {
     g_ReloadOrDrop = AfxVrPlay::TapOrHold();
+    g_PadHold = AfxVrPlay::TapOrHold();
     SetTalking(false);
     StopBody();
     g_ScoreboardUp = false;

@@ -120,6 +120,16 @@ inline int IndexByClass(const char * name) {
     return 0;
 }
 
+// What a weapon is, from the number and the class name the game gives. The number is the
+// better of the two. One that is not in the list above, such as a knife added by a later
+// update, goes by its class, so that it still hangs on the belt. Skins, StatTrak, stickers and
+// name tags change neither.
+inline int Identify(int index, const char * className) {
+    if (GunByIndex(index)) return index;
+    const int byClass = className ? IndexByClass(className) : 0;
+    return byClass ? byClass : index;
+}
+
 // ---------------------------------------------------------------------------------
 // The belt
 // ---------------------------------------------------------------------------------
@@ -240,6 +250,94 @@ const float kLoadReach = 0.13f;     // how near the magazine has to come
 const float kCockReach = 0.14f;     // and a hand to the slide
 const float kCockPull = 0.06f;      // how far back it goes
 const float kPullOut = 0.10f;       // and how far a magazine is pulled to come out
+
+// ---------------------------------------------------------------------------------
+// The grenade
+// ---------------------------------------------------------------------------------
+
+// Its pin, or the molotov's rag, on the thing held in the right hand.
+inline bool IsMolotov(const Gun * gun) { return gun && 46 == gun->index; }
+inline bool IsThrown(const Gun * gun) { return gun && gun->slot >= kSlotHe && gun->slot <= kSlotFire; }
+inline float FuseUp(const Gun * gun) { return IsMolotov(gun) ? 0.15f : 0.075f; }
+
+const float kPinReach = 0.12f;      // how near the left hand has to be to the ring
+const float kPinPull = 0.06f;       // how far it comes out
+const float kFlameReach = 0.12f;    // how near the lighter has to come to the rag
+const double kFlameTime = 0.35;     // and for how long
+
+enum GrenadeEvent {
+    kNadeNothing = 0,
+    kNadeGrip = 1,          // the hand has the ring
+    kNadePulled = 2,        // and has pulled the pin
+    kNadeLighter = 4,       // the lighter is in the hand
+    kNadeLit = 8,           // and the rag burns
+};
+
+struct GrenadeInput {
+    double now = 0.0;
+    const Gun * gun = nullptr;      // null: no grenade in the hand
+    unsigned weapon = 0;
+    bool handValid = false;         // the left hand, and the right one it reaches for
+    bool grab = false, holding = false, atPouch = false;
+    float forward = 0.0f, up = 0.0f, right = 0.0f;     // where it is on the grenade
+};
+
+// What has to be done to a grenade before it can be thrown. CS2 pulls its own pin when the
+// trigger goes down and throws when it comes up; nothing of that is changed. The trigger just
+// does not reach the game until the hand has done its part, so a grenade put away with the pin
+// out is as harmless as it always was, and its pin is back in when it is taken out again.
+struct GrenadeHands {
+    unsigned weapon = 0;
+    bool armed = false;             // the pin is out, or the rag burns
+    bool gripping = false;          // the ring is in the fingers
+    bool ring = false;              // and still is, with the pin on it
+    bool lighter = false;
+    bool consumed = false;          // the last squeeze was for this
+    float gripAt[3] = {};
+    float pulled = 0.0f;
+    double flameSince = -1.0;
+
+    void Reset() { *this = GrenadeHands(); }
+    void LetGo() { gripping = ring = lighter = false; pulled = 0.0f; flameSince = -1.0; }
+    void Thrown() { armed = false; }
+
+    int Step(const GrenadeInput & in) {
+        if (in.grab) consumed = false;
+        if (!in.gun || !in.weapon) { Reset(); return kNadeNothing; }
+        if (weapon != in.weapon) { const bool c = consumed; Reset(); consumed = c; weapon = in.weapon; }
+        if (!in.handValid || !in.holding) { LetGo(); return kNadeNothing; }
+
+        const float up = in.up - FuseUp(in.gun);
+        const float away = sqrtf(in.forward * in.forward + up * up + in.right * in.right);
+        if (IsMolotov(in.gun)) {
+            if (in.grab && in.atPouch) { consumed = lighter = true; return kNadeLighter; }
+            if (!lighter || armed) return kNadeNothing;
+            if (away > kFlameReach) { flameSince = -1.0; return kNadeNothing; }
+            if (flameSince < 0.0) flameSince = in.now;
+            if (in.now - flameSince < kFlameTime) return kNadeNothing;
+            armed = true;
+            return kNadeLit;
+        }
+        if (in.grab && !armed && away <= kPinReach) {
+            consumed = gripping = true;
+            gripAt[0] = in.forward; gripAt[1] = in.up; gripAt[2] = in.right;
+            return kNadeGrip;
+        }
+        if (!gripping) return kNadeNothing;
+        const float x = in.forward - gripAt[0], y = in.up - gripAt[1], z = in.right - gripAt[2];
+        pulled = sqrtf(x * x + y * y + z * z);
+        if (!(pulled >= kPinPull)) return kNadeNothing;
+        gripping = false;
+        ring = armed = true;
+        return kNadePulled;
+    }
+
+    const char * Advice(const Gun * gun) const {
+        if (!gun || armed) return nullptr;
+        if (IsMolotov(gun)) return lighter ? "Hold the flame to the rag" : "Take the lighter from your left hip";
+        return gripping ? "Pull it out" : "Pull the pin with your left hand";
+    }
+};
 
 // ---------------------------------------------------------------------------------
 // The reload

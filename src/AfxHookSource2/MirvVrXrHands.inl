@@ -61,6 +61,7 @@ XrPosef g_GunGrip = {}, g_GunAim = {};
 XrPosef g_HandPose[2] = {};                   // both palms, for the frame being drawn
 bool g_HandValid[2] = { false, false };
 bool g_LeftTracked = false;                   // seen, and not only remembered
+bool g_RightTracked = false;
 bool g_GunPoseValid = false;
 
 XrAction g_TriggerAction = XR_NULL_HANDLE;    // 0..1, each hand

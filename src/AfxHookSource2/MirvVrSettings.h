@@ -53,6 +53,8 @@ struct Settings {
     // --- the body ---
     bool belt = true;           // weapons are taken off the belt; off: stick and trackpad
     bool handReload = true;     // magazines go in by hand; off: the button does it all
+    bool grenadeByHand = true;  // pins are pulled and the molotov is lit by hand
+    int knifeSwing = 2;         // 0 off; 1 only hard swings count, 2 ordinary ones, 3 light ones too
     bool boltEveryShot = false; // bolts and pumps are worked after each shot too
     int beltDown = 62;          // centimetres from the eyes to the belt
     bool hints = true;          // what to do next, over the gun
@@ -84,6 +86,7 @@ inline void Clamp(Settings & s) {
     s.aimTilt = ClampFloat(s.aimTilt, -45.0f, 45.0f, 0.0f);
     s.snapTurn = ClampInt(s.snapTurn, 0, 90);
     s.beltDown = ClampInt(s.beltDown, 40, 90);
+    s.knifeSwing = ClampInt(s.knifeSwing, 0, 3);
     s.hudSpread = ClampFloat(s.hudSpread, 0.5f, 1.5f, 1.0f);
 }
 
@@ -135,8 +138,9 @@ inline std::string Serialize(const Settings & s) {
         (double)s.gunForward, (double)s.gunRight, (double)s.gunUp, (double)s.aimTilt,
         s.snapTurn, s.vibration ? 1 : 0, s.crosshair ? 1 : 0, (double)s.hudSpread);
     std::string out = text;
-    snprintf(text, sizeof(text), "belt=%d\nhandReload=%d\nboltEveryShot=%d\nbeltDown=%d\nhints=%d\nvrTag=%d\n",
-        s.belt ? 1 : 0, s.handReload ? 1 : 0, s.boltEveryShot ? 1 : 0, s.beltDown, s.hints ? 1 : 0, s.vrTag ? 1 : 0);
+    snprintf(text, sizeof(text), "belt=%d\nhandReload=%d\nboltEveryShot=%d\nbeltDown=%d\nhints=%d\nvrTag=%d\ngrenadeByHand=%d\nknifeSwing=%d\n",
+        s.belt ? 1 : 0, s.handReload ? 1 : 0, s.boltEveryShot ? 1 : 0, s.beltDown, s.hints ? 1 : 0, s.vrTag ? 1 : 0,
+        s.grenadeByHand ? 1 : 0, s.knifeSwing);
     out += text;
     if (!s.server.empty()) out += "server=" + s.server + "\n";
     return out;
@@ -180,6 +184,8 @@ inline Settings Parse(const std::string & text) {
         else if ("hudSpread" == key) s.hudSpread = f;
         else if ("belt" == key) s.belt = 0 != n;
         else if ("handReload" == key) s.handReload = 0 != n;
+        else if ("grenadeByHand" == key) s.grenadeByHand = 0 != n;
+        else if ("knifeSwing" == key) s.knifeSwing = n;
         else if ("boltEveryShot" == key) s.boltEveryShot = 0 != n;
         else if ("beltDown" == key) s.beltDown = n;
         else if ("hints" == key) s.hints = 0 != n;
@@ -334,7 +340,8 @@ enum Item {
     kItemGunForward, kItemGunRight, kItemGunUp, kItemAimTilt, kItemCrosshair,
     kItemSnapTurn, kItemVibration, kItemHudSpread, kItemRecenter,
     kItemJoin, kItemLeave, kItemReset,
-    kItemBelt, kItemHandReload, kItemBolts, kItemBeltDown, kItemHints, kItemVrTag, kItemCount
+    kItemBelt, kItemHandReload, kItemBolts, kItemBeltDown, kItemHints, kItemVrTag,
+    kItemGrenades, kItemKnife, kItemCount
 };
 
 enum Page { kPageGraphics, kPageGun, kPageBelt, kPagePlay, kPageCount };
@@ -368,6 +375,8 @@ inline const std::vector<MenuRow> & MenuRows() {
 
         { kItemBelt,        kPageBelt, "Take weapons from",     true },
         { kItemHandReload,  kPageBelt, "Reload",                true },
+        { kItemGrenades,    kPageBelt, "Grenades",              true },
+        { kItemKnife,       kPageBelt, "Swing the knife",       true },
         { kItemBolts,       kPageBelt, "Bolt and pump",         true },
         { kItemBeltDown,    kPageBelt, "Belt lower / higher",   true },
         { kItemHints,       kPageBelt, "Reload hints",          true },
@@ -447,6 +456,8 @@ inline void Adjust(Settings & s, int item, int direction, const std::vector<int>
     case kItemHudSpread:  s.hudSpread += 0.05f * (float)d; break;
     case kItemBelt:       s.belt = !s.belt; break;
     case kItemHandReload: s.handReload = !s.handReload; break;
+    case kItemGrenades:   s.grenadeByHand = !s.grenadeByHand; break;
+    case kItemKnife:      s.knifeSwing += d; break;
     case kItemBolts:      s.boltEveryShot = !s.boltEveryShot; break;
     case kItemBeltDown:   s.beltDown -= 2 * d; break;
     case kItemHints:      s.hints = !s.hints; break;
@@ -483,6 +494,11 @@ inline std::string ValueText(const Settings & s, int item, int currentRate) {
     case kItemHudSpread:  snprintf(t, sizeof(t), "%.0f%%", (double)s.hudSpread * 100.0); return t;
     case kItemBelt:       return s.belt ? "Belt" : "Buttons";
     case kItemHandReload: return s.handReload ? "By hand" : "Button";
+    case kItemGrenades:   return s.grenadeByHand ? "By hand" : "Button";
+    case kItemKnife: {
+        static const char * const swings[] = { "Off", "Hard only", "Normal", "Light too" };
+        return swings[ClampInt(s.knifeSwing, 0, 3)];
+    }
     case kItemBolts:      return s.boltEveryShot ? "Every shot" : "Reloads";
     case kItemBeltDown:   snprintf(t, sizeof(t), "%d in", (int)((float)s.beltDown / 2.54f + 0.5f)); return t;
     case kItemHints:      return s.hints ? "On" : "Off";

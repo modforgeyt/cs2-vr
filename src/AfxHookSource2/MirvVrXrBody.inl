@@ -2,6 +2,7 @@
 // MirvVrBody.h. Part of MirvVrXr.cpp, included inside its anonymous namespace.
 
 AfxVrBody::HandReload g_Reload;
+AfxVrBody::GrenadeHands g_Grenade;
 AfxVrBody::BodyYaw g_Body;
 MirvVrProps::Scene g_Scene;                  // engine thread; travels with the frame's record
 unsigned g_BeltFilled = 0;                   // which slots have something in them
@@ -47,6 +48,11 @@ bool HandReloadWorks() {
         && g_AimMethod == kAimHand && !LeftHandGone();
 }
 
+// The same for a grenade: without a left hand the trigger throws it as it always did.
+bool GrenadeByHand() {
+    return g_Settings.grenadeByHand && AfxVrBody::IsThrown(GunInHand()) && g_AimMethod == kAimHand && !LeftHandGone();
+}
+
 void SayOnce(const char * text, double seconds = 1.6) {
     g_HintOnce = text;
     g_HintUntil = NowSeconds() + seconds;
@@ -85,6 +91,7 @@ void StopBody() {
     g_PrevRightSqueeze = g_PrevLeftSqueeze = false;
     g_TriggerBack.locked = g_OtherFireBack.locked = true;
     g_Reload.LetGo();
+    g_Grenade.LetGo();
     g_HandAtSlot = AfxVrBody::kSlotNone;
     g_HandAtPouch = false;
 }
@@ -98,7 +105,7 @@ void HandsOnBody(float dt, bool eject) {
 
     static bool wasAlive = false;
     const bool alive = g_Facts.valid && g_Facts.alive;
-    if (alive && !wasAlive) g_Reload.Reset();      // a new life, and new guns
+    if (alive && !wasAlive) { g_Reload.Reset(); g_Grenade.Reset(); }     // a new life, and new guns
     wasAlive = alive;
 
     XrPosef head;
@@ -144,12 +151,46 @@ void HandsOnBody(float dt, bool eject) {
     if (!right) g_RightTaken = false;
     g_PrevRightSqueeze = right;
 
+    // --- the left hand and the grenade ---
+    const Gun * thrown = GrenadeByHand() ? GunInHand() : nullptr;
+    bool atPouch = false;
+    {
+        GrenadeInput in;
+        in.now = now;
+        in.gun = thrown;
+        in.weapon = !thrown ? 0 : g_Facts.weaponId ? g_Facts.weaponId : (unsigned)thrown->index;
+        in.handValid = g_HandValid[0] && g_HandValid[1] && g_AimValid[1];
+        in.grab = left && !g_PrevLeftSqueeze;
+        in.holding = left;
+        if (thrown && in.handValid) {
+            const float at[3] = { g_HandPose[0].position.x, g_HandPose[0].position.y, g_HandPose[0].position.z };
+            if (IsMolotov(thrown)) {
+                float pouch[3];
+                ToRoom(PouchPlace(g_Settings.beltDown * 0.01f), eyes, g_Body.yaw, pouch);
+                in.atPouch = atPouch = Distance(at, pouch) < 0.17f;
+            }
+            const XrVector3f grip = OnGun(0.0f, 0.0f, 0.0f);
+            const float from[3] = { grip.x, grip.y, grip.z };
+            const XrQuaternionf q = TiltedAim(g_AimPose[1].orientation);
+            const float aim[4] = { q.x, q.y, q.z, q.w };
+            InGun(at, from, aim, in.forward, in.up, in.right);
+        }
+        if (atPouch && !g_HandAtPouch && !left) Buzz(0, 0.25f, 12.0f);
+        const int events = g_Grenade.Step(in);
+        if (thrown && in.grab) g_LeftTaken = g_Grenade.consumed;
+        if (events & kNadeGrip) Buzz(0, 0.4f, 15.0f);
+        if (events & kNadePulled) { Buzz(0, 1.0f, 40.0f); Buzz(1, 0.5f, 25.0f); }
+        if (events & kNadeLighter) Buzz(0, 0.6f, 30.0f);
+        if (events & kNadeLit) { Buzz(0, 0.7f, 60.0f); Buzz(1, 0.7f, 60.0f); }
+        if (events & (kNadePulled | kNadeLit)) advancedfx::Message("AFXVR: %s %s by hand\n", thrown->name, events & kNadeLit ? "lit" : "pin pulled");
+    }
+
     // --- the left hand and the gun ---
     const bool byHand = HandReloadWorks();
     if (!byHand) {
         if (!left) g_LeftTaken = false;
         g_PrevLeftSqueeze = left;
-        g_HandAtPouch = false;
+        g_HandAtPouch = atPouch;
         const bool over = !g_Settings.handReload || LeftHandGone();
         if (over ? g_Reload.GiveUp() : g_Reload.LetGo()) LetFall(g_HandPose[0].position, g_HandPose[0].orientation, nullptr);
         static bool toldGone = false;
@@ -338,6 +379,30 @@ void AddHung(const Thing & t, const AfxVrBody::Gun * gun, bool lit) {
     }
 }
 
+// A ring to put a finger through, and the pin on it.
+void AddPin(const Thing & t, unsigned rgb) {
+    for (int i = 0; i < 8; i++) {
+        const float a = 0.7853982f * (float)i;
+        t.Box(0.016f * cosf(a), 0.016f * sinf(a), 0, 0.0055f, 0.0055f, 0.0025f, rgb);
+    }
+    t.Tube(0, -0.016f, -0.020f, 0.0025f, 0.018f, rgb);
+}
+
+void AddFlame(const Thing & t, float size, float now) {
+    const float flicker = 1.0f + 0.15f * sinf(now * 31.0f) + 0.10f * sinf(now * 47.0f);
+    t.Box(0, 0.008f * size, 0, 0.007f * size, 0.011f * size * flicker, 0.007f * size, 0xff8a1f);
+    t.Box(0, 0.020f * size, 0, 0.004f * size, 0.010f * size * flicker, 0.004f * size, 0xffd75a);
+}
+
+void AddLighter(const Thing & t, bool burning, unsigned body) {
+    t.Box(0, 0, 0, 0.012f, 0.026f, 0.007f, body);
+    t.Box(0, 0.031f, 0, 0.009f, 0.006f, 0.006f, kBrass);
+    if (!burning) return;
+    const XrVector3f d = Turned(t.turn, 0.0f, 0.038f, 0.0f);
+    const Thing top = { { t.at.x + d.x, t.at.y + d.y, t.at.z + d.z }, t.turn, t.solid };
+    AddFlame(top, 1.0f, (float)NowSeconds());
+}
+
 XrQuaternionf Yawed(float degrees) { return QuatAxisAngle(0.0f, 1.0f, 0.0f, degrees * (float)(M_PI / 180.0)); }
 
 // Everything that is on the body and in the left hand this frame, and the words that go
@@ -357,11 +422,13 @@ void EngineThread_BuildBody(const XrPosef & head, float dt) {
     const Gun * gun = GunInHand();
     const bool byHand = HandReloadWorks() && g_HandValid[0] && g_HandValid[1];
     const int step = byHand ? g_Reload.StepNow() : kReady;
+    const Gun * thrown = GrenadeByHand() && g_HandValid[0] && g_HandValid[1] ? gun : nullptr;
+    const bool wantsLighter = IsMolotov(thrown) && !g_Grenade.armed && !g_Grenade.lighter;
 
     // --- the belt ---
     // There when it is looked at or reached for and out of the way otherwise.
     static float shown = 0.0f;
-    bool wanted = pitch > 25.0f || kSlotNone != g_HandAtSlot || g_HandAtPouch || (kEmpty == step && !g_Reload.inHand);
+    bool wanted = pitch > 25.0f || kSlotNone != g_HandAtSlot || g_HandAtPouch || (kEmpty == step && !g_Reload.inHand) || wantsLighter;
     if (g_HandValid[1]) {
         const float at[3] = { g_HandPose[1].position.x, g_HandPose[1].position.y, g_HandPose[1].position.z };
         for (int s = 0; s < kSlotCount && !wanted; s++) {
@@ -374,7 +441,7 @@ void EngineThread_BuildBody(const XrPosef & head, float dt) {
     shown += (wanted ? 1.0f : -1.0f) * dt * 6.0f;
     shown = shown < 0.0f ? 0.0f : (shown > 1.0f ? 1.0f : shown);
 
-    if (shown > 0.0f && (BeltWorks() || byHand)) {
+    if (shown > 0.0f && (BeltWorks() || byHand || wantsLighter)) {
         for (int i = 0; i < 9; i++) {
             const float degrees = -120.0f + 30.0f * (float)i;
             float p[3];
@@ -394,6 +461,12 @@ void EngineThread_BuildBody(const XrPosef & head, float dt) {
             if (s < kSlotBomb) q = QuatMul(q, QuatAxisAngle(1.0f, 0.0f, 0.0f, -1.25f));
             const Thing t = { { p[0], p[1], p[2] }, q, 0.95f * shown };
             AddHung(t, hung, s == g_HandAtSlot);
+        }
+        if (IsMolotov(thrown) && !g_Grenade.lighter) {
+            float p[3];
+            ToRoom(PouchPlace(down), eyes, g_Body.yaw, p);
+            const Thing t = { { p[0], p[1], p[2] }, Yawed(g_Body.yaw + 88.0f), 0.95f * shown };
+            AddLighter(t, false, wantsLighter ? kLit : kSteel);
         }
         if (byHand && 0 != g_Facts.reserve) {
             float p[3];
@@ -433,6 +506,25 @@ void EngineThread_BuildBody(const XrPosef & head, float dt) {
         }
     }
 
+    // --- the grenade ---
+    if (thrown) {
+        const float beat = 0.5f + 0.5f * sinf((float)now * 6.0f);
+        const XrQuaternionf aim = TiltedAim(g_AimPose[1].orientation);
+        const XrQuaternionf q = g_AimPose[0].orientation;
+        const XrVector3f d = Turned(q, 0.0f, 0.02f, -0.04f);
+        const Thing left = { { g_HandPose[0].position.x + d.x, g_HandPose[0].position.y + d.y, g_HandPose[0].position.z + d.z }, q, 1.0f };
+        const Thing top = { OnGun(0.0f, FuseUp(thrown), 0.0f), aim, g_Grenade.armed ? 1.0f : 0.45f + 0.45f * beat };
+        if (IsMolotov(thrown)) {
+            if (g_Grenade.lighter) AddLighter(left, true, kSteel);
+            if (g_Grenade.armed) AddFlame(top, 1.6f, (float)now);
+            else if (g_Grenade.lighter) top.Box(0, 0, 0, 0.012f, 0.022f, 0.012f, kLit);
+        } else if (g_Grenade.gripping || g_Grenade.ring) {
+            AddPin(left, kBrass);
+        } else if (!g_Grenade.armed) {
+            AddPin(top, kLit);
+        }
+    }
+
     // --- what was let go of ---
     for (int i = 0; i < 4; i++) {
         Falling & f = g_Falling[i];
@@ -457,6 +549,9 @@ void EngineThread_BuildBody(const XrPosef & head, float dt) {
         at = { p[0], p[1] + 0.14f, p[2] };
         const Gun * hung = GunByIndex(g_BeltItem[g_HandAtSlot]);
         g_HintText = hung ? hung->name : "";
+    } else if (thrown && g_Settings.hints && g_Grenade.Advice(thrown)) {
+        g_HintText = g_Grenade.Advice(thrown);
+        at = OnGun(0.05f, 0.26f, 0.0f);
     } else if (byHand && g_Settings.hints) {
         const char * advice = g_Reload.Advice(gun);
         if (advice) { g_HintText = advice; at = OnGun(0.10f, 0.20f, 0.0f); }

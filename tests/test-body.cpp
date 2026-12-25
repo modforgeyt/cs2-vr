@@ -75,6 +75,32 @@ static void TestGuns() {
     CHECK(!GunByIndex(0) && !GunByIndex(9999));
     CHECK(64 == IndexByClass("weapon_revolver") && 42 == IndexByClass("weapon_knife_karambit") && 0 == IndexByClass("weapon_x"));
     for (int s = 0; s < kSlotCount; s++) CHECK(SlotCommand(s));
+
+    check::Case("every knife is a knife, and one that is not known yet is as well");
+    static const struct { int index; const char * name; } knives[] = {
+        { 42, "weapon_knife" }, { 59, "weapon_knife_t" }, { 500, "weapon_bayonet" }, { 503, "weapon_knife_css" },
+        { 505, "weapon_knife_flip" }, { 506, "weapon_knife_gut" }, { 507, "weapon_knife_karambit" },
+        { 508, "weapon_knife_m9_bayonet" }, { 509, "weapon_knife_tactical" }, { 512, "weapon_knife_falchion" },
+        { 514, "weapon_knife_survival_bowie" }, { 515, "weapon_knife_butterfly" }, { 516, "weapon_knife_push" },
+        { 517, "weapon_knife_cord" }, { 518, "weapon_knife_canis" }, { 519, "weapon_knife_ursus" },
+        { 520, "weapon_knife_gypsy_jackknife" }, { 521, "weapon_knife_outdoor" }, { 522, "weapon_knife_stiletto" },
+        { 523, "weapon_knife_widowmaker" }, { 525, "weapon_knife_skeleton" }, { 526, "weapon_knife_kukri" },
+        { 650, "weapon_knife_of_next_year" }, { 0, "weapon_knife" },
+    };
+    for (size_t i = 0; i < sizeof(knives) / sizeof(knives[0]); i++) {
+        // By its number, by its class alone, and when the game gives every knife the one class.
+        const int ways[] = { Identify(knives[i].index, knives[i].name), Identify(0, knives[i].name), Identify(knives[i].index, "weapon_knife") };
+        for (int w = 0; w < 3; w++) {
+            const Gun * g = GunByIndex(ways[w]);
+            CHECK(g && kSlotKnife == g->slot && kFeedNone == g->feed);
+        }
+        CHECK(strlen(knives[i].name) < 40);     // AfxVrGameFacts::weapon
+    }
+
+    check::Case("what a weapon is comes from its number first, then its class");
+    CHECK(60 == Identify(60, "weapon_m4a1") && 61 == Identify(61, "weapon_hkp2000") && 64 == Identify(64, "weapon_deagle"));
+    CHECK(7 == Identify(900, "weapon_ak47") && 16 == Identify(0, "weapon_m4a1"));
+    CHECK(900 == Identify(900, "weapon_x") && 0 == Identify(0, nullptr) && 900 == Identify(900, nullptr));
 }
 
 static void TestReload() {
@@ -323,7 +349,53 @@ static void TestLeftHanging() {
     CHECK(w.CanFire());
 }
 
+static void TestGrenades() {
+    check::Case("no throw before the pin is out, or before the rag burns");
+    const int all[] = { 43, 44, 45, 47, 48, 46 };
+    for (int index : all) {
+        const Gun * g = GunByIndex(index);
+        CHECK(IsThrown(g) && IsMolotov(g) == (46 == index));
+        GrenadeHands h;
+        GrenadeInput in;
+        in.gun = g; in.weapon = 9; in.handValid = true;
+        double t = 10.0;
+        auto Go = [&](int frames) { int e = 0; for (int i = 0; i < frames; i++) { in.now = t += 1.0 / 90; e |= h.Step(in); in.grab = false; } return e; };
+        auto Squeeze = [&]() { in.grab = in.holding = true; return Go(1); };
+        CHECK(0 == Go(5) && !h.armed && h.Advice(g));
+        // Squeezing in empty air is nothing, and is left for crouching.
+        in.forward = -0.4f;
+        CHECK(0 == Squeeze() && !h.consumed && !h.armed);
+        in.holding = false; Go(2);
+        if (46 == index) {
+            in.atPouch = true;
+            CHECK(kNadeLighter == Squeeze() && h.consumed && h.lighter && !h.armed);
+            in.atPouch = false; in.forward = 0.02f; in.up = 0.13f;
+            CHECK(0 == Go(20) && !h.armed);                            // passing by is not lighting
+            in.forward = 0.3f; Go(3); in.forward = 0.02f;
+            CHECK(0 == Go(20) && !h.armed);
+            CHECK(kNadeLit == Go(20) && h.armed && !h.Advice(g));
+        } else {
+            in.forward = 0.03f; in.up = 0.05f; in.right = -0.04f;
+            CHECK(kNadeGrip == Squeeze() && h.consumed && h.gripping && !h.armed);
+            in.right = -0.07f; CHECK(0 == Go(5) && !h.armed);          // not far enough
+            in.holding = false; Go(2); CHECK(!h.gripping && !h.armed); // let go: still in
+            in.right = -0.04f; Squeeze(); in.right = -0.13f;
+            CHECK(kNadePulled == Go(2) && h.armed && h.ring);
+            in.holding = false; Go(2); CHECK(h.armed && !h.ring && !h.Advice(g));
+        }
+        // Thrown, and one more of the same comes to the hand: from the start again.
+        h.Thrown(); CHECK(!h.armed && h.Advice(g));
+        h.armed = true; in.holding = false; in.weapon = 10; Go(1); CHECK(!h.armed);   // another one
+        h.armed = true; in.gun = nullptr; Go(1); CHECK(!h.armed); in.gun = g; Go(1); CHECK(!h.armed);   // put away
+        // The left hand not seen for a moment does not pull anything.
+        in.forward = 0.0f; in.right = 0.0f; in.up = FuseUp(g); Squeeze(); in.handValid = false; in.forward = 5.0f; Go(2);
+        in.handValid = true; Go(3); CHECK(!h.armed);
+    }
+    CHECK(!IsThrown(GunByIndex(7)) && !IsThrown(GunByIndex(515)) && !IsThrown(GunByIndex(49)) && !IsThrown(nullptr));
+}
+
 static void RunTests() {
+    TestGrenades();
     TestGuns();
     TestReload();
     TestSlowHand();

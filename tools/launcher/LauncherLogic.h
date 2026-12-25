@@ -287,20 +287,37 @@ struct GameMode {
     const char * name;      // what is typed
     const char * title;     // what is read
     int type, mode;         // CS2's own game_type and game_mode, out of its gamemodes.txt
-    int bots;               // a sensible number for it
+    int players;            // bots fill the match up to this many, the player included
+    const char * maps;      // the maps in the game that suit it, the usual one first
 };
 
-// "practice" is casual with the clock, the money and the bots tamed.
+// Modes, numbers and maps as they are in CS2 build 2000955. "practice" is the game's empty
+// custom mode with a long clock and plenty of money.
+#define CS2VR_USUAL_MAPS "de_dust2 de_mirage de_inferno de_nuke de_ancient de_anubis de_train de_overpass " \
+                         "de_vertigo de_cache de_cbble de_ancient_night cs_office cs_italy"
 inline const std::vector<GameMode> & GameModes() {
     static const std::vector<GameMode> modes = {
-        { "casual",      "Casual",      0, 0, 9 },
-        { "competitive", "Competitive", 0, 1, 9 },
-        { "wingman",     "Wingman",     0, 2, 3 },
-        { "deathmatch",  "Deathmatch",  1, 2, 9 },
-        { "armsrace",    "Arms Race",   1, 0, 9 },
-        { "practice",    "Practice",    0, 0, 4 },
+        { "casual",      "Casual",      0, 0, 10, CS2VR_USUAL_MAPS },
+        { "competitive", "Competitive", 0, 1, 10, CS2VR_USUAL_MAPS },
+        { "wingman",     "Wingman",     0, 2, 4,  "de_inferno de_nuke de_overpass de_vertigo de_cbble de_debris de_eldorado de_poseidon" },
+        { "deathmatch",  "Deathmatch",  1, 2, 10, CS2VR_USUAL_MAPS },
+        { "armsrace",    "Arms Race",   1, 0, 10, "ar_baggage ar_shoots ar_pool_day ar_shoots_night" },
+        { "practice",    "Practice",    3, 0, 6,  CS2VR_USUAL_MAPS },
     };
     return modes;
+}
+#undef CS2VR_USUAL_MAPS
+
+inline std::vector<std::string> MapsOf(const GameMode & mode) {
+    std::vector<std::string> maps;
+    std::string all = mode.maps;
+    for (size_t at = 0; at < all.size(); ) {
+        size_t end = all.find(' ', at);
+        if (std::string::npos == end) end = all.size();
+        maps.push_back(all.substr(at, end - at));
+        at = end + 1;
+    }
+    return maps;
 }
 
 inline const GameMode * FindGameMode(const std::string & name) {
@@ -313,16 +330,18 @@ inline const GameMode * FindGameMode(const std::string & name) {
 // The settings of one bot match, written to cfg\cs2vr\match.cfg. The hook runs it again once
 // the map is up, because the game's own mode file runs at map start and has its own opinion
 // about bots and money.
-inline std::string MatchConfig(const GameMode & mode, int bots) {
-    if (bots < 0) bots = 0;
-    if (bots > 20) bots = 20;
+inline std::string MatchConfig(const GameMode & mode, int players) {
+    if (players < 0) players = 0;
+    if (players > 20) players = 20;
     std::string c = "// Written by cs2vr.exe for this match. Nothing here needs cheats.\n"
                     "sv_cheats 0\n"
                     "// Random spread off, for every player in the match: a shot goes where the gun\n"
                     "// points. The gun still climbs; CS2 has no setting for that.\n"
                     "weapon_accuracy_nospread 1\n"
-                    "bot_quota_mode normal\n"
-                    "bot_quota " + std::to_string(bots) + "\n";
+                    "bot_quota_mode fill\n"
+                    "bot_quota " + std::to_string(players) + "\n";
+    // The game's own file ends a deathmatch after two minutes.
+    if (std::string("deathmatch") == mode.name) c += "mp_timelimit 10\n";
     if (std::string("practice") == mode.name) {
         c += "bot_difficulty 0\n"
              "mp_autoteambalance 0\n"
@@ -352,7 +371,7 @@ struct LaunchOptions {
     std::string demo;            // empty: stop at CS2's own menu
     std::string map;             // an offline game with bots on this map, instead of a demo
     std::string mode = "casual";
-    int bots = -1;               // -1: what suits the mode
+    int players = -1;            // bots fill up to this; -1: what suits the mode
     std::string server;          // or join this private server
     std::string password;
     std::string extra;           // appended verbatim, for whoever is developing

@@ -36,6 +36,7 @@ struct Settings {
     int shaders = 0;            // 0 low, 1 high
     int refreshRate = 0;        // 0: leave it to SteamVR
     bool showFps = false;
+    bool boost = false;         // draw next to nothing in the picture the monitor gets
 
     // --- the gun, relative to the hand, in game units (one inch) ---
     float gunForward = 0.0f;
@@ -117,11 +118,11 @@ inline std::string Serialize(const Settings & s) {
     char text[1024];
     snprintf(text, sizeof(text),
         "preset=%d\nresolution=%d\nmsaa=%d\nshadows=%d\ntextures=%d\nparticles=%d\n"
-        "occlusion=%d\nshaders=%d\nrefreshRate=%d\nshowFps=%d\n"
+        "occlusion=%d\nshaders=%d\nrefreshRate=%d\nshowFps=%d\nboost=%d\n"
         "gunForward=%.2f\ngunRight=%.2f\ngunUp=%.2f\naimTilt=%.1f\n"
         "snapTurn=%d\nvibration=%d\ncrosshair=%d\nhudSpread=%.2f\n",
         s.preset, s.resolution, s.msaa, s.shadows, s.textures, s.particles,
-        s.occlusion, s.shaders, s.refreshRate, s.showFps ? 1 : 0,
+        s.occlusion, s.shaders, s.refreshRate, s.showFps ? 1 : 0, s.boost ? 1 : 0,
         (double)s.gunForward, (double)s.gunRight, (double)s.gunUp, (double)s.aimTilt,
         s.snapTurn, s.vibration ? 1 : 0, s.crosshair ? 1 : 0, (double)s.hudSpread);
     std::string out = text;
@@ -156,6 +157,7 @@ inline Settings Parse(const std::string & text) {
         else if ("shaders" == key) s.shaders = n;
         else if ("refreshRate" == key) s.refreshRate = n;
         else if ("showFps" == key) s.showFps = 0 != n;
+        else if ("boost" == key) s.boost = 0 != n;
         else if ("gunForward" == key) s.gunForward = f;
         else if ("gunRight" == key) s.gunRight = f;
         else if ("gunUp" == key) s.gunUp = f;
@@ -289,7 +291,7 @@ inline bool IsPlainPassword(const std::string & password) {
 
 enum Item {
     kItemPreset, kItemResolution, kItemMsaa, kItemShadows, kItemTextures, kItemParticles,
-    kItemOcclusion, kItemShaders, kItemRefresh, kItemShowFps, kItemCs2Settings,
+    kItemOcclusion, kItemShaders, kItemRefresh, kItemShowFps, kItemBoost, kItemCs2Settings,
     kItemGunForward, kItemGunRight, kItemGunUp, kItemAimTilt, kItemCrosshair,
     kItemSnapTurn, kItemVibration, kItemHudSpread, kItemRecenter,
     kItemJoin, kItemLeave, kItemReset, kItemCount
@@ -316,6 +318,7 @@ inline const std::vector<MenuRow> & MenuRows() {
         { kItemShaders,     kPageGraphics, "Shader detail",     true },
         { kItemRefresh,     kPageGraphics, "Refresh rate",      true },
         { kItemShowFps,     kPageGraphics, "FPS counter",       true },
+        { kItemBoost,       kPageGraphics, "Speed boost (test)", true },
 
         { kItemGunForward,  kPageGun, "Gun nearer / farther",   true },
         { kItemGunRight,    kPageGun, "Gun left / right",       true },
@@ -375,6 +378,7 @@ inline void Adjust(Settings & s, int item, int direction, const std::vector<int>
 
     switch (item) {
     case kItemShowFps:    s.showFps = !s.showFps; break;
+    case kItemBoost:      s.boost = !s.boost; break;
     case kItemGunForward: s.gunForward += 0.5f * (float)d; break;
     case kItemGunRight:   s.gunRight += 0.5f * (float)d; break;
     case kItemGunUp:      s.gunUp += 0.5f * (float)d; break;
@@ -410,6 +414,7 @@ inline std::string ValueText(const Settings & s, int item, int currentRate) {
         if (currentRate <= 0 && 0 == s.refreshRate) return "SteamVR";
         snprintf(t, sizeof(t), "%d Hz", s.refreshRate ? s.refreshRate : currentRate); return t;
     case kItemShowFps:    return s.showFps ? "On" : "Off";
+    case kItemBoost:      return s.boost ? "On" : "Off";
     case kItemGunForward: snprintf(t, sizeof(t), "%+.1f", (double)s.gunForward); return t;
     case kItemGunRight:   snprintf(t, sizeof(t), "%+.1f", (double)s.gunRight); return t;
     case kItemGunUp:      snprintf(t, sizeof(t), "%+.1f", (double)s.gunUp); return t;
@@ -427,7 +432,7 @@ inline std::string ValueText(const Settings & s, int item, int currentRate) {
 const int kMenuWidth = 1024;
 const int kMenuHeight = 1024;
 const int kMenuTabTop = 90, kMenuTabHeight = 72;
-const int kMenuRowTop = 190, kMenuRowHeight = 70;
+const int kMenuRowTop = 180, kMenuRowHeight = 66;
 const int kMenuButton = 96;       // width of a - or + button
 const int kMenuMargin = 40;
 

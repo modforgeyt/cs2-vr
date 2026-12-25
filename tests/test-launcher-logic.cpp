@@ -236,10 +236,13 @@ static void TestMatchConfig() {
 
     CHECK(nullptr != FindGameMode("Competitive") && nullptr == FindGameMode("competitive;quit"));
     for (size_t i = 0; i < GameModes().size(); i++) {
-        std::string c = MatchConfig(GameModes()[i], GameModes()[i].bots);
+        std::string c = MatchConfig(GameModes()[i], GameModes()[i].players);
         CHECK(std::string::npos != c.find("sv_cheats 0\n"));
         CHECK(std::string::npos != c.find("weapon_accuracy_nospread 1\n"));
-        LaunchOptions o; o.map = "de_dust2"; o.mode = GameModes()[i].name;
+        std::vector<std::string> maps = MapsOf(GameModes()[i]);
+        CHECK(maps.size() >= 4);
+        for (size_t m = 0; m < maps.size(); m++) CHECK(IsPlainMapName(maps[m]) && '_' == maps[m][2]);
+        LaunchOptions o; o.map = maps[0]; o.mode = GameModes()[i].name;
         CHECK(std::string::npos != BuildGameArgs(o).find("+game_type " + std::to_string(GameModes()[i].type)
             + " +game_mode " + std::to_string(GameModes()[i].mode) + " "));
     }

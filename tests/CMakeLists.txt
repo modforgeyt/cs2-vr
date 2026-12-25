@@ -43,3 +43,14 @@ else()
 endif()
 
 add_test(NAME settings COMMAND test-settings)
+
+# Steady aiming, the gun in the hand, throwing and the Index's buttons.
+add_executable(test-play test-play.cpp)
+
+if(MSVC)
+    target_compile_options(test-play PRIVATE /W4)
+else()
+    target_compile_options(test-play PRIVATE -Wall -Wextra)
+endif()
+
+add_test(NAME play COMMAND test-play)

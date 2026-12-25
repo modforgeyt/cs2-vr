@@ -578,13 +578,6 @@ std::string AskHidden(const std::string & question) {
     return answer;
 }
 
-// The maps a bot match is worth starting on. Anything else that is installed can be typed.
-const char * const kMaps[] = {
-    "de_dust2", "de_mirage", "de_inferno", "de_nuke", "de_ancient",
-    "de_anubis", "de_train", "de_overpass",
-};
-const char * const kArmsRaceMaps[] = { "ar_baggage", "ar_shoots", "ar_pool_day" };
-
 // Choosing the match before the game starts, where there is a keyboard and a screen and no
 // headset on anybody's face yet.
 std::string AskForMode() {
@@ -598,15 +591,13 @@ std::string AskForMode() {
 }
 
 std::string AskForMap(const std::string & mode) {
-    const bool arms = "armsrace" == mode;
-    const char * const * maps = arms ? kArmsRaceMaps : kMaps;
-    const int count = arms ? (int)(sizeof(kArmsRaceMaps) / sizeof(kArmsRaceMaps[0])) : (int)(sizeof(kMaps) / sizeof(kMaps[0]));
+    const std::vector<std::string> maps = MapsOf(*FindGameMode(mode));
     printf("\n  Which map?\n\n");
-    for (int i = 0; i < count; i++) printf("    %d  %s\n", i + 1, maps[i]);
-    std::string answer = Ask(std::string("\n  A number or a map name (Enter for ") + maps[0] + "): ");
+    for (size_t i = 0; i < maps.size(); i++) printf("    %2u  %s\n", (unsigned)(i + 1), maps[i].c_str());
+    std::string answer = Ask("\n  A number or a map name (Enter for " + maps[0] + "): ");
     if (answer.empty()) return maps[0];
     int pick = atoi(answer.c_str());
-    if (pick >= 1 && pick <= count) return maps[pick - 1];
+    if (pick >= 1 && pick <= (int)maps.size()) return maps[(size_t)pick - 1];
     return answer;
 }
 
@@ -647,7 +638,7 @@ bool ParseArguments(int argc, wchar_t ** argv, Arguments & a, std::string & erro
         else if ("--no-autostart" == arg) a.autostart = false;
         else if ("--no-follow" == arg) a.follow = false;
         else if ("--mode" == arg)   { if (!value(a.options.mode)) return false; }
-        else if ("--bots" == arg)   { if (!value(text)) return false; a.options.bots = atoi(text.c_str()); }
+        else if ("--players" == arg)   { if (!value(text)) return false; a.options.players = atoi(text.c_str()); }
         else if (!arg.empty() && '-' == arg[0]) { error = "Unknown option " + arg + "."; return false; }
         else if (0 == positional) { a.command = arg; a.chosen = true; positional++; }
         else if (1 == positional && "watch" == a.command) { a.demo = arg; positional++; }
@@ -780,7 +771,7 @@ void PrintHelp() {
         "  cs2vr selftest         try the DLL-loading step on a harmless process, not the game\n"
         "\n"
         "  --mode <mode>          casual, competitive, wingman, deathmatch, armsrace, practice\n"
-        "  --bots N               how many bots (default: what suits the mode)\n"
+        "  --players N            bots fill the match up to this many (default: what suits the mode)\n"
         "  --width N --height N   pixels per eye, instead of the resolution in the VR menu\n"
         "  --fps N                frame cap, never off (default 200)\n"
         "  --runtime steamvr|meta which VR runtime the game gets (default: SteamVR if it runs)\n"
@@ -978,12 +969,12 @@ int wmain(int argc, wchar_t ** argv) {
     const bool match = "play" == args.command;
     if (match) {
         const GameMode & mode = *FindGameMode(args.options.mode);
-        int bots = args.options.bots < 0 ? mode.bots : args.options.bots;
-        if (!WriteTextFile(JoinPath(cs2.cfgDir, "match.cfg"), MatchConfig(mode, bots))) {
+        int players = args.options.players < 0 ? mode.players : args.options.players;
+        if (!WriteTextFile(JoinPath(cs2.cfgDir, "match.cfg"), MatchConfig(mode, players))) {
             Say("STOP  ", "Could not write the match settings into " + cs2.cfgDir + ".");
             return 1;
         }
-        Say("", std::string(mode.title) + " on " + args.options.map + " with " + std::to_string(bots) + " bots");
+        Say("", std::string(mode.title) + " on " + args.options.map + ", filled up to " + std::to_string(players) + " players with bots");
     }
     WriteTextFile(startMark, "");
 

@@ -32,3 +32,14 @@ else()
 endif()
 
 add_test(NAME launcher-logic COMMAND test-launcher-logic)
+
+# The settings file, the presets and the menu inside the headset.
+add_executable(test-settings test-settings.cpp)
+
+if(MSVC)
+    target_compile_options(test-settings PRIVATE /W4)
+else()
+    target_compile_options(test-settings PRIVATE -Wall -Wextra)
+endif()
+
+add_test(NAME settings COMMAND test-settings)

@@ -1,0 +1,471 @@
+#pragma once
+
+// The settings a player can change from inside the headset, shared by the two programs that
+// need them: the hook, whose menu edits them, and the launcher, which turns the ones CS2
+// only reads at start into a window size and a video file. No Windows, no engine and no
+// headset in here, so it is tested like MirvVrMath.h.
+//
+// A bad value must never be able to stop the game starting: everything read from the file
+// goes through Clamp, unknown keys are ignored, and a missing or damaged file is the
+// defaults.
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <math.h>
+#include <string>
+#include <vector>
+
+namespace AfxVrSettings {
+
+enum Preset { kPresetPerformance = 0, kPresetBalanced = 1, kPresetQuality = 2, kPresetCustom = 3 };
+
+// The size SteamVR recommends for one eye of a Valve Index at 100%.
+const int kBaseEyeWidth = 2016;
+const int kBaseEyeHeight = 2240;
+
+struct Settings {
+    // --- graphics ---
+    int preset = kPresetBalanced;
+    int resolution = 100;       // per cent of the Index's own pixels, per axis
+    int msaa = 4;               // 0, 2, 4 or 8 samples
+    int shadows = 1;            // 0 low .. 3 very high
+    int textures = 1;           // 0 low .. 2 high
+    int particles = 0;          // 0 low .. 3 very high
+    int occlusion = 0;          // ambient occlusion: 0 off, 2 medium, 3 high
+    int shaders = 0;            // 0 low, 1 high
+    int refreshRate = 0;        // 0: leave it to SteamVR
+    bool showFps = false;
+
+    // --- the gun, relative to the hand, in game units (one inch) ---
+    float gunForward = 0.0f;
+    float gunRight = 0.0f;
+    float gunUp = 0.0f;
+    float aimTilt = 0.0f;       // degrees; positive points the gun higher
+
+    // --- comfort ---
+    int snapTurn = 30;          // degrees; 0 is smooth
+    bool vibration = true;
+    bool crosshair = true;
+    float hudSpread = 1.0f;
+
+    // --- the private server last joined, never its password ---
+    std::string server;
+};
+
+inline int ClampInt(int v, int lo, int hi) { return v < lo ? lo : (v > hi ? hi : v); }
+inline float ClampFloat(float v, float lo, float hi, float fallback) {
+    if (!(v >= -1e6f && v <= 1e6f)) return fallback;   // also catches a NaN
+    return v < lo ? lo : (v > hi ? hi : v);
+}
+
+inline void Clamp(Settings & s) {
+    s.preset = ClampInt(s.preset, 0, 3);
+    s.resolution = ClampInt(s.resolution, 50, 150);
+    s.msaa = s.msaa >= 8 ? 8 : (s.msaa >= 4 ? 4 : (s.msaa >= 2 ? 2 : 0));
+    s.shadows = ClampInt(s.shadows, 0, 3);
+    s.textures = ClampInt(s.textures, 0, 2);
+    s.particles = ClampInt(s.particles, 0, 3);
+    s.occlusion = s.occlusion >= 3 ? 3 : (s.occlusion >= 1 ? 2 : 0);
+    s.shaders = ClampInt(s.shaders, 0, 1);
+    if (0 != s.refreshRate) s.refreshRate = ClampInt(s.refreshRate, 60, 240);
+    s.gunForward = ClampFloat(s.gunForward, -20.0f, 20.0f, 0.0f);
+    s.gunRight = ClampFloat(s.gunRight, -20.0f, 20.0f, 0.0f);
+    s.gunUp = ClampFloat(s.gunUp, -20.0f, 20.0f, 0.0f);
+    s.aimTilt = ClampFloat(s.aimTilt, -45.0f, 45.0f, 0.0f);
+    s.snapTurn = ClampInt(s.snapTurn, 0, 90);
+    s.hudSpread = ClampFloat(s.hudSpread, 0.5f, 1.5f, 1.0f);
+}
+
+// What each preset is. Resolution is what the graphics card feels most and the rest is what
+// the processor and memory feel; the numbers are starting points for an RTX 4080 and an
+// Index, chosen at a desk and not yet measured in one.
+inline void ApplyPreset(Settings & s, int preset) {
+    s.preset = ClampInt(preset, 0, 3);
+    switch (s.preset) {
+    case kPresetPerformance:
+        s.resolution = 80;  s.msaa = 2; s.shadows = 0; s.textures = 0; s.particles = 0; s.occlusion = 0; s.shaders = 0;
+        break;
+    case kPresetBalanced:
+        s.resolution = 100; s.msaa = 4; s.shadows = 1; s.textures = 1; s.particles = 0; s.occlusion = 0; s.shaders = 0;
+        break;
+    case kPresetQuality:
+        s.resolution = 120; s.msaa = 4; s.shadows = 2; s.textures = 2; s.particles = 1; s.occlusion = 2; s.shaders = 1;
+        break;
+    default: break;   // custom: whatever the numbers already are
+    }
+}
+
+inline const char * PresetName(int preset) {
+    switch (preset) {
+    case kPresetPerformance: return "Performance";
+    case kPresetBalanced:    return "Balanced";
+    case kPresetQuality:     return "Quality";
+    default:                 return "Custom";
+    }
+}
+
+// Pixels for one eye, which is also the size of the game's window. Multiples of eight: some
+// of the engine's effects work in tiles.
+inline void EyeSize(int resolutionPercent, int & width, int & height) {
+    int percent = ClampInt(resolutionPercent, 50, 150);
+    width = (kBaseEyeWidth * percent / 100 + 4) / 8 * 8;
+    height = (kBaseEyeHeight * percent / 100 + 4) / 8 * 8;
+}
+
+inline std::string Serialize(const Settings & s) {
+    char text[1024];
+    snprintf(text, sizeof(text),
+        "preset=%d\nresolution=%d\nmsaa=%d\nshadows=%d\ntextures=%d\nparticles=%d\n"
+        "occlusion=%d\nshaders=%d\nrefreshRate=%d\nshowFps=%d\n"
+        "gunForward=%.2f\ngunRight=%.2f\ngunUp=%.2f\naimTilt=%.1f\n"
+        "snapTurn=%d\nvibration=%d\ncrosshair=%d\nhudSpread=%.2f\n",
+        s.preset, s.resolution, s.msaa, s.shadows, s.textures, s.particles,
+        s.occlusion, s.shaders, s.refreshRate, s.showFps ? 1 : 0,
+        (double)s.gunForward, (double)s.gunRight, (double)s.gunUp, (double)s.aimTilt,
+        s.snapTurn, s.vibration ? 1 : 0, s.crosshair ? 1 : 0, (double)s.hudSpread);
+    std::string out = text;
+    if (!s.server.empty()) out += "server=" + s.server + "\n";
+    return out;
+}
+
+inline Settings Parse(const std::string & text) {
+    Settings s;
+    size_t pos = 0;
+    while (pos < text.size()) {
+        size_t end = text.find('\n', pos);
+        if (std::string::npos == end) end = text.size();
+        std::string line = text.substr(pos, end - pos);
+        pos = end + 1;
+        while (!line.empty() && ('\r' == line[line.size() - 1] || ' ' == line[line.size() - 1])) line.erase(line.size() - 1);
+
+        size_t eq = line.find('=');
+        if (std::string::npos == eq) continue;
+        const std::string key = line.substr(0, eq);
+        const std::string value = line.substr(eq + 1);
+        const int n = atoi(value.c_str());
+        const float f = (float)atof(value.c_str());
+
+        if ("preset" == key) s.preset = n;
+        else if ("resolution" == key) s.resolution = n;
+        else if ("msaa" == key) s.msaa = n;
+        else if ("shadows" == key) s.shadows = n;
+        else if ("textures" == key) s.textures = n;
+        else if ("particles" == key) s.particles = n;
+        else if ("occlusion" == key) s.occlusion = n;
+        else if ("shaders" == key) s.shaders = n;
+        else if ("refreshRate" == key) s.refreshRate = n;
+        else if ("showFps" == key) s.showFps = 0 != n;
+        else if ("gunForward" == key) s.gunForward = f;
+        else if ("gunRight" == key) s.gunRight = f;
+        else if ("gunUp" == key) s.gunUp = f;
+        else if ("aimTilt" == key) s.aimTilt = f;
+        else if ("snapTurn" == key) s.snapTurn = n;
+        else if ("vibration" == key) s.vibration = 0 != n;
+        else if ("crosshair" == key) s.crosshair = 0 != n;
+        else if ("hudSpread" == key) s.hudSpread = f;
+        else if ("server" == key) s.server = value.substr(0, 260);
+    }
+    Clamp(s);
+    return s;
+}
+
+// Which of the graphics settings CS2 only takes at its next start.
+inline bool NeedsRestart(const Settings & started, const Settings & now) {
+    return now.resolution > started.resolution || now.msaa != started.msaa || now.shadows != started.shadows
+        || now.textures != started.textures || now.particles != started.particles
+        || now.occlusion != started.occlusion || now.shaders != started.shaders;
+}
+
+// A lower resolution than the one the game was started with can be had at once, by drawing
+// into a part of the picture that is already there. A higher one waits for the next start.
+inline float LiveViewportScale(const Settings & started, const Settings & now) {
+    if (now.resolution >= started.resolution || started.resolution <= 0) return 1.0f;
+    return (float)now.resolution / (float)started.resolution;
+}
+
+// Replace the value of one key in CS2's cs2_video.txt, which is quoted keys and quoted
+// values, one pair to a line. A key that is not there is left out: the file belongs to the
+// game and only things it already knows about are changed. Returns whether it was found.
+inline bool SetVideoValue(std::string & text, const std::string & key, const std::string & value) {
+    const std::string quoted = "\"" + key + "\"";
+    size_t at = 0;
+    while (std::string::npos != (at = text.find(quoted, at))) {
+        size_t open = at + quoted.size();
+        while (open < text.size() && (' ' == text[open] || '\t' == text[open])) open++;
+        if (open < text.size() && '"' == text[open]) {
+            size_t close = open + 1;
+            while (close < text.size() && '"' != text[close] && '\n' != text[close]) close++;
+            if (close < text.size() && '"' == text[close]) {
+                text.replace(open + 1, close - open - 1, value);
+                return true;
+            }
+        }
+        at += quoted.size();
+    }
+    return false;
+}
+
+// CS2's own video file, with this player's VR settings in it. `text` is a copy of theirs.
+inline void ApplyToVideoFile(std::string & text, const Settings & s) {
+    int width = 0, height = 0;
+    EyeSize(s.resolution, width, height);
+    SetVideoValue(text, "setting.defaultres", std::to_string(width));
+    SetVideoValue(text, "setting.defaultresheight", std::to_string(height));
+    SetVideoValue(text, "setting.fullscreen", "0");
+    SetVideoValue(text, "setting.coop_fullscreen", "0");
+    SetVideoValue(text, "setting.nowindowborder", "1");
+    // The headset paces the game; a second pacer in front of it can only make it wait.
+    SetVideoValue(text, "setting.mat_vsync", "0");
+    SetVideoValue(text, "setting.r_low_latency", "0");
+    // FSR draws fewer pixels than the window has, and the window here IS the eye.
+    SetVideoValue(text, "setting.videocfg_fsr_detail", "0");
+    SetVideoValue(text, "setting.msaa_samples", std::to_string(s.msaa));
+    SetVideoValue(text, "setting.r_csgo_cmaa_enable", 0 == s.msaa ? "1" : "0");
+    SetVideoValue(text, "setting.videocfg_shadow_quality", std::to_string(s.shadows));
+    SetVideoValue(text, "setting.videocfg_texture_detail", std::to_string(s.textures));
+    SetVideoValue(text, "setting.videocfg_particle_detail", std::to_string(s.particles));
+    SetVideoValue(text, "setting.videocfg_ao_detail", std::to_string(s.occlusion));
+    SetVideoValue(text, "setting.shaderquality", std::to_string(s.shaders));
+}
+
+// ---------------------------------------------------------------------------------
+// A private server's address
+// ---------------------------------------------------------------------------------
+
+struct ServerAddress {
+    std::string host;
+    int port = 27015;
+    std::string Text() const { return host + ":" + std::to_string(port); }
+};
+
+// host or host:port, and nothing else. This ends up on a command line and in a console
+// command that the game splits on spaces and semicolons, so it is a list of characters that
+// are allowed and not a list of ones that are not. IPv6 and Steam's own server ids are
+// refused: a private server on a home network or with a forwarded port has neither.
+inline bool ParseServerAddress(const std::string & text, ServerAddress & out) {
+    size_t colon = text.find(':');
+    std::string host = text.substr(0, colon);
+    int port = 27015;
+    if (std::string::npos != colon) {
+        std::string digits = text.substr(colon + 1);
+        if (digits.empty() || digits.size() > 5) return false;
+        for (size_t i = 0; i < digits.size(); i++) if (digits[i] < '0' || digits[i] > '9') return false;
+        port = atoi(digits.c_str());
+        if (port < 1 || port > 65535) return false;
+    }
+    if (host.empty() || host.size() > 253) return false;
+    bool alnum = false;
+    for (size_t i = 0; i < host.size(); i++) {
+        char c = host[i];
+        bool letterOrDigit = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9');
+        if (letterOrDigit) { alnum = true; continue; }
+        if ('.' != c && '-' != c) return false;
+        if (0 == i || i + 1 == host.size()) return false;
+        if ('.' == c && '.' == host[i - 1]) return false;
+    }
+    if (!alnum) return false;
+    out.host = host;
+    out.port = port;
+    return true;
+}
+
+// The same rule for the password, for the same reason. Empty is allowed: no password.
+inline bool IsPlainPassword(const std::string & password) {
+    if (password.size() > 64) return false;
+    for (size_t i = 0; i < password.size(); i++) {
+        char c = password[i];
+        bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+               || '_' == c || '-' == c || '.' == c;
+        if (!ok) return false;
+        if (0 == i && '-' == c) return false;   // would read as a launch option
+    }
+    return true;
+}
+
+// ---------------------------------------------------------------------------------
+// The menu, as data
+// ---------------------------------------------------------------------------------
+
+enum Item {
+    kItemPreset, kItemResolution, kItemMsaa, kItemShadows, kItemTextures, kItemParticles,
+    kItemOcclusion, kItemShaders, kItemRefresh, kItemShowFps, kItemCs2Settings,
+    kItemGunForward, kItemGunRight, kItemGunUp, kItemAimTilt, kItemCrosshair,
+    kItemSnapTurn, kItemVibration, kItemHudSpread, kItemRecenter,
+    kItemJoin, kItemLeave, kItemReset, kItemCount
+};
+
+enum Page { kPageGraphics, kPageGun, kPagePlay, kPageCount };
+
+struct MenuRow {
+    int item;
+    int page;
+    const char * label;
+    bool adjustable;     // has a value with - and +; otherwise it is one button
+};
+
+inline const std::vector<MenuRow> & MenuRows() {
+    static const std::vector<MenuRow> rows = {
+        { kItemPreset,      kPageGraphics, "Preset",            true },
+        { kItemResolution,  kPageGraphics, "Resolution",        true },
+        { kItemMsaa,        kPageGraphics, "Anti-aliasing",     true },
+        { kItemShadows,     kPageGraphics, "Shadows",           true },
+        { kItemTextures,    kPageGraphics, "Textures",          true },
+        { kItemParticles,   kPageGraphics, "Particles",         true },
+        { kItemOcclusion,   kPageGraphics, "Ambient occlusion", true },
+        { kItemShaders,     kPageGraphics, "Shader detail",     true },
+        { kItemRefresh,     kPageGraphics, "Refresh rate",      true },
+        { kItemShowFps,     kPageGraphics, "FPS counter",       true },
+
+        { kItemGunForward,  kPageGun, "Gun nearer / farther",   true },
+        { kItemGunRight,    kPageGun, "Gun left / right",       true },
+        { kItemGunUp,       kPageGun, "Gun lower / higher",     true },
+        { kItemAimTilt,     kPageGun, "Aim lower / higher",     true },
+        { kItemCrosshair,   kPageGun, "Crosshair",              true },
+
+        { kItemSnapTurn,    kPagePlay, "Turning",               true },
+        { kItemVibration,   kPagePlay, "Vibration",             true },
+        { kItemHudSpread,   kPagePlay, "HUD spread",            true },
+        { kItemRecenter,    kPagePlay, "Recenter",              false },
+        { kItemCs2Settings, kPagePlay, "CS2's own menu",        false },
+        { kItemJoin,        kPagePlay, "Join my server",        false },
+        { kItemLeave,       kPagePlay, "Leave this match",      false },
+        { kItemReset,       kPagePlay, "Reset all VR settings", false },
+    };
+    return rows;
+}
+
+inline const char * PageName(int page) {
+    return kPageGraphics == page ? "Graphics" : (kPageGun == page ? "Gun" : "Play");
+}
+
+// The next refresh rate the headset offers in that direction, or the same one at the end.
+inline int StepRate(const std::vector<int> & rates, int current, int direction) {
+    if (rates.empty()) return current;
+    size_t at = 0;
+    for (size_t i = 0; i < rates.size(); i++) if (rates[i] <= current) at = i;
+    if (direction > 0 && at + 1 < rates.size()) at++;
+    else if (direction < 0 && at > 0) at--;
+    return rates[at];
+}
+
+// One press of - or + on a row. `rates` are the refresh rates the headset offers, lowest
+// first; `currentRate` is the one it runs at.
+inline void Adjust(Settings & s, int item, int direction, const std::vector<int> & rates, int currentRate) {
+    const int d = direction < 0 ? -1 : 1;
+    bool graphics = true;
+    switch (item) {
+    case kItemPreset:     ApplyPreset(s, ClampInt(s.preset + d, 0, 2)); return;
+    case kItemResolution: s.resolution += 10 * d; break;
+    case kItemMsaa:
+        s.msaa = d > 0 ? (0 == s.msaa ? 2 : s.msaa * 2) : (s.msaa <= 2 ? 0 : s.msaa / 2);
+        break;
+    case kItemShadows:    s.shadows += d; break;
+    case kItemTextures:   s.textures += d; break;
+    case kItemParticles:  s.particles += d; break;
+    case kItemOcclusion:  s.occlusion = d > 0 ? (0 == s.occlusion ? 2 : 3) : (3 == s.occlusion ? 2 : 0); break;
+    case kItemShaders:    s.shaders += d; break;
+    case kItemRefresh:
+        if (!rates.empty()) s.refreshRate = StepRate(rates, s.refreshRate ? s.refreshRate : currentRate, d);
+        graphics = false;
+        break;
+    default: graphics = false; break;
+    }
+    if (graphics) s.preset = kPresetCustom;
+
+    switch (item) {
+    case kItemShowFps:    s.showFps = !s.showFps; break;
+    case kItemGunForward: s.gunForward += 0.5f * (float)d; break;
+    case kItemGunRight:   s.gunRight += 0.5f * (float)d; break;
+    case kItemGunUp:      s.gunUp += 0.5f * (float)d; break;
+    case kItemAimTilt:    s.aimTilt += 1.0f * (float)d; break;
+    case kItemCrosshair:  s.crosshair = !s.crosshair; break;
+    case kItemSnapTurn: {
+        static const int steps[] = { 0, 15, 30, 45, 60, 90 };
+        int at = 0;
+        for (int i = 0; i < 6; i++) if (steps[i] <= s.snapTurn) at = i;
+        s.snapTurn = steps[ClampInt(at + d, 0, 5)];
+        break;
+    }
+    case kItemVibration:  s.vibration = !s.vibration; break;
+    case kItemHudSpread:  s.hudSpread += 0.05f * (float)d; break;
+    default: break;
+    }
+    Clamp(s);
+}
+
+inline std::string ValueText(const Settings & s, int item, int currentRate) {
+    static const char * const levels[] = { "Low", "Medium", "High", "Very high" };
+    char t[48] = "";
+    switch (item) {
+    case kItemPreset:     return PresetName(s.preset);
+    case kItemResolution: snprintf(t, sizeof(t), "%d%%", s.resolution); return t;
+    case kItemMsaa:       if (0 == s.msaa) return "CMAA"; snprintf(t, sizeof(t), "%dx MSAA", s.msaa); return t;
+    case kItemShadows:    return levels[ClampInt(s.shadows, 0, 3)];
+    case kItemTextures:   return levels[ClampInt(s.textures, 0, 2)];
+    case kItemParticles:  return levels[ClampInt(s.particles, 0, 3)];
+    case kItemOcclusion:  return 0 == s.occlusion ? "Off" : (2 == s.occlusion ? "Medium" : "High");
+    case kItemShaders:    return s.shaders ? "High" : "Low";
+    case kItemRefresh:
+        if (currentRate <= 0 && 0 == s.refreshRate) return "SteamVR";
+        snprintf(t, sizeof(t), "%d Hz", s.refreshRate ? s.refreshRate : currentRate); return t;
+    case kItemShowFps:    return s.showFps ? "On" : "Off";
+    case kItemGunForward: snprintf(t, sizeof(t), "%+.1f", (double)s.gunForward); return t;
+    case kItemGunRight:   snprintf(t, sizeof(t), "%+.1f", (double)s.gunRight); return t;
+    case kItemGunUp:      snprintf(t, sizeof(t), "%+.1f", (double)s.gunUp); return t;
+    case kItemAimTilt:    snprintf(t, sizeof(t), "%+.0f deg", (double)s.aimTilt); return t;
+    case kItemCrosshair:  return s.crosshair ? "On" : "Off";
+    case kItemSnapTurn:   if (0 == s.snapTurn) return "Smooth"; snprintf(t, sizeof(t), "%d deg", s.snapTurn); return t;
+    case kItemVibration:  return s.vibration ? "On" : "Off";
+    case kItemHudSpread:  snprintf(t, sizeof(t), "%.0f%%", (double)s.hudSpread * 100.0); return t;
+    default: return std::string();
+    }
+}
+
+// Where things are on the menu's picture, in pixels, so that what is drawn and what a ray
+// presses are one description.
+const int kMenuWidth = 1024;
+const int kMenuHeight = 1024;
+const int kMenuTabTop = 90, kMenuTabHeight = 72;
+const int kMenuRowTop = 190, kMenuRowHeight = 70;
+const int kMenuButton = 96;       // width of a - or + button
+const int kMenuMargin = 40;
+
+struct MenuHit {
+    int tab = -1;         // a page to switch to
+    int item = -1;        // a row
+    int direction = 0;    // -1 or +1 on an adjustable row, 0 for a plain button
+};
+
+inline MenuHit HitMenu(int page, float u, float v) {
+    MenuHit hit;
+    if (!(u >= 0.0f && u <= 1.0f && v >= 0.0f && v <= 1.0f)) return hit;
+    const int x = (int)(u * (float)kMenuWidth);
+    const int y = (int)(v * (float)kMenuHeight);
+
+    if (y >= kMenuTabTop && y < kMenuTabTop + kMenuTabHeight) {
+        const int inner = kMenuWidth - 2 * kMenuMargin;
+        if (x >= kMenuMargin && x < kMenuMargin + inner) hit.tab = ClampInt((x - kMenuMargin) * kPageCount / inner, 0, kPageCount - 1);
+        return hit;
+    }
+    if (y < kMenuRowTop) return hit;
+    const int index = (y - kMenuRowTop) / kMenuRowHeight;
+    int seen = 0;
+    const std::vector<MenuRow> & rows = MenuRows();
+    for (size_t i = 0; i < rows.size(); i++) {
+        if (rows[i].page != page) continue;
+        if (seen++ != index) continue;
+        const int right = kMenuWidth - kMenuMargin;
+        if (!rows[i].adjustable) {
+            if (x >= kMenuMargin && x < right) hit.item = rows[i].item;
+        } else if (x >= right - kMenuButton && x < right) {
+            hit.item = rows[i].item; hit.direction = 1;
+        } else if (x >= right - 4 * kMenuButton && x < right - 3 * kMenuButton) {
+            hit.item = rows[i].item; hit.direction = -1;
+        }
+        return hit;
+    }
+    return hit;
+}
+
+} // namespace AfxVrSettings

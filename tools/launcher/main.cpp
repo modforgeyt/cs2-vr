@@ -1,24 +1,27 @@
 // cs2vr.exe - starts Counter-Strike 2 with the VR hook in it.
 //
-//   cs2vr                 the same as `cs2vr menu`
-//   cs2vr menu            start CS2 and stop at its own menu, shown in the headset
-//   cs2vr watch <demo>    start CS2 straight into a demo
-//   cs2vr play <map>      an offline game against bots
-//   cs2vr check           say what was found and what is wrong, and start nothing
+//   cs2vr                      asks what to start
+//   cs2vr play <map>           a match against bots, --mode casual|competitive|...
+//   cs2vr join <address>       your own private server
+//   cs2vr menu                 stop at CS2's own menu, shown in the headset
+//   cs2vr watch <demo>         start CS2 straight into a demo
+//   cs2vr check                say what was found and what is wrong, and start nothing
 //
-// It replaces scripts/start-vr.ps1 and HLAE.exe for people who are not developing this.
 // Every decision it makes is in LauncherLogic.h, where it is tested; this file is the part
-// that touches the machine: the registry, the process list, the file system, and putting
-// one DLL into one process that this program itself has just created.
+// that touches the machine: the registry, the process list, the file system, one question
+// to a server, and putting one DLL into one process that this program itself has just
+// created.
 //
 // The boundary, in code rather than in a README: there is no way to start the game from
-// here without -insecure. Own demos and offline play only.
+// here without -insecure, which is what keeps it off every VAC-protected server.
 
 #ifndef UNICODE
 #define UNICODE
 #endif
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
+#include <winsock2.h>
+#include <ws2tcpip.h>
 #include <windows.h>
 #include <tlhelp32.h>
 #include <shellapi.h>
@@ -31,6 +34,7 @@
 #include <sstream>
 
 #include "LauncherLogic.h"
+#include "../../src/AfxHookSource2/MirvVrSettings.h"
 
 #ifndef CS2VR_VERSION
 #define CS2VR_VERSION "0.0.0-dev"
@@ -99,6 +103,14 @@ bool ReadTextFile(const std::string & path, std::string & out) {
     return true;
 }
 
+bool WriteTextFile(const std::string & path, const std::string & text) {
+    std::ofstream f(Widen(path).c_str(), std::ios::binary | std::ios::trunc);
+    if (!f) return false;
+    f.write(text.data(), (std::streamsize)text.size());
+    f.close();
+    return !f.fail();
+}
+
 std::string ExeDirectory() {
     wchar_t buffer[32768];
     DWORD n = GetModuleFileNameW(nullptr, buffer, 32768);
@@ -122,7 +134,7 @@ bool IsAbsolutePath(const std::string & path) {
 bool RegString(HKEY root, const wchar_t * key, const wchar_t * value, std::string & out) {
     wchar_t buffer[4096];
     DWORD bytes = sizeof(buffer);
-    LSTATUS r = RegGetValueW(root, key, value, RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ, nullptr, buffer, &bytes);
+    LSTATUS r = RegGetValueW(root, key, value, RRF_RT_REG_SZ, nullptr, buffer, &bytes);
     if (ERROR_SUCCESS != r) return false;
     out = Narrow(buffer);
     return true;
@@ -162,6 +174,30 @@ bool AnyProcessNamed(const std::vector<std::wstring> & names) {
 
 // --- finding the game ------------------------------------------------------------------
 
+std::string SteamFolder() {
+    std::string steam;
+    if (!RegString(HKEY_CURRENT_USER, L"Software\\Valve\\Steam", L"SteamPath", steam)
+        && !RegString(HKEY_LOCAL_MACHINE, L"SOFTWARE\\WOW6432Node\\Valve\\Steam", L"InstallPath", steam)) {
+        return std::string();
+    }
+    for (size_t i = 0; i < steam.size(); i++) if ('/' == steam[i]) steam[i] = '\\';
+    return steam;
+}
+
+// Every Steam library on every drive, the main one first.
+std::vector<std::string> SteamLibraries() {
+    std::string steam = SteamFolder();
+    if (steam.empty()) return std::vector<std::string>();
+    std::vector<std::string> libraries(1, steam);
+    std::string vdf;
+    if (ReadTextFile(JoinPath(JoinPath(steam, "steamapps"), "libraryfolders.vdf"), vdf)
+        || ReadTextFile(JoinPath(JoinPath(steam, "config"), "libraryfolders.vdf"), vdf)) {
+        std::vector<std::string> listed = VdfValues(vdf, "path");
+        libraries.insert(libraries.end(), listed.begin(), listed.end());
+    }
+    return libraries;
+}
+
 bool FindCs2(const std::string & overrideRoot, Cs2Paths & out, std::string & how) {
     if (!overrideRoot.empty()) {
         // --cs2 names the game's own folder (the one that contains "game").
@@ -177,21 +213,7 @@ bool FindCs2(const std::string & overrideRoot, Cs2Paths & out, std::string & how
         return false;
     }
 
-    std::string steam;
-    if (!RegString(HKEY_CURRENT_USER, L"Software\\Valve\\Steam", L"SteamPath", steam)
-        && !RegString(HKEY_LOCAL_MACHINE, L"SOFTWARE\\WOW6432Node\\Valve\\Steam", L"InstallPath", steam)) {
-        return false;
-    }
-    for (size_t i = 0; i < steam.size(); i++) if ('/' == steam[i]) steam[i] = '\\';
-
-    std::vector<std::string> libraries(1, steam);
-    std::string vdf;
-    if (ReadTextFile(JoinPath(JoinPath(steam, "steamapps"), "libraryfolders.vdf"), vdf)
-        || ReadTextFile(JoinPath(JoinPath(steam, "config"), "libraryfolders.vdf"), vdf)) {
-        std::vector<std::string> listed = VdfValues(vdf, "path");
-        libraries.insert(libraries.end(), listed.begin(), listed.end());
-    }
-
+    std::vector<std::string> libraries = SteamLibraries();
     for (size_t i = 0; i < libraries.size(); i++) {
         std::string manifest;
         if (!ReadTextFile(JoinPath(JoinPath(libraries[i], "steamapps"), "appmanifest_730.acf"), manifest)) continue;
@@ -221,6 +243,129 @@ int DeployConfigs(const std::string & from, const std::string & to) {
     } while (FindNextFileW(h, &found));
     FindClose(h);
     return copied;
+}
+
+// --- the player's own settings ------------------------------------------------------------
+
+// VR runs on a settings folder of its own, settings\\ beside this program, and with Steam
+// Cloud off. The player's normal CS2 settings are read once, to start from, and never
+// written: a window two thousand pixels tall must not be waiting for them the next time they
+// start the game normally.
+//
+// Watched as well as avoided. The files are remembered before the start and compared after
+// the game has gone, and if anything did change them they are put back.
+struct WatchedFile { std::string path, text; bool existed; };
+
+const char * const kPlayerFiles[] = {
+    "cs2_video.txt", "cs2_machine_convars.vcfg", "cs2_user_convars_0_slot0.vcfg", "cs2_user_keys_0_slot0.vcfg",
+};
+
+// ...\\Steam\\userdata\\<account>\\730\\local\\cfg of every account that has played on this PC.
+std::vector<std::string> PlayerCfgFolders() {
+    std::vector<std::string> folders;
+    std::string root = JoinPath(SteamFolder(), "userdata");
+    WIN32_FIND_DATAW found;
+    HANDLE h = FindFirstFileW(Widen(JoinPath(root, "*")).c_str(), &found);
+    if (INVALID_HANDLE_VALUE == h) return folders;
+    do {
+        if (0 == (found.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || L'.' == found.cFileName[0]) continue;
+        std::string cfg = JoinPath(JoinPath(root, Narrow(found.cFileName)), "730\\local\\cfg");
+        if (DirectoryExists(cfg)) folders.push_back(cfg);
+    } while (FindNextFileW(h, &found));
+    FindClose(h);
+    return folders;
+}
+
+std::vector<WatchedFile> RememberPlayerFiles(const std::vector<std::string> & folders) {
+    std::vector<WatchedFile> files;
+    for (size_t i = 0; i < folders.size(); i++) {
+        for (size_t k = 0; k < sizeof(kPlayerFiles) / sizeof(kPlayerFiles[0]); k++) {
+            WatchedFile f;
+            f.path = JoinPath(folders[i], kPlayerFiles[k]);
+            f.existed = ReadTextFile(f.path, f.text);
+            files.push_back(f);
+        }
+    }
+    return files;
+}
+
+void PutPlayerFilesBack(const std::vector<WatchedFile> & files) {
+    for (size_t i = 0; i < files.size(); i++) {
+        std::string now;
+        if (!files[i].existed || (ReadTextFile(files[i].path, now) && now == files[i].text)) continue;
+        Say(WriteTextFile(files[i].path, files[i].text) ? "" : "note  ",
+            "Your normal CS2 settings had changed; put back " + files[i].path);
+    }
+}
+
+FILETIME WriteTime(const std::string & path) {
+    WIN32_FILE_ATTRIBUTE_DATA data = {};
+    GetFileAttributesExW(Widen(path).c_str(), GetFileExInfoStandard, &data);
+    return data.ftLastWriteTime;
+}
+
+// The video file VR starts with. The first time it is a copy of the player's own, because
+// the game knows that one: it carries this PC's graphics card and driver in it.
+bool PrepareVideoFile(const std::string & vrCfg, const std::vector<std::string> & folders,
+                      const AfxVrSettings::Settings & settings) {
+    const std::string ours = JoinPath(vrCfg, "cs2_video.txt");
+    std::string text;
+    if (!ReadTextFile(ours, text) || text.empty()) {
+        std::string newest;
+        FILETIME best = {};
+        for (size_t i = 0; i < folders.size(); i++) {
+            std::string theirs = JoinPath(folders[i], "cs2_video.txt");
+            if (!FileExists(theirs)) continue;
+            FILETIME t = WriteTime(theirs);
+            if (newest.empty() || CompareFileTime(&t, &best) > 0) { newest = theirs; best = t; }
+        }
+        if (newest.empty() || !ReadTextFile(newest, text)) return false;
+    }
+    AfxVrSettings::ApplyToVideoFile(text, settings);
+    return WriteTextFile(ours, text);
+}
+
+// --- asking a server about itself ---------------------------------------------------------
+
+// The one packet this program ever sends, to the address the player typed: Valve's own
+// "what are you", which every server browser asks. It is how a VAC-protected server is
+// refused here in words instead of by an error inside a headset.
+bool AskServer(const ServerAddress & address, ServerInfo & info, std::string & why) {
+    WSADATA wsa;
+    if (0 != WSAStartup(MAKEWORD(2, 2), &wsa)) { why = "Windows' network functions did not start"; return false; }
+
+    addrinfo hints = {}, * found = nullptr;
+    hints.ai_family = AF_INET;
+    hints.ai_socktype = SOCK_DGRAM;
+    hints.ai_protocol = IPPROTO_UDP;
+    if (0 != getaddrinfo(address.host.c_str(), std::to_string(address.port).c_str(), &hints, &found) || !found) {
+        WSACleanup();
+        why = "that name could not be looked up";
+        return false;
+    }
+
+    SOCKET s = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+    if (INVALID_SOCKET != s && 0 == connect(s, found->ai_addr, (int)found->ai_addrlen)) {
+        DWORD timeout = 1200;
+        setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, (const char *)&timeout, sizeof(timeout));
+        std::string challenge;
+        for (int attempt = 0; attempt < 4 && !info.valid; attempt++) {
+            std::string request = ServerInfoRequest(challenge);
+            if (SOCKET_ERROR == send(s, request.data(), (int)request.size(), 0)) break;
+            char buffer[1500];
+            int n = recv(s, buffer, sizeof(buffer), 0);
+            if (n <= 0) continue;
+            std::string reply(buffer, (size_t)n);
+            if (!IsServerChallenge(reply, challenge)) info = ParseServerInfo(reply);
+        }
+        if (!info.valid) why = "it did not answer";
+    } else {
+        why = "it could not be reached";
+    }
+    if (INVALID_SOCKET != s) closesocket(s);
+    freeaddrinfo(found);
+    WSACleanup();
+    return info.valid;
 }
 
 // A demo somewhere else on the disk is made reachable from the game's own directory,
@@ -384,38 +529,84 @@ bool HaveConsoleInput() {
     return 0 != GetConsoleMode(in, &mode);
 }
 
-// The maps a bot match is worth starting on: CS2's own active duty group, which is what
-// `map <name>` accepts without a workshop subscription. Anything else can still be typed.
-const char * const kMaps[] = {
-    "de_inferno", "de_mirage", "de_nuke", "de_ancient",
-    "de_anubis", "de_dust2", "de_train", "de_overpass",
+// Double-clicked, the window belongs to this program alone and closes with it - taking the
+// reason it stopped along. Started from a console somebody was already in, it does not.
+bool OwnsConsoleWindow() {
+    DWORD list[2];
+    return 1 == GetConsoleProcessList(list, 2);
+}
+
+struct PauseAtEnd {
+    bool on = false;
+    ~PauseAtEnd() {
+        if (!on) return;
+        printf("\n  Press Enter to close this window.");
+        fflush(stdout);
+        getchar();
+    }
 };
 
-// Choosing a map without CS2's menu.
-//
-// This exists because CS2's own menu, shown on a panel in the headset, is the awkward part
-// of this whole program: its PLAY page is longer than any window, the start button sits
-// below the fold, and getting to it with a controller ray is a fight. None of that matters
-// if the match is already chosen before the game starts - so it is, here, where there is a
-// keyboard and a screen and no headset on anybody's face yet.
-std::string AskForMap() {
-    printf("\n  Which map?\n\n");
-    for (size_t i = 0; i < sizeof(kMaps) / sizeof(kMaps[0]); i++) {
-        printf("    %u  %s\n", (unsigned)(i + 1), kMaps[i]);
-    }
-    printf("\n  A number, or a map name: ");
+bool ReadLine(std::string & out) {
+    wchar_t line[512] = L"";
+    DWORD n = 0;
+    if (!ReadConsoleW(GetStdHandle(STD_INPUT_HANDLE), line, 511, &n, nullptr) || 0 == n) return false;
+    out = Narrow(std::wstring(line, n));
+    size_t start = 0;
+    while (!out.empty() && ('\n' == out.back() || '\r' == out.back() || ' ' == out.back() || '\t' == out.back())) out.pop_back();
+    while (start < out.size() && (' ' == out[start] || '\t' == out[start])) start++;
+    out.erase(0, start);
+    return true;
+}
+
+std::string Ask(const std::string & question) {
+    printf("%s", question.c_str());
     fflush(stdout);
+    std::string answer;
+    ReadLine(answer);
+    return answer;
+}
 
-    char line[128] = "";
-    if (!fgets(line, sizeof(line), stdin)) return std::string();
-    std::string answer(line);
-    while (!answer.empty() && ('\n' == answer.back() || '\r' == answer.back() || ' ' == answer.back())) {
-        answer.pop_back();
-    }
-    if (answer.empty()) return std::string();
+// Typed without being shown: there is often somebody else looking at that screen.
+std::string AskHidden(const std::string & question) {
+    HANDLE in = GetStdHandle(STD_INPUT_HANDLE);
+    DWORD mode = 0;
+    GetConsoleMode(in, &mode);
+    SetConsoleMode(in, mode & ~(DWORD)ENABLE_ECHO_INPUT);
+    std::string answer = Ask(question);
+    SetConsoleMode(in, mode);
+    printf("\n");
+    return answer;
+}
 
+// The maps a bot match is worth starting on. Anything else that is installed can be typed.
+const char * const kMaps[] = {
+    "de_dust2", "de_mirage", "de_inferno", "de_nuke", "de_ancient",
+    "de_anubis", "de_train", "de_overpass",
+};
+const char * const kArmsRaceMaps[] = { "ar_baggage", "ar_shoots", "ar_pool_day" };
+
+// Choosing the match before the game starts, where there is a keyboard and a screen and no
+// headset on anybody's face yet.
+std::string AskForMode() {
+    const std::vector<GameMode> & modes = GameModes();
+    printf("\n  Which game mode?\n\n");
+    for (size_t i = 0; i < modes.size(); i++) printf("    %u  %s\n", (unsigned)(i + 1), modes[i].title);
+    std::string answer = Ask("\n  A number (Enter for Casual): ");
     int pick = atoi(answer.c_str());
-    if (pick >= 1 && pick <= (int)(sizeof(kMaps) / sizeof(kMaps[0]))) return kMaps[pick - 1];
+    if (pick >= 1 && pick <= (int)modes.size()) return modes[(size_t)pick - 1].name;
+    return FindGameMode(answer) ? LowerAscii(answer) : "casual";
+}
+
+std::string AskForMap(const std::string & mode) {
+    const bool arms = "armsrace" == mode;
+    const char * const * maps = arms ? kArmsRaceMaps : kMaps;
+    const int count = arms ? (int)(sizeof(kArmsRaceMaps) / sizeof(kArmsRaceMaps[0])) : (int)(sizeof(kMaps) / sizeof(kMaps[0]));
+    printf("\n  Which map?\n\n");
+    for (int i = 0; i < count; i++) printf("    %d  %s\n", i + 1, maps[i]);
+    std::string answer = Ask(std::string("\n  A number or a map name (Enter for ") + maps[0] + "): ");
+    if (answer.empty()) return maps[0];
+    int pick = atoi(answer.c_str());
+    if (pick >= 1 && pick <= count) return maps[pick - 1];
     return answer;
 }
 
@@ -427,6 +618,8 @@ struct Arguments {
     std::string cs2Root;
     std::string runtime;
     LaunchOptions options;
+    bool chosen = false;          // a command was given; otherwise the player is asked
+    bool sizeGiven = false;
     bool keepSteamVr = false;
     bool autostart = true;
     bool follow = true;
@@ -444,8 +637,8 @@ bool ParseArguments(int argc, wchar_t ** argv, Arguments & a, std::string & erro
         };
         std::string text;
         if ("--help" == arg || "-h" == arg || "/?" == arg) a.help = true;
-        else if ("--width" == arg)  { if (!value(text)) return false; a.options.width = atoi(text.c_str()); }
-        else if ("--height" == arg) { if (!value(text)) return false; a.options.height = atoi(text.c_str()); }
+        else if ("--width" == arg)  { if (!value(text)) return false; a.options.width = atoi(text.c_str()); a.sizeGiven = true; }
+        else if ("--height" == arg) { if (!value(text)) return false; a.options.height = atoi(text.c_str()); a.sizeGiven = true; }
         else if ("--fps" == arg)    { if (!value(text)) return false; a.options.fpsMax = atoi(text.c_str()); }
         else if ("--cs2" == arg)    { if (!value(a.cs2Root)) return false; }
         else if ("--runtime" == arg){ if (!value(a.runtime)) return false; }
@@ -453,11 +646,13 @@ bool ParseArguments(int argc, wchar_t ** argv, Arguments & a, std::string & erro
         else if ("--keep-steamvr" == arg) a.keepSteamVr = true;
         else if ("--no-autostart" == arg) a.autostart = false;
         else if ("--no-follow" == arg) a.follow = false;
+        else if ("--mode" == arg)   { if (!value(a.options.mode)) return false; }
         else if ("--bots" == arg)   { if (!value(text)) return false; a.options.bots = atoi(text.c_str()); }
         else if (!arg.empty() && '-' == arg[0]) { error = "Unknown option " + arg + "."; return false; }
-        else if (0 == positional) { a.command = arg; positional++; }
+        else if (0 == positional) { a.command = arg; a.chosen = true; positional++; }
         else if (1 == positional && "watch" == a.command) { a.demo = arg; positional++; }
         else if (1 == positional && "play" == a.command) { a.options.map = arg; positional++; }
+        else if (1 == positional && "join" == a.command) { a.options.server = arg; positional++; }
         else { error = "Unexpected argument " + arg + "."; return false; }
     }
     if ("watch" == a.command && a.demo.empty()) { error = "watch needs a demo: cs2vr watch <file.dem>"; return false; }
@@ -466,7 +661,19 @@ bool ParseArguments(int argc, wchar_t ** argv, Arguments & a, std::string & erro
                                       : "That does not look like a map name: " + a.options.map;
         return false;
     }
-    if ("menu" != a.command && "watch" != a.command && "play" != a.command && "check" != a.command
+    if ("join" == a.command) {
+        ServerAddress address;
+        if (!ParseServerAddress(a.options.server, address)) {
+            error = "join needs an address: cs2vr join 192.168.1.20 or cs2vr join 192.168.1.20:27015";
+            return false;
+        }
+    }
+    if (!FindGameMode(a.options.mode)) {
+        error = "Unknown mode " + a.options.mode + ". There is casual, competitive, wingman, deathmatch, armsrace and practice.";
+        return false;
+    }
+    if (!ExtraArgsAllowed(a.options.extra)) { error = "--game-args may not touch the game's security mode."; return false; }
+    if ("menu" != a.command && "join" != a.command && "watch" != a.command && "play" != a.command && "check" != a.command
         && "selftest" != a.command) {
         error = "Unknown command " + a.command + ".";
         return false;
@@ -564,25 +771,27 @@ void PrintHelp() {
     printf(
         "cs2vr %s - Counter-Strike 2 in a VR headset (made for CS2 build %s)\n"
         "\n"
-        "  cs2vr                  start CS2 and stop at its menu, shown in the headset\n"
+        "  cs2vr                  ask what to start\n"
+        "  cs2vr play <map>       a match against bots, e.g. cs2vr play de_dust2 --mode competitive\n"
+        "  cs2vr join <address>   your own private server, e.g. cs2vr join 192.168.1.20:27015\n"
+        "  cs2vr menu             stop at CS2's own menu, shown in the headset\n"
         "  cs2vr watch <demo>     start CS2 straight into a demo\n"
-        "  cs2vr play <map>       an offline game against bots, e.g. cs2vr play de_inferno\n"
         "  cs2vr check            say what was found and what is wrong; start nothing\n"
         "  cs2vr selftest         try the DLL-loading step on a harmless process, not the game\n"
         "\n"
-        "  --bots N              how many bots `play` adds (default 6)\n"
-        "  --width N --height N   per-eye size; the game window IS the eye (default 2528 x 2780)\n"
-        "  --fps N                frame cap, never off (default 90)\n"
-        "  --runtime meta|steamvr which OpenXR runtime the game gets (default: Meta's if its\n"
-        "                         service is running, else the machine's active one)\n"
+        "  --mode <mode>          casual, competitive, wingman, deathmatch, armsrace, practice\n"
+        "  --bots N               how many bots (default: what suits the mode)\n"
+        "  --width N --height N   pixels per eye, instead of the resolution in the VR menu\n"
+        "  --fps N                frame cap, never off (default 200)\n"
+        "  --runtime steamvr|meta which VR runtime the game gets (default: SteamVR if it runs)\n"
         "  --cs2 <folder>         the game's folder, if Steam does not know where it is\n"
-        "  --keep-steamvr         start even though SteamVR is running\n"
+        "  --keep-steamvr         start even though SteamVR runs and another runtime was chosen\n"
         "  --no-autostart         do not start the VR session by itself (F9 in the game does)\n"
         "  --no-follow            do not print the hook's log lines after starting\n"
         "  --game-args \"...\"      appended to CS2's command line\n"
         "\n"
-        "The game is always started with -insecure: this loads a DLL into it. Own demos and\n"
-        "offline play only - never matchmaking, never a VAC-protected server.\n",
+        "The game is always started with -insecure: this loads a DLL into it. Bots, demos and\n"
+        "private servers with VAC off only - never matchmaking.\n",
         CS2VR_VERSION, CS2VR_CS2_BUILD);
 }
 
@@ -593,6 +802,9 @@ int wmain(int argc, wchar_t ** argv) {
     std::string error;
     if (!ParseArguments(argc, argv, args, error)) { Say("", error); Say("", "cs2vr --help lists the options."); return 2; }
     if (args.help) { PrintHelp(); return 0; }
+
+    PauseAtEnd pause;
+    pause.on = HaveConsoleInput() && OwnsConsoleWindow();
 
     printf("cs2vr %s (made for CS2 build %s)\n\n", CS2VR_VERSION, CS2VR_CS2_BUILD);
 
@@ -613,6 +825,7 @@ int wmain(int argc, wchar_t ** argv) {
     machine.cs2Running = AnyProcessNamed({ L"cs2.exe" });
     machine.steamVrRunning = AnyProcessNamed({ L"vrserver.exe", L"vrmonitor.exe", L"vrcompositor.exe" });
     machine.metaServiceRunning = AnyProcessNamed({ L"OVRServer_x64.exe" });
+    machine.steamRunning = AnyProcessNamed({ L"steam.exe" });
 
     Say("hook      ", machine.hookPresent ? hookDll : "NOT FOUND at " + hookDll);
     Say("CS2       ", machine.cs2Found ? cs2.exe + "  (" + foundHow + ")" : "NOT FOUND");
@@ -627,17 +840,28 @@ int wmain(int argc, wchar_t ** argv) {
     std::vector<std::string> runtimes = RegValueNames(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Khronos\\OpenXR\\1\\AvailableRuntimes");
     std::string activeRuntime;
     RegString(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Khronos\\OpenXR\\1", L"ActiveRuntime", activeRuntime);
-    int chosen = ChooseRuntime(runtimes, activeRuntime, machine.metaServiceRunning, args.runtime);
+    // SteamVR that has never been made the machine's runtime is not in that list. It is
+    // still there on the disk, in one of the libraries that were just read.
+    bool steamListed = false;
+    for (size_t i = 0; i < runtimes.size(); i++) steamListed = steamListed || IsSteamVrRuntime(runtimes[i]);
+    if (!steamListed) {
+        std::vector<std::string> libraries = SteamLibraries();
+        for (size_t i = 0; i < libraries.size() && !steamListed; i++) {
+            std::string manifest = JoinPath(libraries[i], "steamapps\\common\\SteamVR\\steamxr_win64.json");
+            if (FileExists(manifest)) { runtimes.push_back(manifest); steamListed = true; }
+        }
+    }
+    int chosen = ChooseRuntime(runtimes, activeRuntime, machine.steamVrRunning, machine.metaServiceRunning, args.runtime);
+    if (chosen < 0 && args.runtime.empty() && activeRuntime.empty() && !runtimes.empty()) chosen = (int)runtimes.size() - 1;
     std::string runtimeJson = chosen >= 0 ? runtimes[(size_t)chosen] : std::string();
     if (!args.runtime.empty() && chosen < 0 && FileExists(args.runtime)) runtimeJson = args.runtime; // a manifest, named outright
     Say("OpenXR    ", runtimeJson.empty()
         ? (activeRuntime.empty() ? "no runtime registered on this machine" : "the machine's active runtime: " + activeRuntime)
         : runtimeJson + "  (for the game only)");
-    Say("Link      ", machine.metaServiceRunning ? "Meta's VR service is running" : "Meta's VR service is NOT running");
     Say("SteamVR   ", machine.steamVrRunning ? "RUNNING" : "not running");
     printf("\n");
 
-    std::vector<Problem> problems = Preflight(machine, args.keepSteamVr);
+    std::vector<Problem> problems = Preflight(machine, runtimeJson.empty() ? activeRuntime : runtimeJson, args.keepSteamVr);
     bool blocked = false;
     for (size_t i = 0; i < problems.size(); i++) {
         Say(problems[i].blocking ? "STOP  " : "note  ", problems[i].text);
@@ -645,6 +869,96 @@ int wmain(int argc, wchar_t ** argv) {
     }
     if ("check" == args.command) return blocked ? 1 : 0;
     if (blocked) return 1;
+
+    // --- the player's VR settings, in a folder of their own ---
+    const std::string settingsDir = JoinPath(here, "settings");
+    const std::string settingsCfg = JoinPath(settingsDir, "cfg");
+    const std::string settingsFile = JoinPath(settingsDir, "cs2vr.ini");
+    const std::string startMark = JoinPath(settingsDir, "starting");
+    CreateDirectoryW(Widen(settingsDir).c_str(), nullptr);
+    CreateDirectoryW(Widen(settingsCfg).c_str(), nullptr);
+
+    std::string settingsText;
+    ReadTextFile(settingsFile, settingsText);
+    AfxVrSettings::Settings settings = AfxVrSettings::Parse(settingsText);
+
+    // The hook takes this mark away once the headset has a picture. Still there, the last
+    // start never got that far, and the graphics settings are the first thing to doubt.
+    if (FileExists(startMark)) {
+        AfxVrSettings::ApplyPreset(settings, AfxVrSettings::kPresetPerformance);
+        settings.refreshRate = 0;
+        Say("note  ", "The last start never reached the headset, so this one uses the Performance preset.");
+    }
+
+    // --- what to start ---
+    if (!args.chosen && HaveConsoleInput()) {
+        printf("  What would you like to start?\n\n"
+               "    1  A match with bots\n"
+               "    2  Join a private server\n"
+               "    3  CS2's own menu\n\n");
+        std::string pick = Ask("  A number (Enter for 1): ");
+        if (pick.empty() || "1" == pick) {
+            args.command = "play";
+            args.options.mode = AskForMode();
+            args.options.map = AskForMap(args.options.mode);
+            if (!IsPlainMapName(args.options.map)) { Say("STOP  ", "That does not look like a map name."); return 1; }
+        } else if ("2" == pick) {
+            args.command = "join";
+            std::string question = "\n  The server's address, like 192.168.1.20 or 192.168.1.20:27015";
+            if (!settings.server.empty()) question += "\n  (Enter for " + settings.server + ")";
+            args.options.server = Ask(question + ": ");
+            if (args.options.server.empty()) args.options.server = settings.server;
+        } else if ("3" != pick) {
+            Say("STOP  ", "That was none of the three.");
+            return 1;
+        }
+    }
+
+    if ("join" == args.command) {
+        ServerAddress address;
+        if (!ParseServerAddress(args.options.server, address)) {
+            Say("STOP  ", "That does not look like a server address.");
+            return 1;
+        }
+        ServerInfo info;
+        std::string why;
+        if (AskServer(address, info, why)) {
+            Say("server    ", info.name + ", on " + info.map + ", " + std::to_string(info.players) + " of "
+                + std::to_string(info.maxPlayers) + " players" + (info.password ? ", with a password" : ""));
+            if (info.vac) {
+                Say("STOP  ", "That server is protected by VAC. This is for private servers with VAC off only.");
+                return 1;
+            }
+        } else {
+            Say("note  ", address.Text() + ": " + why + ". Trying anyway; if CS2 cannot connect either,"
+                          " check the address and that the server is running.");
+        }
+        if (HaveConsoleInput() && (info.password || !info.valid)) {
+            args.options.password = AskHidden("  Password (Enter for none): ");
+        }
+        if (!IsPlainPassword(args.options.password)) {
+            Say("STOP  ", "The password can only have letters, digits, dots, dashes and underscores,"
+                          " and cannot start with a dash.");
+            return 1;
+        }
+        settings.server = address.Text();
+    }
+
+    if (!WriteTextFile(settingsFile, AfxVrSettings::Serialize(settings))) {
+        Say("STOP  ", "Could not write to " + settingsDir + ". Unpack the zip somewhere you can write,"
+                      " like a folder on your desktop, and not into Program Files.");
+        return 1;
+    }
+
+    std::vector<std::string> playerFolders = PlayerCfgFolders();
+    std::vector<WatchedFile> playerFiles = RememberPlayerFiles(playerFolders);
+    if (!PrepareVideoFile(settingsCfg, playerFolders, settings)) {
+        Say("note  ", "No CS2 video settings were found to start from; CS2 will pick its own."
+                      " Start CS2 normally once if the picture looks wrong.");
+    }
+    if (!args.sizeGiven) AfxVrSettings::EyeSize(settings.resolution, args.options.width, args.options.height);
+    Say("graphics  ", std::string(AfxVrSettings::PresetName(settings.preset)) + ", " + std::to_string(args.options.width)
+        + " x " + std::to_string(args.options.height) + " per eye. Your normal CS2 settings are left alone.");
 
     // --- prepare ---
     int deployed = DeployConfigs(cfgSource, cs2.cfgDir);
@@ -661,19 +975,36 @@ int wmain(int argc, wchar_t ** argv) {
         Say("", "demo: " + args.options.demo + (note.empty() ? "" : "  (" + note + ")"));
     }
 
+    const bool match = "play" == args.command;
+    if (match) {
+        const GameMode & mode = *FindGameMode(args.options.mode);
+        int bots = args.options.bots < 0 ? mode.bots : args.options.bots;
+        if (!WriteTextFile(JoinPath(cs2.cfgDir, "match.cfg"), MatchConfig(mode, bots))) {
+            Say("STOP  ", "Could not write the match settings into " + cs2.cfgDir + ".");
+            return 1;
+        }
+        Say("", std::string(mode.title) + " on " + args.options.map + " with " + std::to_string(bots) + " bots");
+    }
+    WriteTextFile(startMark, "");
+
     // A fresh log, so what is read back afterwards belongs to this launch.
     DeleteFileW(Widen(cs2.consoleLog).c_str());
 
     std::map<std::wstring, std::wstring, CaseInsensitiveLess> env;
     if (!runtimeJson.empty()) env[L"XR_RUNTIME_JSON"] = Widen(runtimeJson);
     env[L"AFXVR_AUTOSTART"] = args.autostart ? L"1" : L"0";
+    env[L"USRLOCALCSGO"] = Widen(settingsDir);
+    env[L"AFXVR_SETTINGS"] = Widen(settingsDir);
+    env[L"AFXVR_MATCH"] = match ? L"1" : L"0";
+    // For the menu's own "Join my server", so nobody types a password with a headset on.
+    env[L"AFXVR_SERVER_PASSWORD"] = Widen(args.options.password);
     // The hook's own DLLs (OpenEXR, the C++ runtime, the OpenXR loader) sit beside it, and
     // the game's folder is not where Windows looks for them.
     std::vector<wchar_t> environment = BuildEnvironment(env, Widen(hookDir));
 
     std::string gameArgs = BuildGameArgs(args.options);
     std::wstring commandLine = Widen(QuoteArg(cs2.exe) + " " + gameArgs);
-    Say("", "cs2.exe " + gameArgs);
+    Say("", "cs2.exe " + WithoutPassword(gameArgs, args.options.password));
     printf("\n");
 
     // --- start, suspended; put the hook in; let it run ---
@@ -767,6 +1098,10 @@ int wmain(int argc, wchar_t ** argv) {
             }
         }
     }
+
+    // Not waited for: closing this window early leaves the game running, and the settings
+    // it uses are not the player's own anyway.
+    if (WAIT_OBJECT_0 == WaitForSingleObject(child.hProcess, 0)) PutPlayerFilesBack(playerFiles);
 
     CloseHandle(child.hThread);
     CloseHandle(child.hProcess);

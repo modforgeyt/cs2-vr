@@ -10,6 +10,8 @@
 #include <string.h>
 #include <stdlib.h>
 
+#include "../../src/AfxHookSource2/MirvVrSettings.h"
+
 namespace Cs2VrLauncher {
 
 // ---------------------------------------------------------------------------------
@@ -165,39 +167,178 @@ inline BuildCheck CheckBuild(const std::string & steamInfText, const std::string
 // The OpenXR runtime
 // ---------------------------------------------------------------------------------
 
+inline std::string LowerAscii(const std::string & text) {
+    std::string lower;
+    for (size_t i = 0; i < text.size(); i++) {
+        char c = text[i];
+        lower += (c >= 'A' && c <= 'Z') ? (char)(c - 'A' + 'a') : c;
+    }
+    return lower;
+}
+
+inline bool IsSteamVrRuntime(const std::string & manifest) {
+    return std::string::npos != LowerAscii(manifest).find("steamxr");
+}
+
+inline bool IsMetaRuntime(const std::string & manifest) {
+    return std::string::npos != LowerAscii(manifest).find("oculus");
+}
+
 // Which runtime manifest to hand the game, out of the ones registered on the machine.
 //
-// A Quest over Link is served by Meta's runtime. SteamVR can drive it too, but only as a
-// client of Meta's, and with both up the second one to ask is never scheduled - the game
-// freezes. So with Meta's service running, Meta's runtime is chosen even when the registry
-// says SteamVR is the active one. Otherwise the active runtime is respected.
+// SteamVR when SteamVR is up: a Valve Index has no other runtime, and somebody who started
+// SteamVR first has already answered the question. Otherwise the machine's own active one,
+// except that a Quest over Link goes to Meta's while Meta's service is running and SteamVR
+// is not - opening SteamVR on top of Link freezes the game.
 //
 // Returns an index into `available`, or -1 to leave the choice to the OpenXR loader.
 inline int ChooseRuntime(const std::vector<std::string> & available, const std::string & active,
-                         bool metaServiceRunning, const std::string & wanted) {
-    auto contains = [](const std::string & haystack, const char * needle) {
-        std::string lower;
-        for (size_t i = 0; i < haystack.size(); i++) {
-            char c = haystack[i];
-            lower += (c >= 'A' && c <= 'Z') ? (char)(c - 'A' + 'a') : c;
-        }
-        return std::string::npos != lower.find(needle);
+                         bool steamVrRunning, bool metaServiceRunning, const std::string & wanted) {
+    auto first = [&](bool (*matches)(const std::string &)) {
+        for (size_t i = 0; i < available.size(); i++) if (matches(available[i])) return (int)i;
+        return -1;
     };
 
     if (!wanted.empty()) {
-        const char * needle = ("meta" == wanted || "oculus" == wanted) ? "oculus"
-                            : ("steamvr" == wanted) ? "steam" : nullptr;
-        if (needle) {
-            for (size_t i = 0; i < available.size(); i++) if (contains(available[i], needle)) return (int)i;
-        }
+        if ("meta" == wanted || "oculus" == wanted) return first(IsMetaRuntime);
+        if ("steamvr" == wanted) return first(IsSteamVrRuntime);
         return -1;
     }
 
-    if (metaServiceRunning) {
-        for (size_t i = 0; i < available.size(); i++) if (contains(available[i], "oculus")) return (int)i;
+    if (steamVrRunning) {
+        int i = first(IsSteamVrRuntime);
+        if (i >= 0) return i;
+    } else if (metaServiceRunning) {
+        int i = first(IsMetaRuntime);
+        if (i >= 0) return i;
     }
     for (size_t i = 0; i < available.size(); i++) if (available[i] == active) return (int)i;
     return -1;
+}
+
+// ---------------------------------------------------------------------------------
+// A private server
+// ---------------------------------------------------------------------------------
+
+// The address and the password are checked by the same lines the hook uses.
+using AfxVrSettings::ServerAddress;
+using AfxVrSettings::ParseServerAddress;
+using AfxVrSettings::IsPlainPassword;
+
+// What a server says about itself when asked (Valve's A2S_INFO, the question every server
+// browser asks).
+struct ServerInfo {
+    bool valid = false;
+    std::string name, map;
+    int players = 0, maxPlayers = 0, bots = 0;
+    bool password = false;
+    bool vac = false;
+};
+
+inline std::string ServerInfoRequest(const std::string & challenge) {
+    std::string r("\xFF\xFF\xFF\xFF", 4);
+    r += "TSource Engine Query";
+    r += '\0';
+    return r + challenge;
+}
+
+// A server may answer the first question with four bytes to repeat back.
+inline bool IsServerChallenge(const std::string & reply, std::string & challenge) {
+    if (reply.size() < 9 || 0 != reply.compare(0, 5, std::string("\xFF\xFF\xFF\xFF" "A", 5))) return false;
+    challenge = reply.substr(5, 4);
+    return true;
+}
+
+// Every read is checked against the end: this is a packet from somebody else's machine.
+inline ServerInfo ParseServerInfo(const std::string & reply) {
+    ServerInfo info;
+    if (reply.size() < 6 || 0 != reply.compare(0, 5, std::string("\xFF\xFF\xFF\xFF" "I", 5))) return info;
+    size_t at = 6;   // header, then one byte of protocol version
+
+    std::string text[4];   // name, map, folder, game
+    for (int i = 0; i < 4; i++) {
+        size_t end = reply.find('\0', at);
+        if (std::string::npos == end) return info;
+        for (size_t c = at; c < end && text[i].size() < 64; c++) {
+            // It is printed to a console: no control characters.
+            unsigned char ch = (unsigned char)reply[c];
+            text[i] += (ch < 32 || ch == 127) ? ' ' : (char)ch;
+        }
+        at = end + 1;
+    }
+    // appid (2), players, max, bots, type, system, visibility, vac
+    if (reply.size() < at + 9) return info;
+    info.name = text[0];
+    info.map = text[1];
+    info.players    = (unsigned char)reply[at + 2];
+    info.maxPlayers = (unsigned char)reply[at + 3];
+    info.bots       = (unsigned char)reply[at + 4];
+    info.password   = 0 != reply[at + 7];
+    info.vac        = 0 != reply[at + 8];
+    info.valid = true;
+    return info;
+}
+
+// ---------------------------------------------------------------------------------
+// A match with bots
+// ---------------------------------------------------------------------------------
+
+struct GameMode {
+    const char * name;      // what is typed
+    const char * title;     // what is read
+    int type, mode;         // CS2's own game_type and game_mode, out of its gamemodes.txt
+    int bots;               // a sensible number for it
+};
+
+// "practice" is casual with the clock, the money and the bots tamed.
+inline const std::vector<GameMode> & GameModes() {
+    static const std::vector<GameMode> modes = {
+        { "casual",      "Casual",      0, 0, 9 },
+        { "competitive", "Competitive", 0, 1, 9 },
+        { "wingman",     "Wingman",     0, 2, 3 },
+        { "deathmatch",  "Deathmatch",  1, 2, 9 },
+        { "armsrace",    "Arms Race",   1, 0, 9 },
+        { "practice",    "Practice",    0, 0, 4 },
+    };
+    return modes;
+}
+
+inline const GameMode * FindGameMode(const std::string & name) {
+    const std::vector<GameMode> & modes = GameModes();
+    std::string wanted = LowerAscii(name);
+    for (size_t i = 0; i < modes.size(); i++) if (wanted == modes[i].name) return &modes[i];
+    return nullptr;
+}
+
+// The settings of one bot match, written to cfg\cs2vr\match.cfg. The hook runs it again once
+// the map is up, because the game's own mode file runs at map start and has its own opinion
+// about bots and money.
+inline std::string MatchConfig(const GameMode & mode, int bots) {
+    if (bots < 0) bots = 0;
+    if (bots > 20) bots = 20;
+    std::string c = "// Written by cs2vr.exe for this match. Nothing here needs cheats.\n"
+                    "sv_cheats 0\n"
+                    "// Random spread off, for every player in the match: a shot goes where the gun\n"
+                    "// points. The gun still climbs; CS2 has no setting for that.\n"
+                    "weapon_accuracy_nospread 1\n"
+                    "bot_quota_mode normal\n"
+                    "bot_quota " + std::to_string(bots) + "\n";
+    if (std::string("practice") == mode.name) {
+        c += "bot_difficulty 0\n"
+             "mp_autoteambalance 0\n"
+             "mp_limitteams 0\n"
+             "mp_freezetime 0\n"
+             "mp_roundtime 60\n"
+             "mp_roundtime_defuse 60\n"
+             "mp_buytime 3600\n"
+             "mp_buy_anywhere 1\n"
+             "mp_startmoney 16000\n"
+             "mp_maxmoney 16000\n"
+             "mp_respawn_on_death_ct 1\n"
+             "mp_respawn_on_death_t 1\n"
+             "mp_warmup_end\n";
+    }
+    return c;
 }
 
 // ---------------------------------------------------------------------------------
@@ -205,12 +346,15 @@ inline int ChooseRuntime(const std::vector<std::string> & available, const std::
 // ---------------------------------------------------------------------------------
 
 struct LaunchOptions {
-    int width = 2528;            // per eye: submission copies the back buffer, so the
-    int height = 2780;           // window size IS the eye size
-    int fpsMax = 90;
+    int width = 2016;            // per eye: submission copies the back buffer, so the
+    int height = 2240;           // window size IS the eye size. This is an Index at 100%.
+    int fpsMax = 200;
     std::string demo;            // empty: stop at CS2's own menu
     std::string map;             // an offline game with bots on this map, instead of a demo
-    int bots = 6;
+    std::string mode = "casual";
+    int bots = -1;               // -1: what suits the mode
+    std::string server;          // or join this private server
+    std::string password;
     std::string extra;           // appended verbatim, for whoever is developing
 };
 
@@ -226,6 +370,22 @@ inline bool IsPlainMapName(const std::string & name) {
         if (!ok) return false;
     }
     return true;
+}
+
+// Text for CS2's command line from --game-args. Development only, and it may not touch the
+// one thing that is not a setting.
+inline bool ExtraArgsAllowed(const std::string & extra) {
+    return std::string::npos == LowerAscii(extra).find("secure");
+}
+
+// The command line as it may be shown or logged: everything but the password.
+inline std::string WithoutPassword(const std::string & commandLine, const std::string & password) {
+    if (password.empty()) return commandLine;
+    std::string shown = commandLine;
+    const std::string needle = " +password " + password;
+    size_t at = shown.find(needle);
+    if (std::string::npos != at) shown.replace(at, needle.size(), " +password ******");
+    return shown;
 }
 
 // Quote one argument the way CommandLineToArgvW will undo.
@@ -254,23 +414,35 @@ inline std::string QuoteArg(const std::string & arg) {
 //   -windowed -noborder -w -h   stated every time: CS2 remembers the last size in its own
 //                      video settings, and a launch that says nothing inherits it.
 //   +fps_max           an uncapped game and a VR compositor fight over the GPU until both
-//                      stall ("QueuePresentAndWait looped ... without a present event").
+//                      stall ("QueuePresentAndWait looped ... without a present event"). It
+//                      is a backstop and not the pacing: the headset's own rate does that.
+//   -afxDisableSteamStorage   no Steam Cloud in this launch, so nothing changed in VR can
+//                      follow the player back to their normal game. The other half is the
+//                      settings folder of our own the launcher points the game at.
 //   -condebug          console.log is the only console a worn launch has.
 //   +exec cs2vr/vr     our configs live in cfg\cs2vr\ and nowhere else.
 inline std::string BuildGameArgs(const LaunchOptions & o) {
     std::string a = "-insecure -novid -condebug -allow_third_party_software +con_enable 1"
-                    " -windowed -noborder";
-    a += " -w " + std::to_string(o.width > 0 ? o.width : 2528);
-    a += " -h " + std::to_string(o.height > 0 ? o.height : 2780);
-    a += " +fps_max " + std::to_string(o.fpsMax > 0 ? o.fpsMax : 90);
+                    " -afxDisableSteamStorage -windowed -noborder";
+    a += " -w " + std::to_string(o.width > 0 ? o.width : 2016);
+    a += " -h " + std::to_string(o.height > 0 ? o.height : 2240);
+    a += " +fps_max " + std::to_string(o.fpsMax > 0 ? o.fpsMax : 200);
     a += " +exec cs2vr/vr";
     if (!o.demo.empty()) {
         a += " +playdemo " + QuoteArg(o.demo);
+    } else if (!o.server.empty()) {
+        ServerAddress address;
+        if (ParseServerAddress(o.server, address) && IsPlainPassword(o.password)) {
+            if (!o.password.empty()) a += " +password " + o.password;
+            a += " +connect " + address.Text();
+        }
     } else if (IsPlainMapName(o.map)) {
-        // An offline casual game against bots. sv_lan keeps it off the internet; there is
-        // no console in a worn launch to type these into, which is why they are here.
-        int bots = o.bots < 0 ? 0 : (o.bots > 20 ? 20 : o.bots);
-        a += " +game_type 0 +game_mode 0 +sv_lan 1 +bot_quota " + std::to_string(bots);
+        // An offline match against bots. sv_lan keeps it off the internet; there is no
+        // console in a worn launch to type these into, which is why they are here.
+        const GameMode * mode = FindGameMode(o.mode);
+        if (!mode) mode = FindGameMode("casual");
+        a += " +game_type " + std::to_string(mode->type) + " +game_mode " + std::to_string(mode->mode);
+        a += " +sv_lan 1 +exec cs2vr/match";
         a += " +map " + o.map;
     }
     if (!o.extra.empty()) a += " " + o.extra;
@@ -287,6 +459,7 @@ struct Machine {
     bool metaServiceRunning = false;
     bool hookPresent = false;
     bool cs2Found = false;
+    bool steamRunning = false;
 };
 
 struct Problem {
@@ -296,29 +469,40 @@ struct Problem {
 
 // What is wrong with starting now, each with the reason it matters - the reasons are the
 // support channel. Blocking problems stop the launch; the rest are said and passed.
-inline std::vector<Problem> Preflight(const Machine & m, bool keepSteamVr) {
+//
+// `runtimeManifest` is the runtime the game is about to be given.
+inline std::vector<Problem> Preflight(const Machine & m, const std::string & runtimeManifest, bool keepSteamVr) {
     std::vector<Problem> p;
     if (!m.hookPresent) {
         p.push_back({ true, "hook\\x64\\AfxHookSource2.dll is not next to this program. Unpack the whole"
-                            " release and keep its folders as they are: the hook finds its shaders from"
-                            " its own path." });
+                            " zip and keep its folders as they are. If it was there and has gone,"
+                            " your antivirus took it." });
     }
     if (!m.cs2Found) {
         p.push_back({ true, "Counter-Strike 2 was not found in any Steam library. Pass --cs2 <folder> if"
                             " it is somewhere Steam does not know about." });
     }
+    if (!m.steamRunning) {
+        p.push_back({ true, "Steam is not running. Start Steam and sign in first: CS2 will not start"
+                            " without it." });
+    }
     if (m.cs2Running) {
-        p.push_back({ true, "CS2 is already running. Close it first: the hook has to be in the game from"
-                            " its first instruction, and this launch must be the one with -insecure." });
+        p.push_back({ true, "CS2 is already running. Close it first: the VR part has to be there from the"
+                            " start, and this launch must be the one with -insecure." });
     }
-    if (m.steamVrRunning) {
-        p.push_back({ !keepSteamVr, "SteamVR is running. On a Quest over Link it holds the headset, and a"
-                                    " second VR program beside it is never given a frame - the game"
-                                    " freezes. Close SteamVR (or pass --keep-steamvr if you mean it)." });
+    const bool steamVrRuntime = IsSteamVrRuntime(runtimeManifest);
+    if (m.steamVrRunning && !runtimeManifest.empty() && !steamVrRuntime) {
+        p.push_back({ !keepSteamVr, "SteamVR is running but the game would be given another VR runtime, and"
+                                    " two of them fight over the headset until the game freezes. Close"
+                                    " SteamVR, or add --runtime steamvr." });
     }
-    if (!m.metaServiceRunning && !m.steamVrRunning) {
-        p.push_back({ false, "No VR runtime seems to be running. Put the headset on Link first; without"
-                             " it the game starts normally and the headset stays dark." });
+    if (steamVrRuntime && !m.steamVrRunning) {
+        p.push_back({ false, "SteamVR is not running yet. Start it and put the Index on; the game keeps"
+                             " looking for the headset for about half a minute." });
+    }
+    if (runtimeManifest.empty()) {
+        p.push_back({ false, "No VR runtime was found. Install SteamVR from Steam and start it once."
+                             " Without it the game starts normally and the headset stays dark." });
     }
     return p;
 }

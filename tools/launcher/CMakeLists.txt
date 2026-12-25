@@ -48,4 +48,4 @@ if(MSVC)
     target_link_options(cs2vr PRIVATE /SUBSYSTEM:CONSOLE)
 endif()
 
-target_link_libraries(cs2vr PRIVATE advapi32 shell32)
+target_link_libraries(cs2vr PRIVATE advapi32 shell32 ws2_32)

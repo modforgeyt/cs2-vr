@@ -136,28 +136,115 @@ static void TestCheckBuild() {
 }
 
 static void TestChooseRuntime() {
-    check::Case("a Quest on Link gets Meta's runtime even when SteamVR is the default");
+    check::Case("an Index gets SteamVR, and a Quest on Link still gets Meta's runtime");
 
     std::vector<std::string> both;
     both.push_back("D:\\SteamLibrary\\steamapps\\common\\SteamVR\\steamxr_win64.json");
     both.push_back("C:\\Program Files\\Meta Horizon\\Support\\oculus-runtime\\oculus_openxr_64.json");
-    const std::string steamActive = both[0];
+    const std::string steam = both[0], meta = both[1];
 
-    // The case that froze a session: registry says SteamVR, headset is on Link.
-    CHECK(1 == ChooseRuntime(both, steamActive, true, ""));
-    // No Meta service: respect what the machine is set to.
-    CHECK(0 == ChooseRuntime(both, steamActive, false, ""));
+    // SteamVR is up: that is the headset, whatever the registry says.
+    CHECK(0 == ChooseRuntime(both, steam, true, false, ""));
+    CHECK(0 == ChooseRuntime(both, meta, true, false, ""));
+    CHECK(0 == ChooseRuntime(both, meta, true, true, ""));
+    // SteamVR is not up and Meta's service is: Link.
+    CHECK(1 == ChooseRuntime(both, steam, false, true, ""));
+    // Neither: respect what the machine is set to.
+    CHECK(0 == ChooseRuntime(both, steam, false, false, ""));
+    CHECK(1 == ChooseRuntime(both, meta, false, false, ""));
     // Asked for by name, whatever is running.
-    CHECK(0 == ChooseRuntime(both, steamActive, true, "steamvr"));
-    CHECK(1 == ChooseRuntime(both, steamActive, false, "meta"));
-    CHECK(1 == ChooseRuntime(both, steamActive, false, "oculus"));
+    CHECK(0 == ChooseRuntime(both, meta, false, true, "steamvr"));
+    CHECK(1 == ChooseRuntime(both, steam, true, false, "meta"));
+    CHECK(1 == ChooseRuntime(both, steam, true, false, "oculus"));
     // Asked for something that is not installed: leave it to the loader, do not guess.
-    std::vector<std::string> onlySteam(1, both[0]);
-    CHECK(-1 == ChooseRuntime(onlySteam, steamActive, false, "meta"));
+    std::vector<std::string> onlySteam(1, steam);
+    CHECK(-1 == ChooseRuntime(onlySteam, steam, false, false, "meta"));
     // Meta's service is up but its runtime is not registered: fall back to the active one.
-    CHECK(0 == ChooseRuntime(onlySteam, steamActive, true, ""));
+    CHECK(0 == ChooseRuntime(onlySteam, steam, false, true, ""));
     // Nothing registered at all.
-    CHECK(-1 == ChooseRuntime(std::vector<std::string>(), "", true, ""));
+    CHECK(-1 == ChooseRuntime(std::vector<std::string>(), "", true, true, ""));
+
+    CHECK(IsSteamVrRuntime("E:\\games\\SteamVR\\SteamXR_win64.json"));
+    // A Meta runtime inside a folder called Steam is still Meta's.
+    CHECK(!IsSteamVrRuntime("D:\\Steam\\oculus_openxr_64.json"));
+}
+
+static void TestServer() {
+    check::Case("a server address is an address and nothing else");
+
+    ServerAddress a;
+    CHECK(ParseServerAddress("192.168.1.20", a) && 27015 == a.port);
+    CHECK_STR(a.Text().c_str(), "192.168.1.20:27015");
+    CHECK(ParseServerAddress("my-pc.example.net:27016", a));
+    CHECK_STR(a.Text().c_str(), "my-pc.example.net:27016");
+
+    const char * bad[] = {
+        "", ":27015", "1.2.3.4:", "1.2.3.4:0", "1.2.3.4:65536", "1.2.3.4:99999999999", "1.2.3.4:27015;quit",
+        "1.2.3.4 +exec x", "1.2.3.4;quit", "1.2.3.4\"", "-insecure", "a..b", ".a", "a.", "1.2.3.4:27015:1",
+        "[::1]:27015", "=[A:1:2:3]", "a\nquit", "+connect", "...", "1.2.3.4:27 15", "1.2.3.4:-1",
+    };
+    for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) CHECK(!ParseServerAddress(bad[i], a));
+
+    CHECK(IsPlainPassword("") && IsPlainPassword("Gr3g_vr-night.1"));
+    CHECK(!IsPlainPassword("two words") && !IsPlainPassword("x;quit") && !IsPlainPassword("x\"y"));
+    CHECK(!IsPlainPassword("-secure") && !IsPlainPassword(std::string(65, 'a')));
+
+    LaunchOptions o;
+    o.server = "192.168.1.20:27016"; o.password = "hunter2";
+    std::string line = BuildGameArgs(o);
+    CHECK(0 == line.find("-insecure"));
+    CHECK(std::string::npos != line.find("+password hunter2 +connect 192.168.1.20:27016"));
+    CHECK(std::string::npos == line.find("+map"));
+    CHECK(std::string::npos == WithoutPassword(line, o.password).find("hunter2"));
+    o.server = "1.2.3.4;quit";
+    CHECK(std::string::npos == BuildGameArgs(o).find("connect"));
+    CHECK(std::string::npos == BuildGameArgs(o).find("quit"));
+    o.server = "1.2.3.4"; o.password = "x +exec y";
+    CHECK(std::string::npos == BuildGameArgs(o).find("exec y"));
+}
+
+static void TestServerInfo() {
+    check::Case("what a server says about itself is read without trusting it");
+
+    std::string reply("\xFF\xFF\xFF\xFF" "I" "\x11", 6);
+    reply += std::string("Greg's server") + '\0' + "de_dust2" + '\0' + "csgo" + '\0' + "Counter-Strike 2" + '\0';
+    std::string tail("\xDA\x02" "\x03\x0A\x06" "dw" "\x01\x00", 9);
+    ServerInfo i = ParseServerInfo(reply + tail);
+    CHECK(i.valid && i.password && !i.vac);
+    CHECK_STR(i.name.c_str(), "Greg's server");
+    CHECK_STR(i.map.c_str(), "de_dust2");
+    CHECK(3 == i.players && 10 == i.maxPlayers && 6 == i.bots);
+
+    tail[8] = 1;
+    CHECK(ParseServerInfo(reply + tail).vac);
+
+    // Cut off anywhere, it is not an answer; and nothing is read past the end.
+    std::string whole = reply + tail;
+    for (size_t n = 0; n < whole.size(); n++) CHECK(!ParseServerInfo(whole.substr(0, n)).valid);
+
+    std::string challenge;
+    CHECK(IsServerChallenge(std::string("\xFF\xFF\xFF\xFF" "A" "\x01\x02\x03\x04", 9), challenge) && 4 == challenge.size());
+    CHECK(!IsServerChallenge(std::string("\xFF\xFF\xFF\xFF" "A" "\x01", 6), challenge));
+    CHECK(25 == ServerInfoRequest("").size() && 29 == ServerInfoRequest("abcd").size());
+
+    std::string rude = std::string("\xFF\xFF\xFF\xFF" "I" "\x11", 6) + "a\x1b[2Jb" + '\0' + "m" + '\0' + "c" + '\0' + "g" + '\0' + tail;
+    CHECK(std::string::npos == ParseServerInfo(rude).name.find('\x1b'));
+}
+
+static void TestMatchConfig() {
+    check::Case("a match with bots: no cheats, no random spread, the mode that was asked for");
+
+    CHECK(nullptr != FindGameMode("Competitive") && nullptr == FindGameMode("competitive;quit"));
+    for (size_t i = 0; i < GameModes().size(); i++) {
+        std::string c = MatchConfig(GameModes()[i], GameModes()[i].bots);
+        CHECK(std::string::npos != c.find("sv_cheats 0\n"));
+        CHECK(std::string::npos != c.find("weapon_accuracy_nospread 1\n"));
+        LaunchOptions o; o.map = "de_dust2"; o.mode = GameModes()[i].name;
+        CHECK(std::string::npos != BuildGameArgs(o).find("+game_type " + std::to_string(GameModes()[i].type)
+            + " +game_mode " + std::to_string(GameModes()[i].mode) + " "));
+    }
+    CHECK(std::string::npos != MatchConfig(GameModes()[0], 500).find("bot_quota 20\n"));
+    CHECK(std::string::npos != MatchConfig(GameModes()[0], -5).find("bot_quota 0\n"));
 }
 
 static void TestBuildGameArgs() {
@@ -166,9 +253,9 @@ static void TestBuildGameArgs() {
     LaunchOptions menu;
     std::string a = BuildGameArgs(menu);
     CHECK(std::string::npos != a.find("-insecure"));
-    CHECK(std::string::npos != a.find("-w 2528"));
-    CHECK(std::string::npos != a.find("-h 2780"));
-    CHECK(std::string::npos != a.find("+fps_max 90"));
+    CHECK(std::string::npos != a.find("-w 2016"));
+    CHECK(std::string::npos != a.find("-h 2240"));
+    CHECK(std::string::npos != a.find("+fps_max 200"));
     CHECK(std::string::npos != a.find("-condebug"));
     CHECK(std::string::npos != a.find("+exec cs2vr/vr"));
     CHECK(std::string::npos == a.find("+playdemo"));
@@ -177,9 +264,9 @@ static void TestBuildGameArgs() {
     // two separate evenings were lost.
     LaunchOptions bad; bad.width = 0; bad.height = -5; bad.fpsMax = 0;
     std::string b = BuildGameArgs(bad);
-    CHECK(std::string::npos != b.find("-w 2528"));
-    CHECK(std::string::npos != b.find("-h 2780"));
-    CHECK(std::string::npos != b.find("+fps_max 90"));
+    CHECK(std::string::npos != b.find("-w 2016"));
+    CHECK(std::string::npos != b.find("-h 2240"));
+    CHECK(std::string::npos != b.find("+fps_max 200"));
 
     LaunchOptions demo; demo.demo = "my demos\\final map.dem"; demo.width = 2064; demo.height = 2208;
     std::string d = BuildGameArgs(demo);
@@ -190,7 +277,7 @@ static void TestBuildGameArgs() {
     LaunchOptions play; play.map = "de_inferno";
     std::string p = BuildGameArgs(play);
     CHECK(std::string::npos != p.find("+sv_lan 1"));
-    CHECK(std::string::npos != p.find("+bot_quota 6"));
+    CHECK(std::string::npos != p.find("+exec cs2vr/match"));
     CHECK(std::string::npos != p.find("+map de_inferno"));
     CHECK(std::string::npos == p.find("+playdemo"));
     // +map has to come last of these: the settings before it are what the map loads with.
@@ -211,14 +298,12 @@ static void TestBuildGameArgs() {
     CHECK(std::string::npos == BuildGameArgs(sly).find("connect"));
     CHECK(std::string::npos == BuildGameArgs(sly).find("+map"));
 
-    LaunchOptions crowd; crowd.map = "de_nuke"; crowd.bots = 500;
-    CHECK(std::string::npos != BuildGameArgs(crowd).find("+bot_quota 20"));
-
     // Whatever a developer appends, -insecure is still there and still first.
     LaunchOptions extra; extra.extra = "-vulkan";
     std::string e = BuildGameArgs(extra);
     CHECK(0 == e.find("-insecure"));
     CHECK(std::string::npos != e.find(" -vulkan"));
+    CHECK(ExtraArgsAllowed("-vulkan +cl_showfps 1") && !ExtraArgsAllowed("-Secure") && !ExtraArgsAllowed("-noinsecure"));
 }
 
 static void TestQuoteArg() {
@@ -235,34 +320,42 @@ static void TestQuoteArg() {
 static void TestPreflight() {
     check::Case("each reason not to start is said, with why it matters");
 
+    const std::string steam = "C:\\Steam\\steamapps\\common\\SteamVR\\steamxr_win64.json";
+    const std::string meta = "C:\\Meta\\oculus_openxr_64.json";
     Machine ready;
-    ready.hookPresent = true; ready.cs2Found = true; ready.metaServiceRunning = true;
-    CHECK(Preflight(ready, false).empty());
+    ready.hookPresent = true; ready.cs2Found = true; ready.steamVrRunning = true; ready.steamRunning = true;
+    CHECK(Preflight(ready, steam, false).empty());
 
-    Machine steamVr = ready; steamVr.steamVrRunning = true;
-    std::vector<Problem> p = Preflight(steamVr, false);
-    CHECK(1 == p.size());
-    if (1 == p.size()) CHECK(p[0].blocking);
-    // ...unless somebody insists, and then it is still said.
-    p = Preflight(steamVr, true);
-    CHECK(1 == p.size());
-    if (1 == p.size()) CHECK(!p[0].blocking);
+    // Two runtimes fighting over one headset stops the launch, unless somebody insists.
+    std::vector<Problem> p = Preflight(ready, meta, false);
+    CHECK(1 == p.size() && p[0].blocking);
+    p = Preflight(ready, meta, true);
+    CHECK(1 == p.size() && !p[0].blocking);
+
+    // SteamVR not started yet is worth saying and no reason to refuse.
+    Machine early = ready; early.steamVrRunning = false;
+    p = Preflight(early, steam, false);
+    CHECK(1 == p.size() && !p[0].blocking);
+    CHECK(Preflight(early, meta, false).empty());
 
     Machine running = ready; running.cs2Running = true;
-    p = Preflight(running, false);
+    p = Preflight(running, steam, false);
     CHECK(1 == p.size() && p[0].blocking);
 
     Machine noHook = ready; noHook.hookPresent = false;
-    p = Preflight(noHook, false);
+    p = Preflight(noHook, steam, false);
     CHECK(1 == p.size() && p[0].blocking);
 
     Machine noGame = ready; noGame.cs2Found = false;
-    p = Preflight(noGame, false);
+    p = Preflight(noGame, steam, false);
     CHECK(1 == p.size() && p[0].blocking);
 
-    // No runtime at all is a warning, not a refusal: the menu is still worth reaching.
-    Machine dark = ready; dark.metaServiceRunning = false;
-    p = Preflight(dark, false);
+    Machine noSteam = ready; noSteam.steamRunning = false;
+    p = Preflight(noSteam, steam, false);
+    CHECK(1 == p.size() && p[0].blocking);
+
+    // No runtime at all is a warning, not a refusal.
+    p = Preflight(early, "", false);
     CHECK(1 == p.size() && !p[0].blocking);
 }
 
@@ -272,6 +365,9 @@ static void RunTests() {
     TestPaths();
     TestCheckBuild();
     TestChooseRuntime();
+    TestServer();
+    TestServerInfo();
+    TestMatchConfig();
     TestBuildGameArgs();
     TestQuoteArg();
     TestPreflight();

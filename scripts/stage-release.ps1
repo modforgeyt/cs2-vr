@@ -57,7 +57,7 @@ if (-not $Cs2Build) {
     $Cs2Build = $found.Matches[0].Groups[1].Value
 }
 
-$name  = "cs2-vr-spectator-$Version-cs2-$Cs2Build"
+$name  = "cs2vr-$Version-early-test"
 $stage = Join-Path $Out $name
 if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
 New-Item -ItemType Directory -Force (Join-Path $stage 'hook\x64'), (Join-Path $stage 'hook\resources'), (Join-Path $stage 'cfg') | Out-Null

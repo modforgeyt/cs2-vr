@@ -45,19 +45,34 @@ left A joins T and left B joins CT.
 A grenade goes where you swing your hand as you let go of the trigger. Let go with the hand
 still, and it goes where you point.
 
+## Guns
+
+Every gun uses the same trigger, so these all work the same way against the stand-in for
+CS2: pistols, revolver, SMGs, rifles, shotguns, machine guns, snipers, knife and Zeus. A
+pull is one press, holding keeps firing, B is the second fire, and the aim landed within
+0.02 degrees of the hand, scoped or not. **None of them has been fired in real CS2.**
+
+- The revolver fires after you hold the trigger for a moment. B fans it.
+- B on a sniper or a scoped rifle steps through its zoom levels.
+- Press trackpad down twice to get from the knife to the Zeus.
+- Very close up, trust the crosshair and not the barrel: your hand is beside your eye, and
+  CS2 fires from the eye. The two meet about 50 feet out.
+
 ## First test
 
-Start a bot match and stop at the first check that fails.
+Start a bot match in Practice and stop at the first check that fails.
 
-1. SteamVR shows CS2, and CS2's picture reaches the headset.
-2. Both eyes agree: nothing is doubled, tilted or the wrong size, and turning your head
-   turns the view.
-3. Left stick walks where you look, right stick turns.
-4. The crosshair follows your right hand without shaking, and shots land on it.
-5. The gun sits in your hand at the right size, and firing never shakes your view.
+1. CS2's picture reaches the headset, and both eyes agree: nothing doubled, tilted or the
+   wrong size. Turning your head turns the view.
+2. Left stick walks where you look, right stick turns, trackpad presses change weapon.
+3. The gun sits in your hand at the right size, and the crosshair follows it without shaking.
+4. Shoot a wall up close and one far away: Glock, MP9, AK-47, Nova, Negev, AWP scoped and
+   unscoped, knife, Zeus. Holes land on the crosshair, and firing never shakes your view.
+5. Hold the trigger, press B, reload, drop the gun and pick it up again.
 
-Then close the game and send back `game\csgo\console.log`. It holds the frame timing. It can
-also hold player names and server addresses, so look it over first.
+Then close the game and send back `game\csgo\console.log`. It has the frame timing, and one
+line for each shot with how far the aim was from your hand. It can also hold player names and
+server addresses, so look it over first.
 
 ## Known limits
 

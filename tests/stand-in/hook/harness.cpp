@@ -1,0 +1,244 @@
+#include "stdafx.h"
+#undef SendInput
+#undef GetForegroundWindow
+#undef GetCursorInfo
+#include <d3d11.h>
+#include <dxgi.h>
+#define XR_USE_GRAPHICS_API_D3D11
+#define XR_USE_PLATFORM_WIN32
+#include <unknwn.h>
+#include <openxr/openxr.h>
+#include <openxr/openxr_platform.h>
+#include "MirvTime.h"
+#include "WrpConsole.h"
+#include "MirvVr.h"
+#include "MirvVrXr.h"
+#include "MirvVrGame.h"
+#include "MirvVrMath.h"
+#include "MirvVrSettings.h"
+#include "../deps/release/prop/cs2/sdk_src/public/cdll_int.h"
+#include <map>
+#include <set>
+#include <string>
+#include <vector>
+#include <deque>
+#include <stdarg.h>
+static int g_fail = 0;
+#define EXPECT(c, ...) do { if (!(c)) { g_fail++; printf("FAIL line %d: ", __LINE__); printf(__VA_ARGS__); printf("\n"); fflush(stdout);} } while (0)
+static bool g_quiet = false;
+static std::string g_log;
+static void P(const char * f, ...) { char b[4096]; va_list a; va_start(a,f); vsnprintf(b,sizeof b,f,a); va_end(a); g_log += b; if (!g_quiet) { fputs(b, stdout); fflush(stdout);} }
+namespace advancedfx { Con_Printf_t Message = P, Warning = P; }
+int g_AfxVrFrameIndex = 0, g_AfxVrPassIndex = 0;
+ID3D11Device * g_pDevice; IDXGISwapChain * g_pSwapChain; ID3D11DeviceContext * ctx; HWND wnd;
+static std::map<std::string, void(*)(advancedfx::ICommandArgs*)> & Cmds() { static std::map<std::string, void(*)(advancedfx::ICommandArgs*)> m; return m; }
+MockCmd::MockCmd(const char * n, void(*f)(advancedfx::ICommandArgs*)) { Cmds()[n] = f; }
+struct Args : advancedfx::ICommandArgs { std::vector<std::string> a; int ArgC() override { return a.size(); } const char * ArgV(int i) override { return a[i].c_str(); } };
+static void Con(const std::string & line) { Args a; size_t p=0; while (p<line.size()) { size_t e=line.find(' ',p); if (e==std::string::npos) e=line.size(); if (e>p) a.a.push_back(line.substr(p,e-p)); p=e+1; } auto i=Cmds().find(a.a[0]); if (i!=Cmds().end()) i->second(&a); }
+static std::vector<std::string> g_sent;
+static std::string g_level;
+struct Eng : SOURCESDK::CS2::ISource2EngineToClient { void ExecuteClientCmd(int,const char*c,bool) override { g_sent.push_back(c); P("  > %s\n", c); } const char*GetLevelNameShort() override { return g_level.c_str(); } bool IsPlayingDemo() override { return false; } } eng;
+SOURCESDK::CS2::ISource2EngineToClient * g_pEngineToClient = &eng;
+CMirvTime g_MirvTime; bool CMirvTime::GetCurrentDemoTick(int&){return false;} float CMirvTime::interval_per_tick_get(){return 1/64.f;}
+// ---- the pretend game
+static AfxVrGameFacts facts;
+void AfxVr_ReadGameFacts(AfxVrGameFacts & f) { f = facts; }
+void AfxVr_ReadGameOffsets() {}
+float AfxVr_ReadNumber(const char * n, float, float, float d) { return d; }
+static float camYaw = 40, camPitch = 0, kickPitch = 0; static std::deque<std::pair<int,int>> flight;
+static int leftDown, leftUp, rightDown, rightUp, wheel; static std::vector<std::pair<int,bool>> keys; static bool cursorShowing;
+UINT MockSendInput(UINT n, LPINPUT in, int) { int dx=0,dy=0; for (UINT i=0;i<n;i++) { if (in[i].type==INPUT_MOUSE) { DWORD f=in[i].mi.dwFlags; if ((f&MOUSEEVENTF_MOVE)&&!(f&MOUSEEVENTF_ABSOLUTE)) { dx+=in[i].mi.dx; dy+=in[i].mi.dy; } if (f&MOUSEEVENTF_LEFTDOWN) leftDown++; if (f&MOUSEEVENTF_LEFTUP) leftUp++; if (f&MOUSEEVENTF_RIGHTDOWN) rightDown++; if (f&MOUSEEVENTF_RIGHTUP) rightUp++; if (f&MOUSEEVENTF_WHEEL) wheel += (int)in[i].mi.mouseData; } else keys.push_back({in[i].ki.wVk?in[i].ki.wVk:-(int)in[i].ki.wScan, !(in[i].ki.dwFlags&KEYEVENTF_KEYUP)}); }
+ if (flight.empty()) flight.push_back({0,0}); flight.back().first+=dx; flight.back().second+=dy; return n; }
+HWND MockForeground() { return wnd; }
+BOOL MockCursorInfo(PCURSORINFO p) { p->flags = cursorShowing ? CURSOR_SHOWING : 0; return TRUE; }
+// ---- the pretend runtime
+static double T = 1.0; static const double DT = 1.0/90;
+struct Pose { float yaw, pitch; float x,y,z; };
+static Pose head = {0,0,0,1.6f,0}, hand[2] = {{0,0,-.2f,1.3f,-.3f},{0,0,.2f,1.3f,-.3f}};
+static XrQuaternionf Q(float yaw, float pitch) { float y=yaw*(float)M_PI/360, p=pitch*(float)M_PI/360; return { cosf(y)*sinf(p), sinf(y)*cosf(p), -sinf(y)*sinf(p), cosf(y)*cosf(p) }; }
+static XrPosef PP(const Pose & p) { return { Q(p.yaw,p.pitch), {p.x,p.y,p.z} }; }
+struct Act { XrActionType type; std::string name; std::vector<XrPath> subs; };
+struct SC { int w,h; std::vector<ID3D11Texture2D*> img; int next=0; int acquired=-1; bool waited=false; int released=-1; };
+struct Sp { int kind; XrAction a; int hand; };
+static std::vector<std::string> paths(1); static std::map<uint64_t,Act> acts; static std::set<std::string> localized; static std::map<uint64_t,SC> scs; static std::map<uint64_t,Sp> spaces;
+static std::map<uint64_t,std::set<std::string>> bound; // action -> index binding paths
+static uint64_t nextH = 100; static int haptics; static int waits, begins, ends; static bool focused;
+static std::deque<XrSessionState> states;
+static std::map<std::string,float> val; // input path -> value
+static std::map<std::string,std::pair<float,float>> val2;
+template<class H> static uint64_t U(H h) { return (uint64_t)h; }
+static const char * S(XrPath p) { return p<paths.size()?paths[p].c_str():"?"; }
+#define F(ret,name) static ret XRAPI_CALL name
+F(XrResult,xrCreateInstance_m)(const XrInstanceCreateInfo*c, XrInstance*i){ EXPECT(c->type==XR_TYPE_INSTANCE_CREATE_INFO,"type"); for(uint32_t k=0;k<c->enabledExtensionCount;k++) printf("ext %s\n",c->enabledExtensionNames[k]); *i=(XrInstance)1; return XR_SUCCESS; }
+F(XrResult,xrEnumerateInstanceExtensionProperties_m)(const char*,uint32_t cap,uint32_t*n,XrExtensionProperties*p){ *n=2; if(cap){ strcpy(p[0].extensionName,XR_KHR_D3D11_ENABLE_EXTENSION_NAME); strcpy(p[1].extensionName,XR_FB_DISPLAY_REFRESH_RATE_EXTENSION_NAME);} return XR_SUCCESS; }
+F(XrResult,ok1)(void*){return XR_SUCCESS;}
+F(XrResult,xrDestroySpace_m)(XrSpace s){ EXPECT(spaces.erase(U(s)),"destroy space"); return XR_SUCCESS; }
+F(XrResult,xrGetInstanceProperties_m)(XrInstance,XrInstanceProperties*p){ strcpy(p->runtimeName,"SteamVR/OpenXR"); p->runtimeVersion=XR_MAKE_VERSION(2,1,0); return XR_SUCCESS; }
+F(XrResult,xrGetSystem_m)(XrInstance,const XrSystemGetInfo*,XrSystemId*s){*s=7;return XR_SUCCESS;}
+F(XrResult,xrGetSystemProperties_m)(XrInstance,XrSystemId,XrSystemProperties*p){strcpy(p->systemName,"mock index");p->graphicsProperties={4096,4096,16};return XR_SUCCESS;}
+F(XrResult,xrEnumerateViewConfigurationViews_m)(XrInstance,XrSystemId,XrViewConfigurationType,uint32_t c,uint32_t*n,XrViewConfigurationView*v){*n=2;if(c)for(int i=0;i<2;i++){v[i].recommendedImageRectWidth=2016;v[i].recommendedImageRectHeight=2240;}return XR_SUCCESS;}
+F(XrResult,xrGetViewConfigurationProperties_m)(XrInstance,XrSystemId,XrViewConfigurationType,XrViewConfigurationProperties*p){p->fovMutable=XR_TRUE;return XR_SUCCESS;}
+F(XrResult,xrResultToString_m)(XrInstance,XrResult r,char b[64]){sprintf(b,"R%d",r);return XR_SUCCESS;}
+F(XrResult,xrPollEvent_m)(XrInstance,XrEventDataBuffer*e){ if(states.empty())return XR_EVENT_UNAVAILABLE; auto*s=(XrEventDataSessionStateChanged*)e; *s={XR_TYPE_EVENT_DATA_SESSION_STATE_CHANGED}; s->state=states.front(); states.pop_front(); focused=s->state==XR_SESSION_STATE_FOCUSED; return XR_SUCCESS;}
+F(XrResult,xrCreateSession_m)(XrInstance,const XrSessionCreateInfo*,XrSession*s){*s=(XrSession)5; states={XR_SESSION_STATE_IDLE,XR_SESSION_STATE_READY}; return XR_SUCCESS;}
+F(XrResult,xrDestroySession_m)(XrSession){ return XR_SUCCESS;}
+F(XrResult,xrBeginSession_m)(XrSession,const XrSessionBeginInfo*){ states.push_back(XR_SESSION_STATE_SYNCHRONIZED);states.push_back(XR_SESSION_STATE_VISIBLE);states.push_back(XR_SESSION_STATE_FOCUSED); return XR_SUCCESS;}
+F(XrResult,xrCreateReferenceSpace_m)(XrSession,const XrReferenceSpaceCreateInfo*,XrSpace*s){spaces[++nextH]={0,0,0};*s=(XrSpace)nextH;return XR_SUCCESS;}
+F(XrResult,xrEnumerateSwapchainFormats_m)(XrSession,uint32_t c,uint32_t*n,int64_t*f){*n=3;if(c){f[0]=DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;f[1]=DXGI_FORMAT_B8G8R8A8_UNORM_SRGB;f[2]=DXGI_FORMAT_R8G8B8A8_UNORM;}return XR_SUCCESS;}
+F(XrResult,xrCreateSwapchain_m)(XrSession,const XrSwapchainCreateInfo*c,XrSwapchain*s){SC x;x.w=c->width;x.h=c->height;for(int i=0;i<3;i++){D3D11_TEXTURE2D_DESC d={};d.Width=c->width;d.Height=c->height;d.MipLevels=1;d.ArraySize=1;d.Format=(DXGI_FORMAT)c->format;d.SampleDesc.Count=1;d.BindFlags=D3D11_BIND_RENDER_TARGET|D3D11_BIND_SHADER_RESOURCE;ID3D11Texture2D*t=0;HRESULT h=g_pDevice->CreateTexture2D(&d,0,&t);EXPECT(SUCCEEDED(h),"swapchain tex %dx%d fmt %d",x.w,x.h,(int)c->format);x.img.push_back(t);}scs[++nextH]=x;*s=(XrSwapchain)nextH;printf("swapchain %dx%d fmt %d = %d\n",x.w,x.h,(int)c->format,(int)nextH);return XR_SUCCESS;}
+F(XrResult,xrDestroySwapchain_m)(XrSwapchain s){scs.erase(U(s));return XR_SUCCESS;}
+F(XrResult,xrEnumerateSwapchainImages_m)(XrSwapchain s,uint32_t c,uint32_t*n,XrSwapchainImageBaseHeader*b){*n=3;if(c)for(int i=0;i<3;i++)((XrSwapchainImageD3D11KHR*)b)[i].texture=scs[U(s)].img[i];return XR_SUCCESS;}
+F(XrResult,xrAcquireSwapchainImage_m)(XrSwapchain s,const XrSwapchainImageAcquireInfo*,uint32_t*i){auto it=scs.find(U(s));if(it==scs.end()){EXPECT(0,"acquire dead swapchain");return XR_ERROR_HANDLE_INVALID;}SC&x=it->second;EXPECT(x.acquired<0,"acquired twice");x.acquired=x.next;x.next=(x.next+1)%3;x.waited=false;*i=x.acquired;return XR_SUCCESS;}
+F(XrResult,xrWaitSwapchainImage_m)(XrSwapchain s,const XrSwapchainImageWaitInfo*){SC&x=scs[U(s)];EXPECT(x.acquired>=0&&!x.waited,"wait order");x.waited=true;return XR_SUCCESS;}
+F(XrResult,xrReleaseSwapchainImage_m)(XrSwapchain s,const XrSwapchainImageReleaseInfo*){SC&x=scs[U(s)];EXPECT(x.waited,"release order");x.released=x.acquired;x.acquired=-1;x.waited=false;return XR_SUCCESS;}
+F(XrResult,xrWaitFrame_m)(XrSession,const XrFrameWaitInfo*,XrFrameState*f){EXPECT(waits==begins,"wait %d begin %d",waits,begins);waits++;T+=DT;f->predictedDisplayTime=(XrTime)(T*1e9);f->predictedDisplayPeriod=(XrDuration)(DT*1e9);f->shouldRender=XR_TRUE;return XR_SUCCESS;}
+F(XrResult,xrBeginFrame_m)(XrSession,const XrFrameBeginInfo*){begins++;EXPECT(waits==begins,"begin w/o wait");EXPECT(begins==ends+1,"begin while open %d %d",begins,ends);return XR_SUCCESS;}
+struct Lay { int kind; XrPosef pose; float w,h; int sw; XrRect2Di r; XrFovf fov[2]; XrPosef eye[2]; int sc; };
+static std::vector<Lay> last;
+static void CheckSub(const XrSwapchainSubImage & s){auto it=scs.find(U(s.swapchain));if(it==scs.end()){EXPECT(0,"dead swapchain in layer");return;}EXPECT(it->second.released>=0,"never released %dx%d",it->second.w,it->second.h);auto&r=s.imageRect;EXPECT(r.offset.x>=0&&r.offset.y>=0&&r.extent.width>0&&r.extent.height>0&&r.offset.x+r.extent.width<=it->second.w&&r.offset.y+r.extent.height<=it->second.h,"rect %d %d %d %d in %d %d",r.offset.x,r.offset.y,r.extent.width,r.extent.height,it->second.w,it->second.h);EXPECT(s.imageArrayIndex==0,"array");}
+static void CheckQ(const XrQuaternionf&q){float n=q.x*q.x+q.y*q.y+q.z*q.z+q.w*q.w;EXPECT(fabsf(n-1)<0.01f,"quat %f",n);}
+F(XrResult,xrEndFrame_m)(XrSession,const XrFrameEndInfo*e){ends++;EXPECT(ends==begins,"end w/o begin");EXPECT(e->displayTime>0,"time");EXPECT(e->layerCount<=16,"layers %u",e->layerCount);last.clear();for(uint32_t i=0;i<e->layerCount;i++){auto*l=e->layers[i];if(l->type==XR_TYPE_COMPOSITION_LAYER_PROJECTION){auto*p=(const XrCompositionLayerProjection*)l;Lay x={0};EXPECT(p->viewCount==2,"views");for(int k=0;k<2;k++){CheckSub(p->views[k].subImage);CheckQ(p->views[k].pose.orientation);x.fov[k]=p->views[k].fov;x.eye[k]=p->views[k].pose;}EXPECT(spaces.count(U(p->space)),"space");last.push_back(x);}else if(l->type==XR_TYPE_COMPOSITION_LAYER_QUAD){auto*q=(const XrCompositionLayerQuad*)l;Lay x={1};CheckSub(q->subImage);CheckQ(q->pose.orientation);EXPECT(q->size.width>0&&q->size.height>0&&q->size.width<100,"size %f %f",q->size.width,q->size.height);EXPECT(spaces.count(U(q->space)),"space");x.pose=q->pose;x.w=q->size.width;x.h=q->size.height;x.sw=scs[U(q->subImage.swapchain)].w;x.r=q->subImage.imageRect;x.sc=(int)U(q->subImage.swapchain);last.push_back(x);}else EXPECT(0,"layer type");}return XR_SUCCESS;}
+F(XrResult,xrLocateViews_m)(XrSession,const XrViewLocateInfo*,XrViewState*s,uint32_t,uint32_t*n,XrView*v){*n=2;s->viewStateFlags=XR_VIEW_STATE_POSITION_VALID_BIT|XR_VIEW_STATE_ORIENTATION_VALID_BIT;for(int e=0;e<2;e++){float side=e?1.f:-1.f;/* eyes canted 5 degrees outwards, like an Index */ XrQuaternionf q=Q(head.yaw,head.pitch);XrQuaternionf c=Q(-side*5,0);XrQuaternionf r={q.w*c.x+q.x*c.w+q.y*c.z-q.z*c.y,q.w*c.y-q.x*c.z+q.y*c.w+q.z*c.x,q.w*c.z+q.x*c.y-q.y*c.x+q.z*c.w,q.w*c.w-q.x*c.x-q.y*c.y-q.z*c.z};v[e].pose.orientation=r;float d[3];AfxVrMath::QuatRotate(q.x,q.y,q.z,q.w,side*.032f,0,0,d[0],d[1],d[2]);v[e].pose.position={head.x+d[0],head.y+d[1],head.z+d[2]};float in=45.f*M_PI/180,out=50.f*M_PI/180;v[e].fov={e?-in:-out,e?out:in,.9f,-.9f};}return XR_SUCCESS;}
+F(XrResult,xrStringToPath_m)(XrInstance,const char*s,XrPath*p){for(size_t i=1;i<paths.size();i++)if(paths[i]==s){*p=i;return XR_SUCCESS;}paths.push_back(s);*p=paths.size()-1;return XR_SUCCESS;}
+F(XrResult,xrCreateActionSet_m)(XrInstance,const XrActionSetCreateInfo*,XrActionSet*s){*s=(XrActionSet)9;return XR_SUCCESS;}
+F(XrResult,xrCreateAction_m)(XrActionSet,const XrActionCreateInfo*c,XrAction*a){Act x{c->actionType,c->actionName};for(char ch:x.name)EXPECT((ch>='a'&&ch<='z')||(ch>='0'&&ch<='9')||ch=='-'||ch=='_'||ch=='.',"action name %s",c->actionName);EXPECT(localized.insert(c->localizedActionName).second,"dup %s",c->localizedActionName);for(auto&k:acts)EXPECT(k.second.name!=x.name,"dup name %s",c->actionName);for(uint32_t i=0;i<c->countSubactionPaths;i++)x.subs.push_back(c->subactionPaths[i]);acts[++nextH]=x;*a=(XrAction)nextH;return XR_SUCCESS;}
+F(XrResult,xrSuggestInteractionProfileBindings_m)(XrInstance,const XrInteractionProfileSuggestedBinding*s){std::string p=S(s->interactionProfile);printf("profile %s, %u bindings\n",p.c_str(),s->countSuggestedBindings);
+ static const std::set<std::string> idx={"system/click","system/touch","a/click","a/touch","b/click","b/touch","squeeze/value","squeeze/force","trigger/click","trigger/value","trigger/touch","thumbstick","thumbstick/x","thumbstick/y","thumbstick/click","thumbstick/touch","trackpad","trackpad/x","trackpad/y","trackpad/force","trackpad/touch","grip/pose","aim/pose"};
+ static const std::set<std::string> tl={"x/click","y/click","menu/click"},tr={"a/click","b/click"},tb={"squeeze/value","trigger/value","thumbstick","thumbstick/click","grip/pose","aim/pose"};
+ for(uint32_t i=0;i<s->countSuggestedBindings;i++){std::string b=S(s->suggestedBindings[i].binding);EXPECT(acts.count(U(s->suggestedBindings[i].action)),"unknown action");bool left=b.find("/user/hand/left/")==0;std::string r=b.substr(left?16:17);Act&a=acts[U(s->suggestedBindings[i].action)];if(r=="output/haptic"){EXPECT(a.type==XR_ACTION_TYPE_VIBRATION_OUTPUT,"haptic type");continue;}EXPECT(r.find("input/")==0,"path %s",b.c_str());r=r.substr(6);bool good=p.find("index")!=std::string::npos?idx.count(r):(tb.count(r)||(left?tl:tr).count(r));EXPECT(good,"unsupported %s %s",p.c_str(),b.c_str());bool isPose=r.find("pose")!=std::string::npos;EXPECT(isPose==(a.type==XR_ACTION_TYPE_POSE_INPUT),"pose type %s",b.c_str());bool isV2=r=="thumbstick"||r=="trackpad";EXPECT(isV2==(a.type==XR_ACTION_TYPE_VECTOR2F_INPUT),"vec type %s",b.c_str());if(p.find("index")!=std::string::npos)bound[U(s->suggestedBindings[i].action)].insert(b);}return XR_SUCCESS;}
+F(XrResult,xrAttachSessionActionSets_m)(XrSession,const XrSessionActionSetsAttachInfo*){return XR_SUCCESS;}
+F(XrResult,xrSyncActions_m)(XrSession,const XrActionsSyncInfo*){return focused?XR_SUCCESS:XR_SESSION_NOT_FOCUSED;}
+static bool Find(const XrActionStateGetInfo*g,std::string&out){auto it=acts.find(U(g->action));if(it==acts.end()){EXPECT(0,"state of unknown action");return false;}if(g->subactionPath){bool has=false;for(auto s:it->second.subs)has|=s==g->subactionPath;EXPECT(has,"subpath not declared for %s",it->second.name.c_str());}for(auto&b:bound[U(g->action)])if(!g->subactionPath||b.find(S(g->subactionPath))==0){out=b;return true;}return false;}
+F(XrResult,xrGetActionStateFloat_m)(XrSession,const XrActionStateGetInfo*g,XrActionStateFloat*s){EXPECT(acts[U(g->action)].type==XR_ACTION_TYPE_FLOAT_INPUT,"float type");std::string b;s->isActive=Find(g,b);s->currentState=s->isActive?val[b]:0;return XR_SUCCESS;}
+F(XrResult,xrGetActionStateBoolean_m)(XrSession,const XrActionStateGetInfo*g,XrActionStateBoolean*s){EXPECT(acts[U(g->action)].type==XR_ACTION_TYPE_BOOLEAN_INPUT,"bool type %s",acts[U(g->action)].name.c_str());std::string b;s->isActive=Find(g,b);s->currentState=s->isActive&&val[b]>.5f;return XR_SUCCESS;}
+F(XrResult,xrGetActionStateVector2f_m)(XrSession,const XrActionStateGetInfo*g,XrActionStateVector2f*s){EXPECT(acts[U(g->action)].type==XR_ACTION_TYPE_VECTOR2F_INPUT,"vec type");std::string b;s->isActive=Find(g,b);if(s->isActive){s->currentState.x=val2[b].first;s->currentState.y=val2[b].second;}return XR_SUCCESS;}
+F(XrResult,xrGetActionStatePose_m)(XrSession,const XrActionStateGetInfo*,XrActionStatePose*s){s->isActive=XR_TRUE;return XR_SUCCESS;}
+F(XrResult,xrApplyHapticFeedback_m)(XrSession,const XrHapticActionInfo*h,const XrHapticBaseHeader*b){EXPECT(acts[U(h->action)].type==XR_ACTION_TYPE_VIBRATION_OUTPUT,"buzz type");auto*v=(const XrHapticVibration*)b;EXPECT(v->amplitude>=0&&v->amplitude<=1,"amp");haptics++;return XR_SUCCESS;}
+F(XrResult,xrCreateActionSpace_m)(XrSession,const XrActionSpaceCreateInfo*c,XrSpace*s){spaces[++nextH]={1,c->action,strstr(S(c->subactionPath),"right")?1:0};EXPECT(acts[U(c->action)].type==XR_ACTION_TYPE_POSE_INPUT,"space type");*s=(XrSpace)nextH;return XR_SUCCESS;}
+F(XrResult,xrLocateSpace_m)(XrSpace s,XrSpace b,XrTime t,XrSpaceLocation*l){auto it=spaces.find(U(s));if(it==spaces.end()||!spaces.count(U(b))){EXPECT(0,"locate dead space");return XR_ERROR_HANDLE_INVALID;}l->locationFlags=15;l->pose=PP(hand[it->second.hand]);return XR_SUCCESS;}
+F(XrResult,xrGetD3D11GraphicsRequirementsKHR_m)(XrInstance,XrSystemId,XrGraphicsRequirementsD3D11KHR*r){r->minFeatureLevel=D3D_FEATURE_LEVEL_11_0;return XR_SUCCESS;}
+static float rate=120,askedRate; 
+F(XrResult,xrEnumerateDisplayRefreshRatesFB_m)(XrSession,uint32_t c,uint32_t*n,float*f){*n=4;if(c){f[0]=80;f[1]=90;f[2]=120;f[3]=144;}return XR_SUCCESS;}
+F(XrResult,xrGetDisplayRefreshRateFB_m)(XrSession,float*f){*f=rate;return XR_SUCCESS;}
+F(XrResult,xrRequestDisplayRefreshRateFB_m)(XrSession,float f){askedRate=rate=f;return XR_SUCCESS;}
+extern "C" XrResult XRAPI_CALL Gipa(XrInstance,const char*n,PFN_xrVoidFunction*f){
+#define G(x) if(!strcmp(n,#x)){*f=(PFN_xrVoidFunction)x##_m;return XR_SUCCESS;}
+G(xrCreateInstance)G(xrEnumerateInstanceExtensionProperties)G(xrGetInstanceProperties)G(xrGetSystem)G(xrGetSystemProperties)G(xrEnumerateViewConfigurationViews)G(xrGetViewConfigurationProperties)G(xrResultToString)G(xrPollEvent)G(xrCreateSession)G(xrDestroySession)G(xrBeginSession)G(xrCreateReferenceSpace)G(xrDestroySpace)G(xrEnumerateSwapchainFormats)G(xrCreateSwapchain)G(xrDestroySwapchain)G(xrEnumerateSwapchainImages)G(xrAcquireSwapchainImage)G(xrWaitSwapchainImage)G(xrReleaseSwapchainImage)G(xrWaitFrame)G(xrBeginFrame)G(xrEndFrame)G(xrLocateViews)G(xrStringToPath)G(xrCreateActionSet)G(xrCreateAction)G(xrSuggestInteractionProfileBindings)G(xrAttachSessionActionSets)G(xrSyncActions)G(xrGetActionStateFloat)G(xrGetActionStateBoolean)G(xrGetActionStateVector2f)G(xrGetActionStatePose)G(xrApplyHapticFeedback)G(xrCreateActionSpace)G(xrLocateSpace)G(xrGetD3D11GraphicsRequirementsKHR)G(xrEnumerateDisplayRefreshRatesFB)G(xrGetDisplayRefreshRateFB)G(xrRequestDisplayRefreshRateFB)
+if(!strcmp(n,"xrDestroyInstance")||!strcmp(n,"xrEndSession")||!strcmp(n,"xrDestroyActionSet")){*f=(PFN_xrVoidFunction)ok1;return XR_SUCCESS;}
+printf("no %s\n",n);*f=0;return XR_ERROR_FUNCTION_UNSUPPORTED;}
+extern "C" __declspec(dllexport) XrResult XRAPI_CALL xrGetInstanceProcAddr(XrInstance i,const char*n,PFN_xrVoidFunction*f){return Gipa(i,n,f);}
+// ---- a frame of the game
+static float zoomFov=40; static unsigned char view[0x600]; static ID3D11Texture2D * target; static float applied[3][7]; static float vmOff[3], vmFov; static float onceAngles[3];
+static void Frame() {
+  MirvVrXr_EngineThread_Frame(); g_AfxVrFrameIndex++;
+  if (flight.empty()) flight.push_back({0,0});
+  // counts land two frames late
+  flight.push_back({0,0});
+  while (flight.size() > 3) { auto c = flight.front(); flight.pop_front(); camYaw = AfxVrMath::NormalizeDegrees(camYaw - c.first*0.022f*1.25f*(facts.scoped?zoomFov/90:1)); camPitch += c.second*0.022f*1.25f*(facts.scoped?zoomFov/90:1); if (camPitch>89) camPitch=89; if (camPitch<-89) camPitch=-89; }
+  float * o=(float*)(view+0x4a0), * a=(float*)(view+0x4b8), * f=(float*)(view+0x498);
+  AfxVr_BeforeViewSetupRead(view);
+  float ox=100,oy=200,oz=64, ax=camPitch+kickPitch, ay=camYaw, az=0, fov=facts.scoped?zoomFov:90.f;
+  AfxVr_AfterViewSetup(view, ox,oy,oz,ax,ay,az,fov); o[0]=ox;o[1]=oy;o[2]=oz;a[0]=ax;a[1]=ay;a[2]=az;f[0]=fov;f[1]=68; onceAngles[0]=ax;onceAngles[1]=ay;onceAngles[2]=az;
+  vmOff[0]=2;vmOff[1]=2;vmOff[2]=-2;vmFov=68; AfxVr_OverrideViewmodel(vmOff,&vmFov); f[1]=vmFov;
+  bool passes=MirvVrXr_WantsPasses(); int n=passes?3:1; unsigned long long t=MirvVrXr_EngineThread_FrameTicket();
+  // engine widens the field for the window
+  float aspect=2016.f/2240; f[0]=2*atanf(tanf(f[0]*M_PI/360)*aspect/(4/3.f))*360/(2*M_PI);
+  for(int p=0;p<n;p++){ AfxVr_OnBeginRenderPass(p); for(int k=0;k<3;k++){applied[p][k]=o[k];applied[p][3+k]=a[k];} applied[p][6]=f[0];
+    if(p==0){ if(MirvVrXr_WantsPanelClear()) MirvVrXr_RenderThread_ClearForPanel(ctx,target,t); if(MirvVrXr_WantsPanel()) MirvVrXr_RenderThread_SubmitPanel(ctx,target,t); }
+    else MirvVrXr_RenderThread_SubmitEye(p-1,ctx,target,t); }
+  Sleep(1);
+}
+static void Frames(int n){for(int i=0;i<n;i++)Frame();}
+static void Wait(int ms){DWORD t=GetTickCount();while(GetTickCount()-t<(DWORD)ms)Frame();}
+static void Dump(const char*name,int sc){SC&s=scs[sc];if(s.released<0)return;ID3D11Texture2D*t=s.img[s.released],*st=0;D3D11_TEXTURE2D_DESC d;t->GetDesc(&d);d.Usage=D3D11_USAGE_STAGING;d.BindFlags=0;d.CPUAccessFlags=D3D11_CPU_ACCESS_READ;g_pDevice->CreateTexture2D(&d,0,&st);ctx->CopyResource(st,t);D3D11_MAPPED_SUBRESOURCE m;if(SUCCEEDED(ctx->Map(st,0,D3D11_MAP_READ,0,&m))){FILE*f=fopen(name,"wb");fprintf(f,"P7\nWIDTH %u\nHEIGHT %u\nDEPTH 4\nMAXVAL 255\nTUPLTYPE RGB_ALPHA\nENDHDR\n",d.Width,d.Height);for(UINT y=0;y<d.Height;y++)fwrite((char*)m.pData+y*m.RowPitch,1,d.Width*4,f);fclose(f);ctx->Unmap(st,0);}st->Release();}
+static const Lay* ByW(int w){for(auto&l:last)if(l.kind==1&&l.sw==w)return&l;return 0;}
+static void Dir(const XrVector3f&p,float&yaw,float&pitch){float dx=p.x-head.x,dy=p.y-head.y,dz=p.z-head.z;yaw=atan2f(-dx,-dz)*180/M_PI;pitch=atan2f(dy,sqrtf(dx*dx+dz*dz))*180/M_PI;}
+#define L "/user/hand/left/input/"
+#define R "/user/hand/right/input/"
+static bool KeyDown(int vk){bool d=false;for(auto&k:keys)if(k.first==vk||k.first==-(int)MapVirtualKeyA(vk,MAPVK_VK_TO_VSC))d=k.second;return d;}
+static float Diff(float a,float b){return fabsf(AfxVrMath::NormalizeDegrees(a-b));}
+int main(){
+  setvbuf(stdout,0,_IONBF,0);
+  char me[MAX_PATH];GetModuleFileNameA(0,me,MAX_PATH);SetEnvironmentVariableA("AFXVR_OPENXR_LOADER",me);SetEnvironmentVariableA("AFXVR_MATCH","1");
+  CreateDirectoryA("set",0);FILE*mk=fopen("set\\starting","w");fclose(mk);SetEnvironmentVariableA("AFXVR_SETTINGS","set");remove("set\\cs2vr.ini");
+  WNDCLASSA wc={};wc.lpfnWndProc=DefWindowProcA;wc.lpszClassName="x";RegisterClassA(&wc);wnd=CreateWindowA("x","x",WS_POPUP|WS_VISIBLE,0,0,504,560,0,0,0,0);
+  DXGI_SWAP_CHAIN_DESC sd={};sd.BufferCount=2;sd.BufferDesc.Width=504;sd.BufferDesc.Height=560;sd.BufferDesc.Format=DXGI_FORMAT_R8G8B8A8_UNORM;sd.BufferUsage=DXGI_USAGE_RENDER_TARGET_OUTPUT;sd.OutputWindow=wnd;sd.SampleDesc.Count=1;sd.Windowed=TRUE;D3D_FEATURE_LEVEL fl;
+  HRESULT h=D3D11CreateDeviceAndSwapChain(0,D3D_DRIVER_TYPE_HARDWARE,0,0,0,0,D3D11_SDK_VERSION,&sd,&g_pSwapChain,&g_pDevice,&fl,&ctx);if(FAILED(h)){printf("no d3d %lx\n",h);return 2;}
+  D3D11_TEXTURE2D_DESC td={};td.Width=504;td.Height=560;td.MipLevels=1;td.ArraySize=1;td.Format=DXGI_FORMAT_R8G8B8A8_UNORM;td.SampleDesc.Count=1;td.BindFlags=D3D11_BIND_RENDER_TARGET;g_pDevice->CreateTexture2D(&td,0,&target);
+  Con("mirv_vr_xr latency low");Con("mirv_vr_xr fps 1");Con("mirv_vr_freelook 1");Con("mirv_vr_xr ui out");Con("mirv_vr_panel on");Con("mirv_vr_pointer post");Con("mirv_vr_aim hand");Con("mirv_vr_calibrate 0");Con("mirv_vr_reset");Con("mirv_vr_panel layout");
+  Frames(3);
+  printf("== start\n");Con("mirv_vr_xr start");Frames(60);
+  EXPECT(ends>40,"menu frames %d",ends);EXPECT(last.size()>=1,"menu quad");EXPECT(GetFileAttributesA("set\\starting")==INVALID_FILE_ATTRIBUTES,"marker left");
+  printf("== map, team menu\n");g_level="de_dust2";facts.valid=true;facts.team=0;cursorShowing=true;Wait(400);
+  EXPECT(last.size()&&last[0].kind==0,"no world");for(auto&l:last)printf("  layer %d sw %d\n",l.kind,l.sw);
+  val[L "b/click"]=1;Frames(3);val[L "b/click"]=0;Frames(5);bool j=false;for(auto&s:g_sent)j|=s=="jointeam 3";EXPECT(j,"jointeam");
+  facts.team=3;facts.alive=true;facts.health=100;facts.clip=30;strcpy(facts.weapon,"weapon_ak47");cursorShowing=false;Wait(400);
+  printf("== playing\n");for(auto&l:last)printf("  layer %d sw %d %.2f %.2f %.2f size %.2f %.2f rect %d %d %d %d\n",l.kind,l.sw,l.pose.position.x,l.pose.position.y,l.pose.position.z,l.w,l.h,l.r.offset.x,l.r.offset.y,l.r.extent.width,l.r.extent.height);
+  // aim
+  for(int k=0;k<4;k++){ float ys[]={0,15,-20,5},ps[]={0,10,-15,3};
+   for(int i=0;i<120;i++){hand[1].yaw+=(ys[k]-hand[1].yaw)*.15f;hand[1].pitch+=(ps[k]-hand[1].pitch)*.15f;Frame();}
+   Frames(60);
+   const Lay*c=ByW(32);EXPECT(c,"no crosshair");if(!c)continue;float cy,cp;Dir(c->pose.position,cy,cp);
+   // where the hand's line is 15 m out, from the eye
+   float r=15,yw=hand[1].yaw*M_PI/180,pt=hand[1].pitch*M_PI/180;XrVector3f e={hand[1].x-sinf(yw)*cosf(pt)*r,hand[1].y+sinf(pt)*r,hand[1].z-cosf(yw)*cosf(pt)*r};float ey,ep;Dir(e,ey,ep);
+   printf("aim %d: hand %.1f %.1f crosshair %.2f %.2f want %.2f %.2f camera %.2f %.2f offset %.2f gun %.2f %.2f vm %.1f %.1f %.1f fov %.1f\n",k,hand[1].yaw,hand[1].pitch,cy,cp,ey,ep,camYaw,camPitch,AfxVr_YawOffsetDegrees(),onceAngles[1],onceAngles[0],vmOff[0],vmOff[1],vmOff[2],vmFov);
+   EXPECT(Diff(cy,ey)<.3f&&fabsf(cp-ep)<.3f,"crosshair off");EXPECT(Diff(camYaw,ey+AfxVr_YawOffsetDegrees())<.3f&&fabsf(camPitch+ep)<.3f,"camera off");
+   EXPECT(Diff(onceAngles[1],hand[1].yaw+AfxVr_YawOffsetDegrees())<.6f&&fabsf(onceAngles[0]+hand[1].pitch)<.6f,"gun off");
+   EXPECT(fabsf(applied[0][3]-camPitch)<.5f,"pass0");
+  }
+  // eyes
+  {float d[3];for(int k=0;k<3;k++)d[k]=applied[2][k]-applied[1][k];float n=sqrtf(d[0]*d[0]+d[1]*d[1]+d[2]*d[2]);printf("eyes %.2f units apart, yaw %.2f %.2f fov %.1f %.1f; layer fov %.1f..%.1f\n",n,applied[1][4],applied[2][4],applied[1][6],applied[2][6],last[0].fov[0].angleLeft*57.3f,last[0].fov[0].angleRight*57.3f);EXPECT(n>2.2f&&n<2.9f,"eye distance %f",n);
+   float ry=applied[1][4]*M_PI/180;float right=d[0]*sinf(ry)-d[1]*cosf(ry);EXPECT(right>2,"eyes swapped %f",right);}
+  // head turn does not move the aim
+  float before=camYaw;for(int i=0;i<60;i++){head.yaw+=.5f;Frame();}Frames(30);printf("head turned 30, camera moved %.2f, eye yaw %.2f %.2f\n",camYaw-before,applied[1][4],applied[2][4]);EXPECT(Diff(camYaw,before)<2,"aim followed head");
+  // walk: forward along the head
+  keys.clear();val2[L "thumbstick"]={0,1};Frames(5);printf("keys W%d A%d S%d D%d\n",KeyDown('W'),KeyDown('A'),KeyDown('S'),KeyDown('D'));EXPECT(KeyDown('W'),"walk");val2[L "thumbstick"]={0,0};Frames(5);EXPECT(!KeyDown('W'),"walk stop");
+  // fire
+  leftDown=leftUp=0;haptics=0;val[R "trigger/value"]=1;Frames(4);facts.shotsFired=1;facts.clip=29;kickPitch=-2;Frames(6);{const Lay*c=ByW(32);float cy,cp;Dir(c->pose.position,cy,cp);printf("fired: down %d up %d buzz %d crosshair pitch %.2f\n",leftDown,leftUp,haptics,cp);}EXPECT(leftDown==1&&leftUp==0,"fire");EXPECT(haptics>0,"no buzz");float hp=applied[1][3];kickPitch=-4;Frames(4);EXPECT(fabsf(applied[1][3]-hp)<.01f,"view kicked");val[R "trigger/value"]=0;kickPitch=0;facts.shotsFired=0;Frames(6);EXPECT(leftUp==1,"release");
+  // turn, weapon, reload, slot
+  float off=AfxVr_YawOffsetDegrees();val2[R "thumbstick"]={1,0};Frames(5);val2[R "thumbstick"]={0,0};Frames(5);printf("turned %.1f\n",AfxVr_YawOffsetDegrees()-off);EXPECT(Diff(AfxVr_YawOffsetDegrees(),off)>10,"turn");
+  wheel=0;val2[R "thumbstick"]={0,1};Frames(5);val2[R "thumbstick"]={0,0};Frames(5);EXPECT(wheel==WHEEL_DELTA,"wheel %d",wheel);
+  keys.clear();val[R "thumbstick/click"]=1;Frames(5);val[R "thumbstick/click"]=0;Frames(8);printf("reload keys %d\n",(int)keys.size());EXPECT(keys.size()==2,"reload");
+  keys.clear();val[R "thumbstick/click"]=1;Wait(900);val[R "thumbstick/click"]=0;Frames(8);EXPECT(keys.size()==2&&(keys[0].first=='G'||keys[0].first==-(int)MapVirtualKeyA('G',MAPVK_VK_TO_VSC)),"drop %d",(int)keys.size());
+  keys.clear();val2[R "trackpad"]={0,-.8f};val[R "trackpad/force"]=1;Frames(5);val[R "trackpad/force"]=0;Frames(8);EXPECT(keys.size()==2,"slot %d",(int)keys.size());
+  // jump crouch use
+  keys.clear();val[R "a/click"]=1;val[L "squeeze/force"]=1;val[L "trigger/value"]=1;Frames(4);EXPECT(KeyDown(VK_SPACE)&&KeyDown('E'),"jump/use");EXPECT(keys.size()==3,"held %d",(int)keys.size());val[R "a/click"]=0;val[L "squeeze/force"]=0;val[L "trigger/value"]=0;Frames(4);EXPECT(keys.size()==6,"rel");
+  // scoreboard
+  val[L "a/click"]=1;Frames(4);{int full=0;for(auto&l:last)if(l.kind==1&&l.r.extent.height==560)full++;EXPECT(full==1,"scoreboard %d",full);}val[L "a/click"]=0;Frames(3);
+  // scope
+  facts.scoped=true;strcpy(facts.weapon,"weapon_awp");Frames(60);{const Lay*s=ByW(504);printf("scope: %d layers rect %d %d %d size %.2f\n",(int)last.size(),s?s->r.offset.x:0,s?s->r.offset.y:0,s?s->r.extent.width:0,s?s->w:0);EXPECT(s&&s->w>1.4f&&s->w<1.8f,"scope");EXPECT(!ByW(32),"crosshair in scope");if(s){float cy,cp;Dir(s->pose.position,cy,cp);printf("  at %.1f %.1f\n",cy,cp);}}facts.scoped=false;Frames(10);
+  // every kind of gun: a tap is one press, a hold stays down, B is the other fire, and the shot goes where the hand points
+  {struct G{const char*n;int clip;bool automatic;float zoom[2];};const G guns[]={{"weapon_glock",20,false},{"weapon_usp_silencer",12,false},{"weapon_revolver",8,false},{"weapon_deagle",7,false},{"weapon_mp9",30,true},{"weapon_ak47",30,true},{"weapon_m4a1_silencer",20,true},{"weapon_aug",30,true,{45,0}},{"weapon_nova",8,false},{"weapon_xm1014",7,true},{"weapon_negev",150,true},{"weapon_awp",5,false,{40,10}},{"weapon_ssg08",10,false,{40,15}},{"weapon_g3sg1",20,true,{40,15}},{"weapon_knife",-1,true},{"weapon_taser",1,false}};
+   for(auto&g:guns){strcpy(facts.weapon,g.n);facts.clip=g.clip;facts.shotsFired=0;facts.scoped=false;Frames(8);
+    leftDown=leftUp=rightDown=rightUp=0;val[R "trigger/value"]=1;Frames(3);int d=leftDown,u=leftUp;if(g.clip>0)facts.clip--;facts.shotsFired=1;Frames(20);EXPECT(d==1&&u==0&&leftDown==1&&leftUp==0,"%s hold",g.n);
+    if(g.automatic&&g.clip>5)for(int i=0;i<4;i++){facts.clip--;facts.shotsFired++;kickPitch-=1;Frames(5);}
+    val[R "trigger/value"]=0;kickPitch=0;facts.shotsFired=0;Frames(4);EXPECT(leftUp==1,"%s let go",g.n);
+    val[R "b/click"]=1;Frames(3);val[R "b/click"]=0;Frames(3);EXPECT(rightDown==1&&rightUp==1,"%s other fire %d %d",g.n,rightDown,rightUp);
+    for(int z=0;z<2;z++){if(z&&!g.zoom[0])break;for(int lv=0;lv<(z?2:1);lv++){if(z&&!g.zoom[lv])break;facts.scoped=z;zoomFov=z?g.zoom[lv]:40;Frames(90);
+     float worst=0;for(int k=0;k<3;k++){hand[1].yaw=5+k*9;hand[1].pitch=k*4-6;Frames(70);float r=15,yw=hand[1].yaw*M_PI/180,pt=hand[1].pitch*M_PI/180;XrVector3f e={hand[1].x-sinf(yw)*cosf(pt)*r,hand[1].y+sinf(pt)*r,hand[1].z-cosf(yw)*cosf(pt)*r};float ey,ep;Dir(e,ey,ep);float w=fmaxf(Diff(camYaw,ey+AfxVr_YawOffsetDegrees()),fabsf(camPitch+ep));if(w>worst)worst=w;}
+     printf("%s%s zoom %.0f: worst miss %.3f deg\n",g.n,z?" scoped":"",z?zoomFov:90,worst);EXPECT(worst<(z?.1f:.15f),"%s misses by %.3f",g.n,worst);
+     if(z){const Lay*s=ByW(504);EXPECT(s&&!s->r.offset.x==0,"%s scope picture",g.n);}}}
+    facts.scoped=false;}
+   zoomFov=40;Frames(60);}
+  // grenade
+  strcpy(facts.weapon,"weapon_hegrenade");leftDown=leftUp=0;val[R "trigger/value"]=1;Frames(20);{Pose keep=hand[1];for(int i=0;i<8;i++){hand[1].z-=.05f;hand[1].x-=.03f;hand[1].y+=.02f;Frame();}val[R "trigger/value"]=0;float y0=camYaw;int n=0;while(!leftUp&&n<20){hand[1].z-=.04f;Frame();n++;}float swing=atan2f(.03f,.05f)*180/M_PI+AfxVr_YawOffsetDegrees();printf("throw let go after %d frames, camera %.1f, swing %.1f (was %.1f)\n",n,camYaw,swing,y0);EXPECT(leftUp==1&&n<=11,"throw");EXPECT(Diff(camYaw,swing)<6,"throw direction");hand[1]=keep;}Frames(60);strcpy(facts.weapon,"weapon_ak47");
+  // our menu
+  head.yaw=0;hand[1].yaw=0;hand[1].pitch=0;Frames(60);leftDown=0;keys.clear();val[L "trackpad/force"]=1;Frames(4);val[L "trackpad/force"]=0;Frames(10);{const Lay*m=ByW(1024);EXPECT(m,"menu not shown");for(auto&l:last)printf("  layer %d sw %d\n",l.kind,l.sw);if(m)Dump("menu.pam",m->sc);
+   float top=1.6f+.95f/2;auto Aim=[&](float u,float v){float tx=(u-.5f)*.95f,ty=1.6f+(.5f-v)*.95f,tz=-1.15f;hand[1].yaw=atan2f(-(tx-hand[1].x),-(tz-hand[1].z))*180/M_PI;hand[1].pitch=atan2f(ty-hand[1].y,hypotf(tx-hand[1].x,tz-hand[1].z))*180/M_PI;};(void)top;
+   auto Click=[&](float u,float v){Aim(u,v);Frames(4);val[R "trigger/value"]=1;Frames(4);val[R "trigger/value"]=0;Frames(4);};
+   int hits=0;for(float v=.02f;v<1;v+=.02f)for(float u=.05f;u<1;u+=.1f){auto h=AfxVrSettings::HitMenu(0,u,v);if(h.item==AfxVrSettings::kItemShowFps&&h.direction>0&&!hits){printf("click fps at %.2f %.2f\n",u,v);Click(u,v);hits++;}}
+   Wait(1200);EXPECT(ByW(512),"fps counter did not appear");Frames(100);const Lay*fp=ByW(512);if(fp)Dump("fps.pam",fp->sc);m=ByW(1024);if(m)Dump("menu2.pam",m->sc);EXPECT(leftDown==0,"menu press fired the gun");
+   hits=0;for(float v=.02f;v<1&&!hits;v+=.02f)for(float u=.05f;u<1&&!hits;u+=.1f){auto h=AfxVrSettings::HitMenu(0,u,v);if(h.tab==2){Click(u,v);hits++;}}Frames(10);m=ByW(1024);if(m)Dump("menu3.pam",m->sc);
+   hits=0;for(float v=.02f;v<1&&!hits;v+=.02f)for(float u=.05f;u<1&&!hits;u+=.1f){auto h=AfxVrSettings::HitMenu(2,u,v);if(h.item==AfxVrSettings::kItemRecenter){Aim(u,v);Frames(4);val[R "trigger/value"]=1;Frames(12);hits++;}}EXPECT(!ByW(1024),"menu still up");EXPECT(leftDown==0,"closing press fired the gun");val[R "trigger/value"]=0;Frames(5);
+   leftDown=0;val[R "trigger/value"]=1;Frames(4);EXPECT(leftDown==1,"cannot fire after menu");val[R "trigger/value"]=0;Frames(4);
+  }
+  // buy menu: one pull, one click
+  facts.team=3;leftDown=leftUp=0;cursorShowing=true;Wait(400);{int full=0;for(auto&l:last)if(l.kind==1&&l.r.extent.height==560)full++;EXPECT(full==1,"buy sheet");}cursorShowing=false;Wait(400);
+  // dead
+  facts.alive=false;facts.health=0;Frames(30);{EXPECT(vmFov==68,"gun while dead");}
+  bool ex=false;for(auto&s:g_sent)ex|=s=="exec cs2vr/match";EXPECT(ex||GetTickCount()<0,"match config not run");
+  // stop, start again: the hands come back
+  printf("== restart\n");facts.alive=true;facts.health=100;MirvVrXr_SessionStop();EXPECT(scs.empty(),"swapchains left");localized.clear();MirvVrXr_SessionStart();Frames(60);EXPECT(last.size()>2,"no picture after restart");leftDown=0;val[R "trigger/value"]=1;Frames(4);EXPECT(leftDown==1,"no hands after restart");val[R "trigger/value"]=0;Frames(4);
+  FILE*ini=fopen("set\\cs2vr.ini","r");EXPECT(ini,"settings not saved");if(ini){char b[600];int n=fread(b,1,599,ini);b[n]=0;printf("%s",b);fclose(ini);}
+  size_t p=g_log.rfind("graphics card");if(p!=std::string::npos)printf("%s\n",g_log.substr(p>60?p-60:0,140).c_str());
+  printf("DONE fails=%d\n",g_fail);return g_fail?1:0;}

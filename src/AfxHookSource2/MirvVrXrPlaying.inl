@@ -9,6 +9,7 @@ AfxVrPlay::SteadyAim g_SteadyYaw, g_SteadyPitch;
 AfxVrPlay::ThrowTracker g_Throw;
 double g_LastKickAt = -100.0;                 // when something last kicked the camera
 bool g_SteadyLive = false;                    // the hand drove the aim this frame
+float g_HandYaw = 0.0f, g_HandPitch = 0.0f;   // where it pointed, tremor and all taken out
 
 // A grenade on its way out of the hand: the aim goes where it was swung, then the button
 // comes up, and the aim stays until the game has let go of it.
@@ -119,6 +120,9 @@ void AimWithHand(float dt, int & sentX, int & sentY) {
     g_FilterPitch.wraps = false;
     yaw = g_FilterYaw.Step(yaw, dt);
     pitch = g_FilterPitch.Step(pitch, dt);
+
+    g_HandYaw = yaw;
+    g_HandPitch = pitch;
 
     const double now = NowSeconds();
     if (g_Release.pending || now < g_Release.until) { yaw = g_Release.yaw; pitch = g_Release.pitch; }
@@ -245,6 +249,21 @@ void FireButtons() {
     if (alt != g_AltFireHeld) { g_AltFireHeld = alt; QueueMouseButton(true, alt); }
 }
 
+// One line a shot in console.log, so that a first evening with it can be looked at
+// afterwards: how far the game's aim was from the hand, and how far the camera was from
+// what the reckoning said, which while firing is the gun's kick.
+void LogShot() {
+    static int left = 600;
+    if (left <= 0) return;
+    left--;
+    float base[3];
+    AfxVr_GetBaseAngles(base);
+    advancedfx::Message("AFXVR: shot %s%s, %i left, aim off the hand %.2f/%.2f, kick %.2f/%.2f, %i frame(s) late\n",
+        g_Facts.weapon, g_Facts.scoped ? " scoped" : "", g_Facts.clip,
+        AfxVrMath::NormalizeDegrees((float)g_SteadyYaw.aim - g_HandYaw), (float)g_SteadyPitch.aim - g_HandPitch,
+        AfxVrMath::NormalizeDegrees(base[1] - (float)g_SteadyYaw.aim), base[0] - (float)g_SteadyPitch.aim, g_SteadyYaw.lag);
+}
+
 // What a hand would feel. The gun buzzes when it has fired, and both hands when hurt.
 void FeelTheGame() {
     static AfxVrGameFacts was;
@@ -252,7 +271,7 @@ void FeelTheGame() {
         if (was.valid && was.alive) {
             const bool shot = g_Facts.shotsFired > was.shotsFired
                 || (g_Facts.clip >= 0 && was.clip >= 0 && g_Facts.clip == was.clip - 1 && 0 == strcmp(g_Facts.weapon, was.weapon));
-            if (shot) { g_LastKickAt = NowSeconds(); Buzz(1, 0.8f, 35.0f); }
+            if (shot) { LogShot(); g_LastKickAt = NowSeconds(); Buzz(1, 0.8f, 35.0f); }
             if (g_Facts.health < was.health) {
                 float hurt = 0.3f + (float)(was.health - g_Facts.health) / 60.0f;
                 if (hurt > 1.0f) hurt = 1.0f;

@@ -2536,13 +2536,12 @@ bool g_FreeLookBeforePlay = false;
 
 void StopPlaying();
 
-void ReleaseGameButtons() {
+// The pointer's button is not among them while the pointer is in use: letting go of it here
+// every frame made the next frame press it again, so that one pull of the trigger was a
+// dozen clicks - and in a buy menu a dozen purchases.
+void ReleasePlayingButtons() {
     if (g_FireHeld)    { g_FireHeld = false;    QueueMouseButton(false, false); }
     if (g_AltFireHeld) { g_AltFireHeld = false; QueueMouseButton(true, false); }
-    // The pointer's own button is a separate latch, and loading a map with the trigger
-    // held would otherwise leave the real mouse button down with nothing left to release
-    // it - the pointer path returns early once there is a map.
-    if (g_CursorPressed) { g_CursorPressed = false; QueueMouseButton(false, false); }
     g_AimCarryX = g_AimCarryY = 0.0f;
 
     // A servo left running across a mode change would keep sending counts at a target
@@ -2550,6 +2549,19 @@ void ReleaseGameButtons() {
     g_ServoYaw.Cancel();
     g_ServoPitch.Cancel();
     StopPlaying();
+}
+
+void ReleaseGameButtons() {
+    ReleasePlayingButtons();
+    // The pointer's own button is a separate latch, and loading a map with the trigger
+    // held would otherwise leave the real mouse button down with nothing left to release
+    // it - the pointer path returns early once there is a map.
+    if (g_CursorPressed) {
+        g_CursorPressed = false;
+        // The same way it went down, or the game is told of a press and never of its end.
+        if (kPointerPost == g_PointerInput) MoveMouseToSheet(g_CursorU, g_CursorV, false, true);
+        else QueueMouseButton(false, false);
+    }
 }
 
 // Aiming with the stick instead of the hand, for whoever wants it (mirv_vr_aim stick). What
@@ -2738,7 +2750,7 @@ void ProcessInput(const AfxVrMath::ModeResult & mode) {
     }
 
     ReleaseHeldKeys();
-    ReleaseGameButtons();
+    if (mode.pointer) ReleasePlayingButtons(); else ReleaseGameButtons();
 
     if (mode.pointer || AfxVrMath::kVrModePlay == mode.mode) return;   // a sheet owns the mouse
 

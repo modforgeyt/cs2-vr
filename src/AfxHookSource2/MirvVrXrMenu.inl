@@ -16,6 +16,7 @@ struct TextLayer {
 std::mutex g_TextMutex;
 TextLayer g_MenuLayer = { kMenuSwapchain, AfxVrSettings::kMenuWidth, AfxVrSettings::kMenuHeight };
 TextLayer g_FpsLayer = { kFpsSwapchain, kFpsWidth, kFpsHeight };
+TextLayer g_HintLayer = { kHintSwapchain, kHintWidth, kHintHeight };
 
 bool g_VrMenuOpen = false;
 XrPosef g_VrMenuPose = {};
@@ -246,6 +247,18 @@ void EngineThread_DrawText() {
     }
 }
 
+// The words over the gun or the belt, drawn when they change.
+void EngineThread_DrawHint() {
+    static std::string drawn;
+    if (g_HintText.empty() || g_HintText == drawn) return;
+    MirvVrText::Picture picture;
+    if (!MirvVrText::DrawLine(g_HintText, kHintWidth, kHintHeight, picture)) return;
+    drawn = g_HintText;
+    std::lock_guard<std::mutex> lock(g_TextMutex);
+    std::swap(g_HintLayer.picture, picture);
+    g_HintLayer.drawn++;
+}
+
 // --- the render thread's half -----------------------------------------------------------
 
 // Bring a layer's swapchain up to date. False while it has never had a picture.
@@ -298,7 +311,7 @@ XrCompositionLayerQuad TextQuad(const TextLayer & layer, const XrPosef & pose, f
 }
 
 // The menu, its pointer and the counter, on top of everything else. Returns how many.
-int BuildOwnQuads(ID3D11DeviceContext * pContext, const FrameRecord & frame, XrCompositionLayerQuad out[3]) {
+int BuildOwnQuads(ID3D11DeviceContext * pContext, const FrameRecord & frame, XrCompositionLayerQuad out[4]) {
     int count = 0;
     if (!frame.valid) return 0;
     if (frame.showFps && frame.renderedValid && ShowText(g_FpsLayer, pContext)) {
@@ -311,6 +324,7 @@ int BuildOwnQuads(ID3D11DeviceContext * pContext, const FrameRecord & frame, XrC
         pose.position.x += d[0]; pose.position.y += d[1]; pose.position.z += d[2];
         out[count++] = TextQuad(g_FpsLayer, pose, 0.34f);
     }
+    if (frame.hint && ShowText(g_HintLayer, pContext)) out[count++] = TextQuad(g_HintLayer, frame.hintPose, 0.26f);
     if (frame.menuOpen && ShowText(g_MenuLayer, pContext)) {
         out[count++] = TextQuad(g_MenuLayer, frame.menuPose, kVrMenuWidthMetres);
         if (frame.menuCursor.hit && FillCursorSwapchain(pContext)) {

@@ -17,3 +17,5 @@ change made here.
   refuses VAC-protected ones, and keeps its CS2 settings apart from the normal ones.
 - The original README is in `docs/upstream`; its controller pictures were removed because the
   buttons are different.
+- 0.2.0: magazines, shells and slides worked by hand; weapons, grenades and the bomb on the belt;
+  [VR] asked for beside the name on a server.

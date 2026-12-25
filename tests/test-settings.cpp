@@ -89,7 +89,8 @@ static void TestMenu() {
             index++;
         }
     }
-    CHECK(0 == HitMenu(0, 0.1f, 0.12f).tab && 1 == HitMenu(0, 0.5f, 0.12f).tab && 2 == HitMenu(0, 0.9f, 0.12f).tab);
+    CHECK(kPageGraphics == HitMenu(0, 0.1f, 0.12f).tab && kPageGun == HitMenu(0, 0.4f, 0.12f).tab
+        && kPageBelt == HitMenu(0, 0.6f, 0.12f).tab && kPagePlay == HitMenu(0, 0.9f, 0.12f).tab);
     CHECK(-1 == HitMenu(0, 2.0f, 0.5f).item && -1 == HitMenu(0, 0.99f, 0.999f).item);
 
     Settings s;
@@ -113,5 +114,27 @@ static void TestMenu() {
     CHECK_STR(ValueText(Settings(), kItemRefresh, 0).c_str(), "SteamVR");
 }
 
-static void RunTests() { TestFile(); TestSizes(); TestVideoFile(); TestRestart(); TestMenu(); }
+static void TestBody() {
+    check::Case("the belt's settings are kept, and bad ones put right");
+    Settings s;
+    s.belt = false; s.handReload = false; s.boltEveryShot = true; s.beltDown = 70; s.hints = false; s.vrTag = false;
+    Settings r = Parse(Serialize(s));
+    CHECK(!r.belt && !r.handReload && r.boltEveryShot && 70 == r.beltDown && !r.hints && !r.vrTag);
+    CHECK(40 == Parse("beltDown=-5\n").beltDown && 90 == Parse("beltDown=9999\n").beltDown);
+    CHECK(Parse("").belt && Parse("").handReload);
+
+    check::Case("a name with VR in front is safe on a console line");
+    CHECK("[VR] Greg" == TaggedName("Greg"));
+    CHECK("[VR] ab quit" == TaggedName("a\"b; quit"));
+    CHECK("" == TaggedName("[VR] Greg") && "" == TaggedName("") && "" == TaggedName(nullptr) && "" == TaggedName("\";"));
+    const std::string longer(200, 'x');
+    CHECK(TaggedName(longer.c_str()).size() <= 60);
+    std::string accents;
+    for (int i = 0; i < 60; i++) accents += "\xc3\xa9";
+    const std::string cut = TaggedName(accents.c_str());
+    CHECK(1 == cut.size() % 2);                       // "[VR] " and whole letters of two bytes
+}
+
+static void RunTests() {
+    TestBody(); TestFile(); TestSizes(); TestVideoFile(); TestRestart(); TestMenu(); }
 CHECK_MAIN()

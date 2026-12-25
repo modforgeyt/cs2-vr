@@ -50,6 +50,14 @@ struct Settings {
     bool crosshair = true;
     float hudSpread = 1.0f;
 
+    // --- the body ---
+    bool belt = true;           // weapons are taken off the belt; off: stick and trackpad
+    bool handReload = true;     // magazines go in by hand; off: the button does it all
+    bool boltEveryShot = false; // bolts and pumps are worked after each shot too
+    int beltDown = 62;          // centimetres from the eyes to the belt
+    bool hints = true;          // what to do next, over the gun
+    bool vrTag = true;          // ask the server to show VR beside the name
+
     // --- the private server last joined, never its password ---
     std::string server;
 };
@@ -75,6 +83,7 @@ inline void Clamp(Settings & s) {
     s.gunUp = ClampFloat(s.gunUp, -20.0f, 20.0f, 0.0f);
     s.aimTilt = ClampFloat(s.aimTilt, -45.0f, 45.0f, 0.0f);
     s.snapTurn = ClampInt(s.snapTurn, 0, 90);
+    s.beltDown = ClampInt(s.beltDown, 40, 90);
     s.hudSpread = ClampFloat(s.hudSpread, 0.5f, 1.5f, 1.0f);
 }
 
@@ -126,6 +135,9 @@ inline std::string Serialize(const Settings & s) {
         (double)s.gunForward, (double)s.gunRight, (double)s.gunUp, (double)s.aimTilt,
         s.snapTurn, s.vibration ? 1 : 0, s.crosshair ? 1 : 0, (double)s.hudSpread);
     std::string out = text;
+    snprintf(text, sizeof(text), "belt=%d\nhandReload=%d\nboltEveryShot=%d\nbeltDown=%d\nhints=%d\nvrTag=%d\n",
+        s.belt ? 1 : 0, s.handReload ? 1 : 0, s.boltEveryShot ? 1 : 0, s.beltDown, s.hints ? 1 : 0, s.vrTag ? 1 : 0);
+    out += text;
     if (!s.server.empty()) out += "server=" + s.server + "\n";
     return out;
 }
@@ -166,6 +178,12 @@ inline Settings Parse(const std::string & text) {
         else if ("vibration" == key) s.vibration = 0 != n;
         else if ("crosshair" == key) s.crosshair = 0 != n;
         else if ("hudSpread" == key) s.hudSpread = f;
+        else if ("belt" == key) s.belt = 0 != n;
+        else if ("handReload" == key) s.handReload = 0 != n;
+        else if ("boltEveryShot" == key) s.boltEveryShot = 0 != n;
+        else if ("beltDown" == key) s.beltDown = n;
+        else if ("hints" == key) s.hints = 0 != n;
+        else if ("vrTag" == key) s.vrTag = 0 != n;
         else if ("server" == key) s.server = value.substr(0, 260);
     }
     Clamp(s);
@@ -285,6 +303,27 @@ inline bool IsPlainPassword(const std::string & password) {
     return true;
 }
 
+// A name with VR in front, safe to put between quotes on a console line. Empty when there is
+// nothing to do: no name yet, or it says so already.
+inline std::string TaggedName(const char * name) {
+    if (!name || !name[0] || 0 == strncmp(name, "[VR]", 4)) return std::string();
+    std::string out = "[VR] ";
+    for (const char * c = name; *c && out.size() < 60; c++) {
+        const unsigned char u = (unsigned char)*c;
+        if (u < 32 || 127 == u || '"' == u || ';' == u || '\\' == u || '%' == u) continue;
+        out += *c;
+    }
+    // Not half a letter at the end: UTF-8's later bytes are 10xxxxxx.
+    size_t last = out.size();
+    while (last > 0 && 0x80 == ((unsigned char)out[last - 1] & 0xc0)) last--;
+    if (last > 0 && ((unsigned char)out[last - 1] & 0x80)) {
+        const unsigned char lead = (unsigned char)out[last - 1];
+        const size_t need = lead >= 0xf0 ? 4 : (lead >= 0xe0 ? 3 : 2);
+        if (out.size() - (last - 1) < need) out.resize(last - 1);
+    }
+    return out.size() > 5 ? out : std::string();
+}
+
 // ---------------------------------------------------------------------------------
 // The menu, as data
 // ---------------------------------------------------------------------------------
@@ -294,10 +333,11 @@ enum Item {
     kItemOcclusion, kItemShaders, kItemRefresh, kItemShowFps, kItemBoost, kItemCs2Settings,
     kItemGunForward, kItemGunRight, kItemGunUp, kItemAimTilt, kItemCrosshair,
     kItemSnapTurn, kItemVibration, kItemHudSpread, kItemRecenter,
-    kItemJoin, kItemLeave, kItemReset, kItemCount
+    kItemJoin, kItemLeave, kItemReset,
+    kItemBelt, kItemHandReload, kItemBolts, kItemBeltDown, kItemHints, kItemVrTag, kItemCount
 };
 
-enum Page { kPageGraphics, kPageGun, kPagePlay, kPageCount };
+enum Page { kPageGraphics, kPageGun, kPageBelt, kPagePlay, kPageCount };
 
 struct MenuRow {
     int item;
@@ -326,9 +366,16 @@ inline const std::vector<MenuRow> & MenuRows() {
         { kItemAimTilt,     kPageGun, "Aim lower / higher",     true },
         { kItemCrosshair,   kPageGun, "Crosshair",              true },
 
+        { kItemBelt,        kPageBelt, "Take weapons from",     true },
+        { kItemHandReload,  kPageBelt, "Reload",                true },
+        { kItemBolts,       kPageBelt, "Bolt and pump",         true },
+        { kItemBeltDown,    kPageBelt, "Belt lower / higher",   true },
+        { kItemHints,       kPageBelt, "Reload hints",          true },
+
         { kItemSnapTurn,    kPagePlay, "Turning",               true },
         { kItemVibration,   kPagePlay, "Vibration",             true },
         { kItemHudSpread,   kPagePlay, "HUD spread",            true },
+        { kItemVrTag,       kPagePlay, "VR by my name",         true },
         { kItemRecenter,    kPagePlay, "Recenter",              false },
         { kItemCs2Settings, kPagePlay, "CS2's own menu",        false },
         { kItemJoin,        kPagePlay, "Join my server",        false },
@@ -339,7 +386,12 @@ inline const std::vector<MenuRow> & MenuRows() {
 }
 
 inline const char * PageName(int page) {
-    return kPageGraphics == page ? "Graphics" : (kPageGun == page ? "Gun" : "Play");
+    switch (page) {
+    case kPageGraphics: return "Graphics";
+    case kPageGun:      return "Gun";
+    case kPageBelt:     return "Belt";
+    default:            return "Play";
+    }
 }
 
 // The next refresh rate the headset offers in that direction, or the same one at the end.
@@ -393,6 +445,12 @@ inline void Adjust(Settings & s, int item, int direction, const std::vector<int>
     }
     case kItemVibration:  s.vibration = !s.vibration; break;
     case kItemHudSpread:  s.hudSpread += 0.05f * (float)d; break;
+    case kItemBelt:       s.belt = !s.belt; break;
+    case kItemHandReload: s.handReload = !s.handReload; break;
+    case kItemBolts:      s.boltEveryShot = !s.boltEveryShot; break;
+    case kItemBeltDown:   s.beltDown -= 2 * d; break;
+    case kItemHints:      s.hints = !s.hints; break;
+    case kItemVrTag:      s.vrTag = !s.vrTag; break;
     default: break;
     }
     Clamp(s);
@@ -423,6 +481,12 @@ inline std::string ValueText(const Settings & s, int item, int currentRate) {
     case kItemSnapTurn:   if (0 == s.snapTurn) return "Smooth"; snprintf(t, sizeof(t), "%d deg", s.snapTurn); return t;
     case kItemVibration:  return s.vibration ? "On" : "Off";
     case kItemHudSpread:  snprintf(t, sizeof(t), "%.0f%%", (double)s.hudSpread * 100.0); return t;
+    case kItemBelt:       return s.belt ? "Belt" : "Buttons";
+    case kItemHandReload: return s.handReload ? "By hand" : "Button";
+    case kItemBolts:      return s.boltEveryShot ? "Every shot" : "Reloads";
+    case kItemBeltDown:   snprintf(t, sizeof(t), "%d in", (int)((float)s.beltDown / 2.54f + 0.5f)); return t;
+    case kItemHints:      return s.hints ? "On" : "Off";
+    case kItemVrTag:      return s.vrTag ? "On" : "Off";
     default: return std::string();
     }
 }

@@ -1,5 +1,5 @@
 diff --git a/AfxHookSource2/CMakeLists.txt b/AfxHookSource2/CMakeLists.txt
-index 83a71421..ab59845a 100644
+index 83a71421..60f8eedd 100644
 --- a/AfxHookSource2/CMakeLists.txt
 +++ b/AfxHookSource2/CMakeLists.txt
 @@ -67,6 +67,28 @@ SET(AFXHOOKSOURCE2SNIPPETS_OUTPUTS ${AFXHOOKSOURCE2SNIPPETS_OUTPUTS} PARENT_SCOP
@@ -31,16 +31,19 @@ index 83a71421..ab59845a 100644
  #set_target_properties(
  #    ${PROJECT_NAME}
  #    PROPERTIES 
-@@ -267,6 +289,20 @@ target_sources(${PROJECT_NAME} PRIVATE
+@@ -267,6 +289,23 @@ target_sources(${PROJECT_NAME} PRIVATE
  
  	MirvTime.cpp
  	MirvTime.h
 +	MirvVr.cpp
 +	MirvVr.h
++	MirvVrBody.h
 +	MirvVrGame.cpp
 +	MirvVrGame.h
 +	MirvVrMath.h
 +	MirvVrPlay.h
++	MirvVrProps.cpp
++	MirvVrProps.h
 +	MirvVrSettings.h
 +	MirvVrText.cpp
 +	MirvVrText.h

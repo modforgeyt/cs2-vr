@@ -17,6 +17,16 @@ struct AfxVrGameFacts {
     int shotsFired = 0;
     int clip = -1;            // -1: no magazine, or not known
     char weapon[40] = "";     // "weapon_ak47"
+    int item = 0;             // CS2's item definition index, which tells the M4s apart
+    unsigned weaponId = 0;    // this very gun
+    int reserve = -1;         // rounds not in it; -1: not known
+    bool reloading = false, reloadingKnown = false;
+
+    // Everything carried, by item definition index.
+    static const int kMostCarried = 16;
+    int carried[kMostCarried] = {};
+    int carriedCount = 0;
+    char name[64] = "";       // the player's own
 };
 
 // Called once by SchemaSystem.cpp while the game's own list of field positions is there.

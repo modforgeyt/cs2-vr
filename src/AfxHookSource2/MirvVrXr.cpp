@@ -7,6 +7,8 @@
 #include "MirvVrSettings.h"
 #include "MirvVrGame.h"
 #include "MirvVrText.h"
+#include "MirvVrBody.h"
+#include "MirvVrProps.h"
 #include "MirvVrXrInternal.h"
 #include "MirvTime.h"
 
@@ -58,7 +60,7 @@ bool g_SessionRunning = false;
 // 0 and 1 are the eyes. 2 is the panel: the main pass's image, which still has the HUD and
 // the demo menu composited into it, carried as a flat quad in space rather than smeared
 // across both eyes at screen depth. See MirvVrXr_RenderThread_SubmitPanel.
-const int kSwapchainCount = 6;
+const int kSwapchainCount = 7;
 const int kPanelSwapchain = 2;
 // Eight pixels of solid white, for the pointer dot. Tiny and its own swapchain, because
 // pointing a quad at a corner of the sheet would draw whatever menu pixel happened to be
@@ -70,6 +72,8 @@ const uint32_t kCursorTexels = 32;
 const int kMenuSwapchain = 4;
 const int kFpsSwapchain = 5;
 const int kFpsWidth = 512, kFpsHeight = 48;
+const int kHintSwapchain = 6;                // a few words over the gun or the belt
+const int kHintWidth = 640, kHintHeight = 72;
 
 // Enough for the HUD groups the sheet is cut into, with room to add one.
 const int kMaxPanelQuads = 12;
@@ -163,6 +167,11 @@ struct FrameRecord {
     XrPosef menuPose = {};
     CursorSnapshot menuCursor;
     bool showFps = false;
+
+    // The belt, what is in the left hand, and the words that go with them.
+    MirvVrProps::Scene scene;
+    bool hint = false;
+    XrPosef hintPose = {};
 };
 const int kFrameRing = 8;
 FrameRecord g_FrameRing[kFrameRing];
@@ -826,6 +835,7 @@ void WalkFromStick(float x, float y) {
 }
 
 XrCompositionLayerProjectionView g_ProjViews[2] = {};
+XrFovf g_WholeFov[2] = {};
 
 // The sub-rectangle of each eye's image that the runtime's own frustum covers. See the
 // long note where it is computed.
@@ -1491,6 +1501,7 @@ ID3D11Texture2D * g_CursorWhite = nullptr;
 void ReleaseCursorTexture() {
     if (g_CursorWhite) { g_CursorWhite->Release(); g_CursorWhite = nullptr; }
     ReleaseCardTimer();
+    MirvVrProps::Release();
 }
 
 bool EnsureSwapchains(ID3D11Texture2D * pTexture) {
@@ -1587,6 +1598,7 @@ bool EnsureSwapchains(ID3D11Texture2D * pTexture) {
         if (kCursorSwapchain == eye) { info.width = info.height = kCursorTexels; }
         else if (kMenuSwapchain == eye) { info.width = AfxVrSettings::kMenuWidth; info.height = AfxVrSettings::kMenuHeight; }
         else if (kFpsSwapchain == eye) { info.width = kFpsWidth; info.height = kFpsHeight; }
+        else if (kHintSwapchain == eye) { info.width = kHintWidth; info.height = kHintHeight; }
         info.faceCount = 1;
         info.arraySize = 1;
         info.mipCount = 1;
@@ -1902,19 +1914,21 @@ void PrintControls() {
         "  left hand\n"
         "    stick            walk, the way you look\n"
         "    stick click      slow walk on / off  (currently %s)\n"
-        "    trigger          use: plant, defuse, open, pick a gun off the floor\n"
-        "    grip             crouch  (held)\n"
+        "    trigger          use: defuse, open, pick a gun off the floor\n"
+        "    grip             at the left hip: take a magazine. at the slide: pull it back.\n"
+        "                     anywhere else: crouch  (held)\n"
         "    A (X)            scoreboard  (held)\n"
         "    B (Y)            buy menu\n"
         "    trackpad (menu)  the VR menu.  held: Escape\n"
         "  right hand\n"
-        "    stick            left and right turn, up and down change weapon\n"
-        "    stick click      reload.  held: drop the weapon\n"
-        "    trigger          fire, throw\n"
-        "    grip             talk  (held)\n"
+        "    stick            left and right turn\n"
+        "    stick click      magazine out.  held: drop the weapon\n"
+        "    trigger          fire, throw, plant\n"
+        "    grip             at the belt: take that weapon. anywhere else: talk  (held)\n"
         "    A                jump\n"
         "    B                the other fire: scope, silencer, burst, short throw\n"
-        "    trackpad         up 1, right 2, down 3, left 4, middle 5\n"
+        "  With the belt turned off in the VR menu: stick up and down and the right\n"
+        "  trackpad change weapon. With the hand reload off: the stick click reloads.\n"
         "  aim               %s\n"
         "\n"
         "ON A SCREEN OR A MENU\n"
@@ -2024,6 +2038,18 @@ void LocateAim(XrTime displayTime) {
 
         g_AimPose[hand] = location.pose;
         g_AimValid[hand] = true;
+    }
+
+    for (int hand = 0; hand < 2; hand++) {
+        g_HandValid[hand] = false;
+        if (XR_NULL_HANDLE == g_GripSpace[hand]) continue;
+        XrSpaceLocation palm = { XR_TYPE_SPACE_LOCATION };
+        if (XR_FAILED(xrLocateSpace_(g_GripSpace[hand], g_Space, displayTime, &palm))) continue;
+        const XrSpaceLocationFlags needed =
+            XR_SPACE_LOCATION_POSITION_VALID_BIT | XR_SPACE_LOCATION_ORIENTATION_VALID_BIT;
+        if (needed != (palm.locationFlags & needed)) continue;
+        g_HandPose[hand] = palm.pose;
+        g_HandValid[hand] = true;
     }
 
     // The gun hand once more, a frame further on: the engine places the gun for the frame
@@ -2629,6 +2655,7 @@ void StickAim(float dt, int & sentX, int & sentY) {
 // Out of the game for whatever reason: nothing of ours may stay pressed or half done.
 void StopPlaying() {
     SetTalking(false);
+    StopBody();
     g_ScoreboardUp = false;
     g_HandsFree = false;
     StopHandAim();
@@ -2639,6 +2666,7 @@ void StopPlaying() {
 void ForgetOwnPictures() {
     g_MenuLayer.shown = 0;
     g_FpsLayer.shown = 0;
+    g_HintLayer.shown = 0;
 }
 
 // Fetch what the controllers are doing. Before the hands are located as well as before the
@@ -3162,6 +3190,11 @@ void PublishFrameRecord(const XrView * rendered) {
     record.menuPose = g_VrMenuPose;
     record.menuCursor = g_VrMenuCursor;
     record.showFps = g_Settings.showFps;
+    if (!record.scoped && !g_VrMenuOpen) {
+        record.scene = g_Scene;
+        record.hint = !g_HintText.empty();
+        record.hintPose = g_HintPose;
+    }
 
     if (rendered) {
         // Remember exactly what this frame is being rendered with, for the layer.
@@ -3891,6 +3924,7 @@ void MirvVrXr_EngineThread_Frame() {
                 if (kind < 0) kind = current;
                 if (kind == current && g_MatchConfigWanted) QueueCommand("exec cs2vr/match");
             }
+            TellTheServer(now.c_str());
         }
 
         if (next.mode != g_Mode.mode || next.sheet != g_Mode.sheet) {
@@ -4189,6 +4223,8 @@ void MirvVrXr_EngineThread_Frame() {
         if (playing) g_HudYaw.Step(hYaw, dt); else g_HudYaw.valid = false;
 
         EngineThread_PlaceGun(base, EffectiveFovDegrees(views[0].fov));
+        EngineThread_BuildBody(base, dt);
+        EngineThread_DrawHint();
         // The flat picture of the world is wasted work while the headset has its own two,
         // unless a scope is being looked through or the picture is the sheet itself.
         AfxVr_SetPass0Tiny(g_Settings.boost && playing && !g_Mode.sheet && !LookingThroughScope());
@@ -4823,10 +4859,10 @@ static void RenderThread_MenuFrame(ID3D11DeviceContext * pContext, ID3D11Texture
     XrCompositionLayerQuad cursor = {};
     bool haveCursor = haveSheet && BuildCursorQuad(pContext, cursor, frame);
 
-    XrCompositionLayerQuad own[3];
+    XrCompositionLayerQuad own[4];
     const int ownCount = haveSheet ? BuildOwnQuads(pContext, frame, own) : 0;
 
-    const XrCompositionLayerBaseHeader * layers[2 + 3];
+    const XrCompositionLayerBaseHeader * layers[2 + 4];
     int layerCount = 0;
     if (haveSheet) {
         layers[layerCount++] = (XrCompositionLayerBaseHeader*)&quad;
@@ -5110,6 +5146,9 @@ void MirvVrXr_RenderThread_SubmitEye(int eyeIndex, ID3D11DeviceContext * pContex
             g_ProjViews[eye].fov.angleRight = half;
             g_ProjViews[eye].fov.angleUp = vHalf;
             g_ProjViews[eye].fov.angleDown = -vHalf;
+            // The whole picture's, before any cutting down of what is claimed: what we draw
+            // into it has to fit what is there.
+            g_WholeFov[eye] = g_ProjViews[eye].fov;
 
             // Claiming a frustum only works on a runtime that reads the claim.
             //
@@ -5191,6 +5230,17 @@ void MirvVrXr_RenderThread_SubmitEye(int eyeIndex, ID3D11DeviceContext * pContex
             if (Check(xrWaitSwapchainImage_(g_Swapchain[eyeIndex], &wait), "xrWaitSwapchainImage")) {
                 CopyOrResolve(pContext, g_SwapchainImages[eyeIndex][imageIndex], pTexture, "eye");
                 g_EyesCopied++;
+                const int view = g_SwapEyes ? (1 - eyeIndex) : eyeIndex;
+                if (g_SubmittedFrame.valid && g_ProjViewsValid && g_SubmittedFrame.scene.count > 0) {
+                    MirvVrProps::Eye eye;
+                    const XrPosef & pose = g_ProjViews[view].pose;
+                    eye.at[0] = pose.position.x; eye.at[1] = pose.position.y; eye.at[2] = pose.position.z;
+                    eye.turn[0] = pose.orientation.x; eye.turn[1] = pose.orientation.y;
+                    eye.turn[2] = pose.orientation.z; eye.turn[3] = pose.orientation.w;
+                    eye.left = tanf(g_WholeFov[view].angleLeft); eye.right = tanf(g_WholeFov[view].angleRight);
+                    eye.up = tanf(g_WholeFov[view].angleUp); eye.down = tanf(g_WholeFov[view].angleDown);
+                    MirvVrProps::Draw(pContext, g_SwapchainImages[eyeIndex][imageIndex], (DXGI_FORMAT)g_SwapchainFormat, eye, g_SubmittedFrame.scene);
+                }
             }
             XrSwapchainImageReleaseInfo release = { XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO };
             xrReleaseSwapchainImage_(g_Swapchain[eyeIndex], &release);
@@ -5322,7 +5372,7 @@ void MirvVrXr_RenderThread_SubmitEye(int eyeIndex, ID3D11DeviceContext * pContex
         }
 
         // The world, the sheet or HUD groups, and the pointer or crosshair.
-        const XrCompositionLayerBaseHeader * layers[3 + kMaxPanelQuads + 3];
+        const XrCompositionLayerBaseHeader * layers[3 + kMaxPanelQuads + 4];
         int layerCount = 0;
 
         XrFrameEndInfo endInfo = { XR_TYPE_FRAME_END_INFO };
@@ -5341,7 +5391,7 @@ void MirvVrXr_RenderThread_SubmitEye(int eyeIndex, ID3D11DeviceContext * pContex
         XrCompositionLayerQuad cursor = {};
         bool haveCursor = haveWorld && haveSheet && BuildCursorQuad(pContext, cursor, g_SubmittedFrame);
 
-        XrCompositionLayerQuad own[3];
+        XrCompositionLayerQuad own[4];
         const int ownCount = haveWorld ? BuildOwnQuads(pContext, g_SubmittedFrame, own) : 0;
 
         if (haveWorld) layers[layerCount++] = (XrCompositionLayerBaseHeader*)&layer;

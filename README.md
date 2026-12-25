@@ -2,9 +2,9 @@
 
 Play Counter-Strike 2 on a Valve Index through SteamVR, against bots or on a private server.
 
-**This version has never been run in real CS2 or a headset.** It builds, its aiming and
-settings pass automatic tests, and the starter program was tried with a stand-in for the
-game. The rest is what the first test is for.
+**This version (0.2.0) has never been run in real CS2 or a headset by the people who made it.**
+It builds, and aiming, all 34 guns, the hand reload and the belt pass against a stand-in for
+the game. Real CS2 is what your test is for.
 
 ## What it does to your PC
 
@@ -27,17 +27,42 @@ game. The rest is what the first test is for.
 
 `cs2vr.exe check` looks for problems without starting the game.
 
+## Your body
+
+Everything hangs on you and is taken by hand. **Look down** or reach, and it shows up; a buzz
+and a name tell you that you are touching it. Squeeze the grip to take it.
+
+- **Right hand:** rifle at the front right, pistol on the right hip, Zeus behind it, knife at
+  the front left, bomb in the middle. Grenades hang in a row on your chest: decoy, HE, flash,
+  smoke, fire.
+- **Left hand:** ammo on the left hip.
+
+### Reloading
+
+1. Click the right stick to drop the old magazine, or squeeze it with your left hand and pull
+   it out.
+2. Squeeze your left hip to take a fresh one.
+3. Bring it to the gun. The place glows, and it goes in by itself.
+4. Squeeze the glowing handle, slide, bolt or pump and pull it back. Now the gun fires.
+
+Shotguns that take shells skip step 1: bring a shell to the gun, then pump. The revolver takes
+a loader, and the machine guns take a box.
+
+The gun does not fire until you have done all of it. CS2 still decides how long a reload takes
+and how much ammo you have, so your hands can be slower than the button but never faster. A gun
+you put away half loaded comes back half loaded.
+
 ## Controllers
 
 | | Left | Right |
 |---|---|---|
-| Stick | walk, the way you look | left / right turns, up / down changes weapon |
-| Stick click | slow walk on / off | reload; hold to drop the weapon |
-| Trigger | use: plant, defuse, pick up | fire, throw |
-| Grip squeeze | crouch | talk |
+| Stick | walk, the way you look | turn |
+| Stick click | slow walk on / off | old magazine out; hold to drop the gun |
+| Trigger | use: defuse, open, pick up | fire, throw, plant |
+| Grip squeeze | ammo and the slide; anywhere else, crouch | take from the belt; anywhere else, talk |
 | A | scoreboard while held | jump |
 | B | buy menu | second fire: scope, silencer, short throw |
-| Trackpad press | VR menu; hold for Escape | up 1, right 2, down 3, left 4, middle 5 |
+| Trackpad press | VR menu; hold for Escape | |
 
 On a CS2 screen, point with the right hand and pull the trigger. While you have no team,
 left A joins T and left B joins CT.
@@ -45,34 +70,25 @@ left A joins T and left B joins CT.
 A grenade goes where you swing your hand as you let go of the trigger. Let go with the hand
 still, and it goes where you point.
 
-## Guns
+**VR menu, Belt page:** move the belt up or down, turn hand reloading or the belt off, or work
+bolts and pumps after every shot.
 
-Every gun uses the same trigger, so these all work the same way against the stand-in for
-CS2: pistols, revolver, SMGs, rifles, shotguns, machine guns, snipers, knife and Zeus. A
-pull is one press, holding keeps firing, B is the second fire, and the aim landed within
-0.02 degrees of the hand, scoped or not. **None of them has been fired in real CS2.**
-
-- The revolver fires after you hold the trigger for a moment. B fans it.
-- B on a sniper or a scoped rifle steps through its zoom levels.
-- Press trackpad down twice to get from the knife to the Zeus.
-- Very close up, trust the crosshair and not the barrel: your hand is beside your eye, and
-  CS2 fires from the eye. The two meet about 50 feet out.
-
-## First test
+## Test
 
 Start a bot match in Practice and stop at the first check that fails.
 
-1. CS2's picture reaches the headset, and both eyes agree: nothing doubled, tilted or the
-   wrong size. Turning your head turns the view.
-2. Left stick walks where you look, right stick turns, trackpad presses change weapon.
-3. The gun sits in your hand at the right size, and the crosshair follows it without shaking.
-4. Shoot a wall up close and one far away: Glock, MP9, AK-47, Nova, Negev, AWP scoped and
-   unscoped, knife, Zeus. Holes land on the crosshair, and firing never shakes your view.
-5. Hold the trigger, press B, reload, drop the gun and pick it up again.
+1. CS2's picture reaches the headset, and both eyes agree. Turning your head turns the view.
+2. Left stick walks where you look, right stick turns.
+3. The gun sits in your hand at the right size, and shots land on the crosshair, near and far.
+4. Look down: the belt is at your waist. Take the knife, the pistol, the rifle and a grenade.
+5. Reload a Glock and an AK-47 by hand, start to finish.
+6. The same with a Nova, an AWP, a Negev and the R8 revolver.
+7. Pull the trigger halfway through a reload: it must not fire.
+8. On your private server, ask a friend whether your name says [VR].
 
-Then close the game and send back `game\csgo\console.log`. It has the frame timing, and one
-line for each shot with how far the aim was from your hand. It can also hold player names and
-server addresses, so look it over first.
+Then close the game and send back `game\csgo\console.log`. It has the frame timing, a line for
+each shot and a line for each step of a reload. It can also hold player names and server
+addresses, so look it over first.
 
 ## Known limits
 
@@ -80,10 +96,19 @@ server addresses, so look it over first.
 - 80 fps is a target. Nobody has measured it yet.
 - Spread is off in bot matches the starter program sets up (`weapon_accuracy_nospread 1`),
   so shots go where the gun points. The gun still climbs.
-- Reloading is a button and an animation, not something you do with your hands.
+- CS2 plays its own reload animation on the gun, with its own left hand, while you do yours.
+  Its magazine and slide cannot be moved by yours, so the glowing shapes stand for them.
+- After the first shell, CS2 keeps feeding shells by itself until you pump and fire.
+- The belt and the magazines are simple shapes, always drawn in front of the game's picture.
+- The gun hand is the right one. There is no left-handed layout yet.
+- [VR] by your name is a request to the server. A real server may ignore it.
+- Players on a normal screen see CS2's own body and reload, not your real arms.
+- The revolver fires after you hold the trigger for a moment. B fans it.
+- Very close up, trust the crosshair and not the barrel: CS2 fires from your eye, and your hand
+  is beside it. The two meet about 50 feet out.
 - Through a scope you see a flat, enlarged picture in front of you.
 - The VR menu, the scope, thrown grenades and joining a server from inside VR are in this
-  version but untested, and are not part of the first test.
+  version but untested.
 
 ## If something goes wrong
 

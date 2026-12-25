@@ -192,6 +192,8 @@ void EngineThread_PlaceGun(const XrPosef & head, float eyeFov) {
                  eyeFov, AspectOfImage());
 }
 
+#include "MirvVrXrBody.inl"
+
 // --- the buttons ----------------------------------------------------------------------
 
 AfxVrPlay::TapOrHold g_ReloadOrDrop;
@@ -213,7 +215,7 @@ bool g_HandsFree = false;
 
 // Trigger and B: fire, the other fire, and - with a grenade in the hand - the throw.
 void FireButtons() {
-    const bool fire = GetPressed(g_SeekForwardAction);     // right trigger
+    const bool fire = TriggerAllowed(GetPressed(g_SeekForwardAction));     // right trigger
     const bool alt = GetPressed(g_SlowMoAction);           // B
     const double now = NowSeconds();
     const bool grenade = g_Facts.valid && AfxVrPlay::IsGrenade(g_Facts.weapon);
@@ -271,7 +273,7 @@ void FeelTheGame() {
         if (was.valid && was.alive) {
             const bool shot = g_Facts.shotsFired > was.shotsFired
                 || (g_Facts.clip >= 0 && was.clip >= 0 && g_Facts.clip == was.clip - 1 && 0 == strcmp(g_Facts.weapon, was.weapon));
-            if (shot) { LogShot(); g_LastKickAt = NowSeconds(); Buzz(1, 0.8f, 35.0f); }
+            if (shot) { g_ShotNow = true; LogShot(); g_LastKickAt = NowSeconds(); Buzz(1, 0.8f, 35.0f); }
             if (g_Facts.health < was.health) {
                 float hurt = 0.3f + (float)(was.health - g_Facts.health) / 60.0f;
                 if (hurt > 1.0f) hurt = 1.0f;
@@ -289,13 +291,17 @@ void FeelTheGame() {
 // through ReleaseHeldKeys and ReleaseGameButtons.
 //
 //                left hand                          right hand
-//   stick        walk                               turn; up and down change weapon
-//   stick click  slow walk on and off               reload; held, drop the weapon
-//   trigger      use: plant, defuse, pick up        fire
-//   grip         crouch                             talk
+//   stick        walk                               turn
+//   stick click  slow walk on and off               magazine out; held, drop the weapon
+//   trigger      use: defuse, open, pick up         fire, throw, plant
+//   grip         take ammo, pull the slide;         take a weapon off the belt;
+//                anywhere else, crouch              anywhere else, talk
 //   A            scoreboard, while held             jump
 //   B            buy menu                           the other fire: scope, silencer, burst
-//   trackpad     VR menu; held, Escape              up 1, right 2, down 3, left 4, middle 5
+//   trackpad     VR menu; held, Escape              -
+//
+// With the belt or the hand reload turned off in the VR menu, the right stick's up and down
+// and the right trackpad change weapon, and the stick's click reloads.
 void PlayingInput(float dt) {
     float x = 0.0f, y = 0.0f;
 
@@ -324,25 +330,28 @@ void PlayingInput(float dt) {
         }
         // Up is the weapon before, down the one after, as on a mouse wheel.
         int flick = g_WeaponFlick.Step(y, x);
-        if (flick) QueueMouseWheel(flick);
+        if (flick && !BeltWorks()) QueueMouseWheel(flick);
     }
 
     if (sentX || sentY) QueueMouseMove(sentX, sentY);
 
-    SetHeldKey(kHeldCrouch, GetPressed(g_FreeLookAction));   // left grip
-    if (!GetPressed(g_SeekBackAction) && !GetPressed(g_SeekForwardAction) && !GetPressed(g_SlowMoAction)) g_HandsFree = true;
-    SetHeldKey(kHeldUse,    g_HandsFree && GetPressed(g_SeekBackAction));   // left trigger
-    SetHeldKey(kHeldJump,   GetPressed(g_PauseAction));      // right A
-    SetTalking(GetPressed(g_ModeAction));                    // right grip
-
-    if (g_HandsFree) FireButtons();
-
-    const double now = NowSeconds();
-    switch (g_ReloadOrDrop.Step(GetPressed(g_RecenterAction), now, 0.7)) {
-    case 1: QueueKeyTap('R'); break;
+    // The right stick, clicked: the magazine out, or held, the weapon dropped.
+    bool eject = false;
+    switch (g_ReloadOrDrop.Step(GetPressed(g_RecenterAction), NowSeconds(), 0.7)) {
+    case 1: eject = true; break;
     case 2: QueueKeyTap('G'); Buzz(1, 0.5f, 40.0f); break;
     default: break;
     }
+    HandsOnBody(dt, eject);
+
+    // A grip that took something is not also a crouch or a word on the radio.
+    SetHeldKey(kHeldCrouch, !g_LeftTaken && GetPressed(g_FreeLookAction));   // left grip
+    if (!GetPressed(g_SeekBackAction) && !GetPressed(g_SeekForwardAction) && !GetPressed(g_SlowMoAction)) g_HandsFree = true;
+    SetHeldKey(kHeldUse,    g_HandsFree && GetPressed(g_SeekBackAction));   // left trigger
+    SetHeldKey(kHeldJump,   GetPressed(g_PauseAction));      // right A
+    SetTalking(!g_RightTaken && GetPressed(g_ModeAction));   // right grip
+
+    if (g_HandsFree) FireButtons();
 
     bool walkPress = GetPressed(g_ResetAction);              // left stick click
     if (walkPress && !g_PrevWalkToggle) SetHeldKey(kHeldWalk, !g_HeldKey[kHeldWalk]);
@@ -361,7 +370,7 @@ void PlayingInput(float dt) {
     g_PrevBuy = buy;
 
     const bool pad = g_SoftPad[1].down;
-    if (pad && !g_PrevPad && GetPadOf(1, x, y)) {
+    if (pad && !g_PrevPad && !BeltWorks() && GetPadOf(1, x, y)) {
         static const unsigned short slots[5] = { '5', '1', '2', '3', '4' };
         QueueKeyTap(slots[AfxVrPlay::PadZone(x, y)]);
         Buzz(1, 0.3f, 15.0f);

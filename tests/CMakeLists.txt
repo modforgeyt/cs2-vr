@@ -54,3 +54,14 @@ else()
 endif()
 
 add_test(NAME play COMMAND test-play)
+
+# The belt, and reloading by hand.
+add_executable(test-body test-body.cpp)
+
+if(MSVC)
+    target_compile_options(test-body PRIVATE /W4)
+else()
+    target_compile_options(test-body PRIVATE -Wall -Wextra)
+endif()
+
+add_test(NAME body COMMAND test-body)

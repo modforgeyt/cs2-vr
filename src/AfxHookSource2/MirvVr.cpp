@@ -5,6 +5,7 @@
 #include "MirvVrVersion.h"
 
 #include "WrpConsole.h"
+#include "addresses.h"
 
 #include "../shared/AfxConsole.h"
 
@@ -18,23 +19,21 @@
 // executable, which is the only way to learn the build number from in here.
 #include <windows.h>
 
-// Field offsets into the view struct the trampoline receives, which is CViewRender+0x10
-// for CS2 build 2000908. These move on game updates - see docs/05-view-setup-point.md.
+// Field offsets into the view struct the trampoline receives (CViewSetup).
 //
-// When they do move, nothing fails to load and nothing complains: the hook writes floats
-// into whatever now lives at those addresses. Everything below the offsets exists to make
-// that loud instead of silent - the build number is compared against the one they were
-// measured on, and every write is gated on the values reading back like a camera.
-#define AFXVR_OFS_FOV     0x498
-// The float immediately after the view fov is the weapon model's own. The gun is drawn
-// with its own frustum, so leaving this at the game's ~68 while the view renders at 108
-// projects the weapon about twice oversized, at the wrong stereo depth, and it swims
-// against the world whenever the head turns.
-#define AFXVR_OFS_WEAPONFOV 0x49c
-#define AFXVR_OFS_ORIGIN  0x4a0
-#define AFXVR_OFS_ANGLES  0x4b8
+// They come from HLAE's own address table, so this file and HLAE cannot disagree about where
+// the camera is, and moving to a newer HLAE after a game update moves these with it. The
+// weapon model's field of view is the float after the view's, as in Source's CViewSetup.
+//
+// When the layout does move, nothing fails to load and nothing complains: the hook would
+// write floats into whatever now lives there. Everything below exists to make that loud -
+// the build number is compared, and every write is gated on the values reading like a camera.
+#define AFXVR_OFS_FOV       AFXADDR_GET(cs2_client_CViewSetup_m_flFov_offset)
+#define AFXVR_OFS_WEAPONFOV (AFXADDR_GET(cs2_client_CViewSetup_m_flFov_offset) + 4)
+#define AFXVR_OFS_ORIGIN    AFXADDR_GET(cs2_client_CViewSetup_m_vecOrigin_offset)
+#define AFXVR_OFS_ANGLES    AFXADDR_GET(cs2_client_CViewSetup_m_angView_offset)
 
-// The CS2 ClientVersion the offsets above were measured against is AFXVR_TESTED_CLIENT_VERSION,
+// The CS2 ClientVersion the offsets above are believed to fit is AFXVR_TESTED_CLIENT_VERSION,
 // in MirvVrVersion.h, next to this project's own version. They are two halves of one fact -
 // which build of the hook was made for which build of the game - and a release names both.
 
@@ -288,11 +287,11 @@ void CheckGameBuildOnce() {
 
     g_GameBuildMatches = (0 == strcmp(g_GameClientVersion, AFXVR_TESTED_CLIENT_VERSION));
     if (g_GameBuildMatches) {
-        advancedfx::Message("AFXVR: CS2 build %s, the one the view offsets were measured on.\n",
+        advancedfx::Message("AFXVR: CS2 build %s, the one this version was made for.\n",
             g_GameClientVersion);
     } else {
         advancedfx::Warning(
-            "AFXVR: CS2 build %s, but the view field offsets were measured on %s.\n"
+            "AFXVR: CS2 build %s, but this version was made for %s.\n"
             "AFXVR: They may have moved. If the camera behaves oddly or the game crashes on\n"
             "AFXVR: entering VR, that is the first thing to suspect: this release is for one\n"
             "AFXVR: game build. mirv_vr_selftest reports what is read back. A newer release,\n"

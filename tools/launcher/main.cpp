@@ -36,7 +36,7 @@
 #define CS2VR_VERSION "0.0.0-dev"
 #endif
 #ifndef CS2VR_CS2_BUILD
-#define CS2VR_CS2_BUILD "2000908"
+#define CS2VR_CS2_BUILD "2000955"
 #endif
 
 static_assert(sizeof(void *) == 8, "cs2vr must be built for x64: it writes pointers into a 64-bit game.");

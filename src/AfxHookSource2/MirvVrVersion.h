@@ -21,13 +21,12 @@
 #define AFXVR_VERSION "0.0.0-dev"
 #endif
 
-// The CS2 ClientVersion the view field offsets in MirvVr.cpp were measured against.
-//
-// This lives here rather than beside the offsets because it is half of what a release
-// promises - a zip is for one game build - and the workflow that assembles the zip puts
-// it in the file name. Two copies of that number would eventually disagree.
+// The CS2 ClientVersion this version was made for: 1.42.0.2, 16 December 2026, which is
+// what was current when HLAE 2.194.0 (22 December) was released. The camera offsets are
+// HLAE's. Nobody has run this against the game yet, so it is an expectation and not a
+// measurement; the hook's own plausibility checks are what decide at run time.
 #ifndef AFXVR_TESTED_CLIENT_VERSION
-#define AFXVR_TESTED_CLIENT_VERSION "2000908"
+#define AFXVR_TESTED_CLIENT_VERSION "2000955"
 #endif
 
 // Where somebody reading a warning in console.log can go. Messages used to name files

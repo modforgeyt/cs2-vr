@@ -1,0 +1,187 @@
+name: Build
+
+# Builds the hook and the launcher on GitHub's Windows machine and keeps the finished zip as
+# a private workflow artifact. It publishes nothing.
+#
+# Nothing Valve owns is fetched. Every input is pinned: advancedfx by commit, the OpenXR
+# loader by SHA-256.
+
+on:
+  pull_request:
+    paths: ['src/**', 'tests/**', 'docs/patches/**', 'scripts/**', 'tools/**', 'README.md', '.github/workflows/build.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # HLAE 2.194.0, 22 December 2026.
+  ADVANCEDFX_SHA: 19df0e0ebc8218d3e7f5ce216a506781eec8c557
+  OPENXR_VERSION: 1.1.63
+  OPENXR_SHA256: 4e5a50a8807ef66f25180ff224e7d8150b594aa8ee4b07590f9ade55a8e98703
+
+jobs:
+  tests:
+    name: Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Unit tests
+        run: |
+          cmake -S tests -B build/tests -DCMAKE_BUILD_TYPE=Release
+          cmake --build build/tests
+          ctest --test-dir build/tests --output-on-failure
+      - name: Key bindings are unambiguous
+        shell: pwsh
+        run: ./scripts/check-cfg.ps1
+
+  build:
+    name: Windows build
+    needs: [tests]
+    runs-on: windows-2022
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: mod
+
+      - uses: actions/checkout@v4
+        with:
+          repository: advancedfx/advancedfx
+          ref: ${{ env.ADVANCEDFX_SHA }}
+          path: advancedfx
+
+      - name: Fetch the submodules this target needs
+        working-directory: advancedfx
+        run: |
+          git submodule update --init --depth 1 --recursive
+          if ($LASTEXITCODE) { throw 'submodules' }
+
+      - name: Copy in our sources and apply the patches
+        working-directory: advancedfx
+        run: |
+          Copy-Item ../mod/src/AfxHookSource2/* AfxHookSource2/ -Force
+          foreach ($p in Get-ChildItem ../mod/docs/patches/*.patch | Sort-Object Name) {
+            git apply --verbose $p.FullName
+            if ($LASTEXITCODE) { throw "$($p.Name) does not apply" }
+          }
+
+      - name: Fetch the OpenXR loader
+        run: |
+          New-Item -ItemType Directory -Force openxr | Out-Null
+          Invoke-WebRequest "https://github.com/KhronosGroup/OpenXR-SDK/releases/download/release-$env:OPENXR_VERSION/OpenXR.Loader.$env:OPENXR_VERSION.nupkg" -OutFile openxr/openxr.zip
+          $got = (Get-FileHash openxr/openxr.zip -Algorithm SHA256).Hash.ToLower()
+          if ($got -ne $env:OPENXR_SHA256) { throw "OpenXR loader hash is $got" }
+          Expand-Archive openxr/openxr.zip -DestinationPath openxr/pkg
+
+      - name: .NET Framework 4.6.2 targeting pack
+        run: |
+          $ref = "${env:ProgramFiles(x86)}\Reference Assemblies\Microsoft\Framework\.NETFramework\v4.6.2"
+          if (-not (Test-Path $ref)) { choco install netfx-4.6.2-devpack -y --no-progress }
+          if (-not (Test-Path $ref)) { throw 'targeting pack missing' }
+
+      - name: Rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup target add x86_64-pc-windows-msvc
+
+      # The dependencies are most of the build time and never change while the pin above
+      # does not.
+      - uses: actions/cache@v4
+        with:
+          path: |
+            advancedfx/build/x64-release
+            ~/.cargo/registry
+          key: afx-${{ env.ADVANCEDFX_SHA }}-${{ github.run_id }}
+          restore-keys: afx-${{ env.ADVANCEDFX_SHA }}-
+
+      - name: Configure
+        working-directory: advancedfx
+        run: |
+          cmake --preset x64-release "-DAFXVR_OPENXR_DIR=$env:GITHUB_WORKSPACE/openxr/pkg" "-DAFXVR_VERSION=$(Get-Content ../mod/VERSION)"
+          if ($LASTEXITCODE) { throw 'configure' }
+
+      - name: Build the hook
+        working-directory: advancedfx
+        run: |
+          cmake --build --preset x64-release --target shaderbuilder
+          if ($LASTEXITCODE) { throw 'shaderbuilder' }
+          $env:Path = "$env:GITHUB_WORKSPACE\advancedfx\build\x64-release\ShaderBuilder;$env:Path"
+          cmake --build --preset x64-release --target AfxHookSource2
+          if ($LASTEXITCODE) { throw 'hook' }
+
+      - name: Build and try the launcher
+        working-directory: mod
+        run: |
+          cmake -S tools/launcher -B build/launcher -A x64 "-DCS2VR_VERSION=$(Get-Content VERSION)"
+          cmake --build build/launcher --config Release
+          if ($LASTEXITCODE) { throw 'launcher' }
+          & build/launcher/Release/cs2vr.exe --help
+          if ($LASTEXITCODE) { throw 'cs2vr --help' }
+          cmake -S tests -B build/tests -A x64
+          cmake --build build/tests --config Release
+          ctest --test-dir build/tests -C Release --output-on-failure
+          if ($LASTEXITCODE) { throw 'tests' }
+
+      # The layout is forced: the hook finds its shaders one directory up from its own DLL
+      # and finds itself by the exact name AfxHookSource2.dll.
+      - name: Stage
+        run: |
+          $stage = 'stage/hook'
+          New-Item -ItemType Directory -Force "$stage/x64", "$stage/resources/shaders" | Out-Null
+          Copy-Item advancedfx/build/x64-release/AfxHookSource2/Release/AfxHookSource2.dll "$stage/x64/"
+          foreach ($n in 'OpenEXR-3_3','OpenEXRCore-3_3','Iex-3_3','IlmThread-3_3','Imath-3_1') {
+            Copy-Item "advancedfx/build/x64-release/bin/Release/$n.dll" "$stage/x64/"
+          }
+          Copy-Item openxr/pkg/native/x64/release/bin/openxr_loader.dll "$stage/x64/"
+          $redist = Get-ChildItem 'C:\Program Files*\Microsoft Visual Studio\2022\*\VC\Redist\MSVC\*\x64\Microsoft.VC143.CRT' -Directory |
+                    Sort-Object FullName | Select-Object -Last 1
+          if (-not $redist) { throw 'VC143 redist not found' }
+          foreach ($n in 'MSVCP140.dll','VCRUNTIME140.dll','VCRUNTIME140_1.dll') { Copy-Item (Join-Path $redist.FullName $n) "$stage/x64/" }
+          foreach ($n in 'afx_line_vs_5_0','afx_line_ps_5_0','afx_drawtexture_vs_5_0','afx_drawtexture_ps_5_0',
+                         'afx_depth_vs_5_0','afx_depth_ps_5_0','afx_scale_vs_5_0','afx_scale_ps_5_0') {
+            Copy-Item "advancedfx/shaders/build/$n.acs" "$stage/resources/shaders/"
+          }
+          Copy-Item advancedfx/resources/resources/hexfont.tga "$stage/resources/"
+          Copy-Item advancedfx/LICENSE "$stage/LICENSE-advancedfx.txt"
+          mod/scripts/stage-release.ps1 -HookTree stage/hook -Launcher mod/build/launcher/Release/cs2vr.exe -Version (Get-Content mod/VERSION) -Out "$env:GITHUB_WORKSPACE/out"
+
+      # What Windows will be asked to load, so a missing DLL is found here and not in a
+      # headset.
+      - name: Every DLL the hook needs is in the folder or in Windows
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath
+          $dumpbin = Get-ChildItem "$vs\VC\Tools\MSVC\*\bin\Hostx64\x64\dumpbin.exe" | Select-Object -Last 1
+          $have = (Get-ChildItem stage/hook/x64).Name
+          foreach ($f in Get-ChildItem stage/hook/x64/*.dll) {
+            $deps = & $dumpbin.FullName /nologo /dependents $f.FullName | Where-Object { $_ -match '^\s+\S+\.dll$' } | ForEach-Object { $_.Trim() }
+            foreach ($d in $deps) {
+              if ($have -notcontains $d -and $d -notlike 'api-ms-*' -and -not (Test-Path "C:\Windows\System32\$d")) { throw "$($f.Name) needs $d" }
+            }
+          }
+          # And the launcher's own check of the DLL-loading step, on this Windows.
+          $folder = (Get-ChildItem out -Directory | Select-Object -First 1).FullName
+          & "$folder\cs2vr.exe" selftest
+          if ($LASTEXITCODE) { throw 'selftest' }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cs2vr
+          path: |
+            out/*.zip
+            out/*.sha256
+          retention-days: 30
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: symbols
+          path: advancedfx/build/x64-release/AfxHookSource2/Release/AfxHookSource2.pdb
+          retention-days: 30

@@ -1,8 +1,8 @@
 diff --git a/AfxHookSource2/CMakeLists.txt b/AfxHookSource2/CMakeLists.txt
-index 1d66528..551bd69 100644
+index 83a71421..53e8c804 100644
 --- a/AfxHookSource2/CMakeLists.txt
 +++ b/AfxHookSource2/CMakeLists.txt
-@@ -59,6 +59,28 @@ SET(AFXHOOKSOURCE2SNIPPETS_OUTPUTS ${AFXHOOKSOURCE2SNIPPETS_OUTPUTS} PARENT_SCOP
+@@ -67,6 +67,28 @@ SET(AFXHOOKSOURCE2SNIPPETS_OUTPUTS ${AFXHOOKSOURCE2SNIPPETS_OUTPUTS} PARENT_SCOP
  
  add_definitions(-DGAME_CS2)
  
@@ -31,7 +31,7 @@ index 1d66528..551bd69 100644
  #set_target_properties(
  #    ${PROJECT_NAME}
  #    PROPERTIES 
-@@ -248,6 +270,14 @@ target_sources(${PROJECT_NAME} PRIVATE
+@@ -267,6 +289,14 @@ target_sources(${PROJECT_NAME} PRIVATE
  
  	MirvTime.cpp
  	MirvTime.h
@@ -47,7 +47,7 @@ index 1d66528..551bd69 100644
      ReplaceName.cpp
      ReplaceName.h
 diff --git a/AfxHookSource2/RenderServiceHooks.cpp b/AfxHookSource2/RenderServiceHooks.cpp
-index cea3626..ad2a751 100644
+index 05682a16..b82f2345 100644
 --- a/AfxHookSource2/RenderServiceHooks.cpp
 +++ b/AfxHookSource2/RenderServiceHooks.cpp
 @@ -5,8 +5,10 @@
@@ -61,28 +61,28 @@ index cea3626..ad2a751 100644
  
  #include <stdint.h>
  
-@@ -57,7 +59,9 @@ void __fastcall My_Engine2_RenderService_OnClientOutput(void * pUnk0, void * pUn
+@@ -65,7 +67,9 @@ void __fastcall My_Engine2_RenderService_OnClientOutput(void * pUnk0, void * pUn
  
      RenderSystemDX11_EngineThread_BeforeRender();
  
 +    if(g_AfxVrFrameIndex < g_AfxVrLogUntilFrame) advancedfx::Message("AFXVR: frame=%i pass=%i OnClientOutput enter\n", g_AfxVrFrameIndex, g_AfxVrPassIndex);
      g_Engine2_RenderService_OnClientOutput(pUnk0,pUnk1);
 +    if(g_AfxVrFrameIndex < g_AfxVrLogUntilFrame) advancedfx::Message("AFXVR: frame=%i pass=%i OnClientOutput leave\n", g_AfxVrFrameIndex, g_AfxVrPassIndex);
+     g_bHad_ClientOutput = true;
  
-     if(RenderSystemDX11_EngineThread_HasNextRenderPass()) {
+     bool bFirstExtraPass = true;
+@@ -82,7 +86,9 @@ void __fastcall My_Engine2_RenderService_OnClientOutput(void * pUnk0, void * pUn
  
-@@ -96,7 +100,9 @@ void __fastcall My_Engine2_RenderService_OnClientOutput(void * pUnk0, void * pUn
-             if(bHooksAvailable) {
-                 RenderSystemDX11_EngineThread_BeforeRender();
+         RenderSystemDX11_EngineThread_BeforeRender();
  
-+                if(g_AfxVrFrameIndex < g_AfxVrLogUntilFrame) advancedfx::Message("AFXVR: frame=%i pass=%i OnClientOutput enter\n", g_AfxVrFrameIndex, g_AfxVrPassIndex);
-                 g_Engine2_RenderService_OnClientOutput(pUnk0,pUnk1);
-+                if(g_AfxVrFrameIndex < g_AfxVrLogUntilFrame) advancedfx::Message("AFXVR: frame=%i pass=%i OnClientOutput leave\n", g_AfxVrFrameIndex, g_AfxVrPassIndex);
-             }
-         }
++        if(g_AfxVrFrameIndex < g_AfxVrLogUntilFrame) advancedfx::Message("AFXVR: frame=%i pass=%i OnClientOutput enter\n", g_AfxVrFrameIndex, g_AfxVrPassIndex);
+         g_Engine2_RenderService_OnClientOutput(pUnk0,pUnk1);
++        if(g_AfxVrFrameIndex < g_AfxVrLogUntilFrame) advancedfx::Message("AFXVR: frame=%i pass=%i OnClientOutput leave\n", g_AfxVrFrameIndex, g_AfxVrPassIndex);
+         g_bHad_ClientOutput = true;
      }
+ }
 diff --git a/AfxHookSource2/RenderSystemDX11Hooks.cpp b/AfxHookSource2/RenderSystemDX11Hooks.cpp
-index 73b7c00..9c75388 100644
+index ddfd2529..c2259ad3 100644
 --- a/AfxHookSource2/RenderSystemDX11Hooks.cpp
 +++ b/AfxHookSource2/RenderSystemDX11Hooks.cpp
 @@ -8,6 +8,8 @@
@@ -91,10 +91,10 @@ index 73b7c00..9c75388 100644
  #include "MirvFix.h"
 +#include "MirvVr.h"
 +#include "MirvVrXr.h"
- 
- #include "RenderCommands.h"
- #include "StreamSettings.h"
-@@ -60,6 +62,11 @@ extern void ExecuteClientCmd(const char * value);
+ #include "MirvColors.h"
+ #include "ClientRenderScopeOverlay.h"
+ #include "MirvTime.h"
+@@ -68,6 +70,11 @@ extern void ScenePicker_Console(advancedfx::ICommandArgs* args);
  
  int g_iRenderContextDebug = 0;
  
@@ -106,7 +106,22 @@ index 73b7c00..9c75388 100644
  CRenderCommands g_RenderCommands;
  
  bool g_bEnableReShade = true;
-@@ -1913,6 +1920,15 @@ public:
+@@ -2522,6 +2529,14 @@ public:
+                     if (pRenderTargetViews[0]) {
+                         if(g_BeforeUiRT) g_BeforeUiRT->Release();
+                         g_BeforeUiRT = pRenderTargetViews[0];
++
++                        // cs2-vr-spectator: the normal capture point is the draw that runs
++                        // CS2's own post processing shader, found by the shader's debug
++                        // name. If that name ever changes, both eyes would be black with
++                        // nothing in the log. This is the last moment before the HUD, so
++                        // anything still queued is served here instead. OnBeforeUi does
++                        // nothing when the queues are already empty.
++                        OnBeforeUi(pDeviceContext);
+                     }
+             }
+         }
+@@ -2590,6 +2605,15 @@ public:
                  if (pRenderTargetViews[0]) pRenderTargetViews[0]->Release();
              }
  
@@ -122,53 +137,25 @@ index 73b7c00..9c75388 100644
              ID3D11RenderTargetView* pRenderTargetViews[1] = {nullptr};
              pDeviceContext->OMGetRenderTargets(1, &pRenderTargetViews[0], nullptr);
              if (pRenderTargetViews[0]) {
-@@ -2188,6 +2204,21 @@ void Before_Present() {
- 
-     if(auto pRenderPassCommands = g_RenderCommands.RenderThread_GetCommands())
-     {
-+        // cs2-vr-spectator: the point after the UI has been composited. Note it reads
-+        // through g_BeforeUiRT, the render target captured at the BeforeUi point, so the
-+        // contents by now include whatever the UI drew into it.
-+        //
-+        // Do not read anything into the queue being non-empty here: HLAE queues its own
-+        // work on it too. Which point an eye was actually captured at is reported by the
-+        // capture itself, below.
-+        if (g_AfxVrFrameIndex < g_AfxVrLogUntilFrame) {
-+            advancedfx::Message("AFXVR: frame=%i pass=%i BeforePresent (render thread) queue=%s beforeUiRT=%s swapChain=%s ctx=%s\n",
-+                g_AfxVrFrameIndex, g_AfxVrPassIndex,
-+                pRenderPassCommands->BeforePresent.Empty() ? "empty" : "has work",
-+                g_BeforeUiRT ? "yes" : "NULL",
-+                g_pSwapChain ? "yes" : "NULL",
-+                g_RenderCommands.RenderThread_GetContext() ? "yes" : "NULL");
-+        }
-         if(!pRenderPassCommands->BeforePresent.Empty()) {
-             ID3D11Resource* pRenderTargetViewResource = nullptr;
-             if(g_BeforeUiRT) {
-@@ -2203,6 +2234,42 @@ void Before_Present() {
-                     pRenderTargetViewResource->Release();
+@@ -2935,6 +2959,36 @@ void Before_Present() {
+                     pSrcResource->Release();
                  }
              }
 +            // cs2-vr-spectator: no capture point, so use the swap chain itself.
 +            //
-+            // g_BeforeUiRT is only ever assigned by CAfxRenderCallbackBeforeUi, and that
-+            // is queued in exactly one place: when the scene system announces the view
-+            // "CSGOHud". At CS2's main menu the view is called CSGOMainMenu, the name
-+            // test fails, nothing is captured, and this callback could never be reached -
-+            // which is why a VR session started at the menu showed the runtime's loading
-+            // placeholder and hung the game.
++            // g_BeforeUiRT is only ever assigned when the scene system announces the view
++            // "CSGOHud". At CS2's main menu the view is called CSGOMainMenu, nothing is
++            // captured, and this callback could never be reached - which is why a VR session
++            // started at the menu showed the runtime's loading placeholder and hung the game.
 +            //
 +            // Buffer 0 is the finished frame: Before_Present runs immediately before the
 +            // real Present, and in D3D11 the back buffer is always index 0, flip model
-+            // included. It also covers loading screens and anything else with neither
-+            // view, so what the headset shows does not drop out between menu and map.
-+            else if(g_pSwapChain) {
-+                // OnBeforePresent silently DISCARDS the queue when it has no device
-+                // context, and at the menu it may never have been given one:
-+                // RenderThread_SetContext is called from New_ClearRenderTargetView when
-+                // g_iDraw reaches 0, which is part of the in-game draw detection. The
-+                // device's immediate context is the right one here - we are on the render
-+                // thread at Present and the callback only does a CopyResource - and the
-+                // in-game path overwrites it again on its next frame.
++            // included. It also covers loading screens and anything else with neither view.
++            else if(g_pSwapChain && MirvVrXr_IsRunning()) {
++                // OnBeforePresent silently DISCARDS the queue when it has no device context,
++                // and at the menu it may never have been given one: that happens in the
++                // in-game draw detection. The device's immediate context is the right one -
++                // this is the render thread, at Present, and the callback only copies.
 +                if(!g_RenderCommands.RenderThread_GetContext() && g_pDevice) {
 +                    ID3D11DeviceContext * pImmediate = nullptr;
 +                    g_pDevice->GetImmediateContext(&pImmediate);
@@ -187,9 +174,9 @@ index 73b7c00..9c75388 100644
          }
      }
  }
-@@ -2986,6 +3053,13 @@ public:
+@@ -3732,6 +3786,13 @@ public:
      void EngineThread_Prepare() {
-         m_RecordingExtraPassesIterator = m_RecordingExtraPasses.begin();
+         m_ExtraPassesIterator = m_ExtraPasses.begin();
  
 +        // cs2-vr-spectator: VR is a second source of extra passes, independent of
 +        // recording. Without this the eyes would only render while mirv_streams is
@@ -198,15 +185,15 @@ index 73b7c00..9c75388 100644
 +        m_VrPassesDone = 0;
 +        m_VrPassesWanted = MirvVrXr_WantsPasses() ? 2 : 0;
 +
-         if (m_Recording) {
+         if (m_Recording || 0 != m_Preview.size()) {
              if (m_AutoForceFullReSmoke) {
                  if (!m_Restore_smoke_volume_lod_ratio_change) {
-@@ -3012,10 +3086,54 @@ public:
+@@ -3758,10 +3819,50 @@ public:
      }
  
      bool EngineThread_HasNextRenderPass() {
--        return m_RecordingExtraPassesIterator != m_RecordingExtraPasses.end();
-+        return m_RecordingExtraPassesIterator != m_RecordingExtraPasses.end()
+-        return m_ExtraPassesIterator != m_ExtraPasses.end();
++        return m_ExtraPassesIterator != m_ExtraPasses.end()
 +            || m_VrPassesDone < m_VrPassesWanted;
      }
  
@@ -217,24 +204,21 @@ index 73b7c00..9c75388 100644
 +        }
 +        AfxVr_OnBeginRenderPass(g_AfxVrPassIndex);
 +
-+        // cs2-vr-spectator: passes 1 and 2 are the eyes. Their finished back buffer
-+        // arrives at BeforePresent, on the render thread, which is where it is copied
-+        // into the OpenXR swapchain.
++        // cs2-vr-spectator: passes 1 and 2 are the eyes.
 +        //
-+        // The count is advanced HERE rather than in EndNextRenderPass, which is what the
-+        // recording path does. Advancing at the end means HasNextRenderPass is still true
-+        // when the last eye has been begun but not yet ended, so the loop starts one more
-+        // pass that renders the whole scene and throws it away - a quarter of the frame's
-+        // work. The final pass is still ended properly, by the scene system hook.
++        // The count is advanced HERE rather than in EndNextRenderPass. Advancing at the end
++        // means HasNextRenderPass is still true when the last eye has been begun but not yet
++        // ended, so the loop starts one more pass that renders the whole scene and throws it
++        // away.
 +        if (m_VrPassesDone < m_VrPassesWanted) {
 +            int eyeIndex = m_VrPassesDone;
 +            m_VrPassesDone++;
 +            auto & pRenderPassCommands = g_RenderCommands.EngineThread_GetCommands();
 +            bool beforeUi = MirvVrXr_CaptureBeforeUi();
-+            // cs2-vr-spectator: which frame's pose and timing this pass is being rendered
-+            // with, captured here on the engine thread and carried to the render thread by
-+            // value. Reading it there instead is a race: the engine thread is often a
-+            // frame or two further on by the time the pass is submitted.
++            // Which frame's pose and timing this pass is being rendered with, captured here
++            // on the engine thread and carried to the render thread by value. Reading it
++            // there instead is a race: the engine thread is often a frame or two further on
++            // by the time the pass is submitted.
 +            unsigned long long vrTicket = MirvVrXr_EngineThread_FrameTicket();
 +            auto submit = [eyeIndex, beforeUi, vrTicket](ID3D11DeviceContext * pDeviceContext, ID3D11Texture2D * pTexture) {
 +                if (g_AfxVrFrameIndex < g_AfxVrLogUntilFrame) {
@@ -243,21 +227,20 @@ index 73b7c00..9c75388 100644
 +                }
 +                MirvVrXr_RenderThread_SubmitEye(eyeIndex, pDeviceContext, pTexture, vrTicket);
 +            };
-+            // BeforeUi fires once per pass, immediately before that pass's UI is
-+            // composited, so capturing there gives an eye with no HUD and no demo menu in
-+            // it. BeforePresent is after, and keeps them. Measured in
-+            // docs/experiments/14-when-the-ui-is-drawn.md; mirv_vr_xr ui switches it.
-+            if (MirvVrXr_CaptureBeforeUi()) {
-+                pRenderPassCommands.BeforeUi.Push(submit);
++            // BeforeUiTexture is served once per pass, after post processing and before that
++            // pass's UI is composited, so capturing there gives an eye with no HUD in it.
++            // BeforePresent is after, and keeps it.
++            if (beforeUi) {
++                pRenderPassCommands.BeforeUiTexture.Push(submit);
 +            } else {
 +                pRenderPassCommands.BeforePresent.Push(submit);
 +            }
 +        }
 +
-         auto it = m_RecordingExtraPassesIterator;
-         while(it != m_RecordingExtraPasses.end()) {
-             it->EngineThread_BeginFrame();
-@@ -3041,6 +3159,43 @@ public:
+         m_LastExtraPassesIterator = m_ExtraPassesIterator;
+ 
+         bool bPreview = false;
+@@ -3795,6 +3896,47 @@ public:
      }    
  
      void EngineThread_BeginMainRenderPass() {
@@ -268,27 +251,31 @@ index 73b7c00..9c75388 100644
 +        }
 +        AfxVr_OnBeginRenderPass(g_AfxVrPassIndex);
 +
-+        // cs2-vr-spectator: the main pass is the one image that still has the HUD and the
-+        // demo menu composited into it once the eyes stop taking them. It is what the quad
-+        // layer carries, so hand it over at BeforePresent - after the UI, deliberately.
++        // cs2-vr-spectator: the main pass is the one image that still has the HUD composited
++        // into it once the eyes stop taking it. It is what the quad layers carry, so hand it
++        // over at BeforePresent - after the UI, deliberately.
 +        if (MirvVrXr_WantsPanel()) {
 +            auto & pMainPassCommands = g_RenderCommands.EngineThread_GetCommands();
 +
-+            // cs2-vr-spectator: which frame this main pass belongs to, captured here on
-+            // the engine thread and carried by value, exactly as the eye passes do it.
-+            // Without it the callbacks read the CURRENT mode when they eventually run,
-+            // and a pass queued while a map was loading can be cleared or submitted
-+            // according to a mode that arrived after it.
++            // Which frame this main pass belongs to, captured here and carried by value,
++            // exactly as the eye passes do it.
 +            unsigned long long vrPanelTicket = MirvVrXr_EngineThread_FrameTicket();
 +
-+            // cs2-vr-spectator: between the world and the UI. Wiping the finished world
-+            // out of the back buffer here leaves the HUD drawing onto transparent black,
-+            // so the quad carries a HUD and not a second copy of the world hung in front
-+            // of the world. The monitor shows that same HUD-on-black while it is on.
++            // Between the world and the UI. Wiping the finished world out of the target here
++            // leaves the HUD drawing onto transparent black, so the quad carries a HUD and
++            // not a second copy of the world hung in front of the world.
 +            if (MirvVrXr_WantsPanelClear()) {
 +                pMainPassCommands.BeforeUi.Push(
-+                    [vrPanelTicket](ID3D11DeviceContext * pDeviceContext, ID3D11Texture2D * pTexture) {
++                    [vrPanelTicket](ID3D11DeviceContext * pDeviceContext, ID3D11RenderTargetView * pTarget) {
++                        ID3D11Resource * pResource = nullptr;
++                        pTarget->GetResource(&pResource);
++                        if (!pResource) return;
++                        ID3D11Texture2D * pTexture = nullptr;
++                        pResource->QueryInterface(__uuidof(ID3D11Texture2D), (void**)&pTexture);
++                        pResource->Release();
++                        if (!pTexture) return;
 +                        MirvVrXr_RenderThread_ClearForPanel(pDeviceContext, pTexture, vrPanelTicket);
++                        pTexture->Release();
 +                    });
 +            }
 +
@@ -298,12 +285,24 @@ index 73b7c00..9c75388 100644
 +                });
 +        }
 +
-         for(auto it = m_RecordingMainPass.begin(); it != m_RecordingMainPass.end(); it++) {
-             it->EngineThread_BeginFrame();
-         }
-@@ -3563,6 +3718,10 @@ private:
-     std::multiset<CStream,RenderPassCompare> m_RecordingExtraPasses;
-     std::multiset<CStream,RenderPassCompare>::iterator m_RecordingExtraPassesIterator;
+         bool bPreview = false;
+         for(auto it = m_MainPass.begin(); it != m_MainPass.end(); it++) {
+             bPreview = bPreview || it->GetPreview();
+@@ -3803,7 +3945,10 @@ public:
+ 
+         if(bPreview) EngineThread_SetupPreview(true);
+      
+-        EngineThread_SetupPresent(0 == m_Preview.size() && m_Recording || bPreview, 0 != m_Preview.size() && !bPreview);
++        // cs2-vr-spectator: with eye passes to follow, the engine's one real Present belongs
++        // to the last of them and is suppressed there (below, as for any extra pass), so the
++        // monitor's picture has to be presented from here or it never would be.
++        EngineThread_SetupPresent(0 == m_Preview.size() && (m_Recording || 0 < m_VrPassesWanted) || bPreview, 0 != m_Preview.size() && !bPreview);
+     }
+ 
+     void EngineThread_EndMainRenderPass() {
+@@ -4377,6 +4522,10 @@ private:
+     std::multiset<CStream,RenderPassCompare>::iterator m_ExtraPassesIterator;
+     std::multiset<CStream,RenderPassCompare>::iterator m_LastExtraPassesIterator;
  
 +    // cs2-vr-spectator: extra passes owned by the VR session rather than by recording.
 +    int m_VrPassesWanted = 0;
@@ -311,22 +310,22 @@ index 73b7c00..9c75388 100644
 +
      std::map<std::string, CStreamSettings> m_Streams;
  
-     bool m_Shutdown = false;
+     std::string m_Preview;
 diff --git a/AfxHookSource2/main.cpp b/AfxHookSource2/main.cpp
-index efbea01..9e6e7cb 100644
+index c88230ab..72e72a60 100644
 --- a/AfxHookSource2/main.cpp
 +++ b/AfxHookSource2/main.cpp
-@@ -21,6 +21,7 @@
- #include "MirvColors.h"
+@@ -24,6 +24,7 @@
  #include "MirvFix.h"
+ #include "MirvPov.h"
  #include "MirvTime.h"
 +#include "MirvVr.h"
  
  #include "../deps/release/prop/AfxHookSource/SourceSdkShared.h"
  #include "../deps/release/prop/AfxHookSource/SourceInterfaces.h"
-@@ -649,6 +650,11 @@ bool CS2_Client_CSetupView_Trampoline_IsPlayingDemo(void *ThisCViewSetup) {
- 	float *pViewOrigin = (float*)((unsigned char *)ThisCViewSetup + 0x4a0);
- 	float *pViewAngles = (float*)((unsigned char *)ThisCViewSetup + 0x4b8);
+@@ -653,6 +654,11 @@ bool CS2_Client_CSetupView_Trampoline_IsPlayingDemo(void *ThisCViewSetup) {
+ 	float *pViewOrigin = (float*)((unsigned char *)ThisCViewSetup + AFXADDR_GET(cs2_client_CViewSetup_m_vecOrigin_offset));
+ 	float *pViewAngles = (float*)((unsigned char *)ThisCViewSetup + AFXADDR_GET(cs2_client_CViewSetup_m_angView_offset));
  
 +	// cs2-vr-spectator: this object is persistent and the render passes write eye poses
 +	// into it. Undo the last one before reading, or it is mistaken for the game's own
@@ -336,7 +335,7 @@ index efbea01..9e6e7cb 100644
  	int width = *pWidth;
  	int height = *pHeight;
  	float Tx = pViewOrigin[0];
-@@ -745,6 +751,16 @@ bool CS2_Client_CSetupView_Trampoline_IsPlayingDemo(void *ThisCViewSetup) {
+@@ -749,6 +755,16 @@ bool CS2_Client_CSetupView_Trampoline_IsPlayingDemo(void *ThisCViewSetup) {
  		}		
  	}
  
@@ -353,7 +352,7 @@ index efbea01..9e6e7cb 100644
  	if (g_S2CamIO.GetCamExport())
  	{
  		CamIO::CamData camData;
-@@ -978,6 +994,28 @@ void __fastcall New_CViewRender_UnkMakeMatrix(void* This) {
+@@ -982,6 +998,28 @@ void __fastcall New_CViewRender_UnkMakeMatrix(void* This) {
  	g_WorldToScreenMatrix.m[3][2] = proj[4*3+2];
  	g_WorldToScreenMatrix.m[3][3] = proj[4*3+3];
  

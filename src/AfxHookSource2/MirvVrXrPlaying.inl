@@ -32,6 +32,8 @@ struct Strike {
     double asked = 0.0, downUntil = 0.0, until = 0.0;
     float yaw = 0.0f, pitch = 0.0f;
 } g_Strike;
+// A lying bomb about to be picked up: the game's use key takes what the game is aiming at.
+struct BombAim { bool on = false; int frames = 0; float yaw = 0.0f, pitch = 0.0f; } g_BombAim;
 unsigned g_HeldWeapon = 0;                    // what was in the hand when a fire button went down
 
 double NowSeconds() {
@@ -143,6 +145,7 @@ void AimWithHand(float dt, int & sentX, int & sentY) {
     const double now = NowSeconds();
     if (g_Release.pending || now < g_Release.until) { yaw = g_Release.yaw; pitch = g_Release.pitch; }
     else if (g_Strike.pending || now < g_Strike.until) { yaw = g_Strike.yaw; pitch = g_Strike.pitch; }
+    else if (g_BombAim.on) { yaw = g_BombAim.yaw; pitch = g_BombAim.pitch; }
 
     float base[3];
     AfxVr_GetBaseAngles(base);
@@ -230,6 +233,8 @@ void SetTalking(bool want) {
 // The trigger that closed a menu is still down when the game gets the hands back, and must
 // not be the first shot: nothing is pressed until every trigger has been up once.
 bool g_HandsFree = false;
+
+#include "MirvVrXrBomb.inl"
 
 bool KnifeInHand() {
     const AfxVrBody::Gun * gun = GunInHand();
@@ -344,6 +349,14 @@ void FireButtons() {
         pressed = trigger || other;
     }
 
+    // The bomb in the hand waits for its code, and a trigger pulled to pick one up is no shot.
+    if (BombByHand() && (HoldingBomb() || g_RightAtBomb)) {
+        g_TriggerBack.locked = GetPressed(g_SeekForwardAction);
+        g_OtherFireBack.locked = GetPressed(g_SlowMoAction);
+        fire = g_Bomb.fire && HoldingBomb();
+        alt = false;
+    }
+
     if (g_Release.pending) {
         g_Release.frames++;
         const bool there = fabsf(AfxVrMath::NormalizeDegrees((float)g_SteadyYaw.aim - g_Release.yaw)) < 0.5f
@@ -434,7 +447,8 @@ void FeelTheGame() {
 void PlayingInput(float dt) {
     float x = 0.0f, y = 0.0f;
 
-    if (GetVec2(g_MoveAction, x, y)) WalkFromStick(x, y);
+    float walkX = 0.0f, walkY = 0.0f;
+    if (GetVec2(g_MoveAction, x, y)) { WalkFromStick(x, y); walkX = x; walkY = y; }
     else for (int i = kHeldForward; i <= kHeldRight; i++) SetHeldKey(i, false);
 
     int sentX = 0, sentY = 0;
@@ -476,7 +490,9 @@ void PlayingInput(float dt) {
     // A grip that took something is not also a crouch or a word on the radio.
     SetHeldKey(kHeldCrouch, !g_LeftTaken && GetPressed(g_FreeLookAction));   // left grip
     if (!GetPressed(g_SeekBackAction) && !GetPressed(g_SeekForwardAction) && !GetPressed(g_SlowMoAction)) g_HandsFree = true;
-    SetHeldKey(kHeldUse,    g_HandsFree && GetPressed(g_SeekBackAction));   // left trigger
+    BombWithHands(sqrtf(walkX * walkX + walkY * walkY) > 0.5f);
+    SetHeldKey(kHeldUse,    NowSeconds() < g_BombUseUntil                  // left trigger
+        || (g_HandsFree && GetPressed(g_SeekBackAction) && !g_LeftAtBomb && !g_Bomb.HoldsBackUse(g_BombSeen)));
     SetHeldKey(kHeldJump,   GetPressed(g_PauseAction));      // right A
     SetTalking(!g_RightTaken && GetPressed(g_ModeAction));   // right grip
 

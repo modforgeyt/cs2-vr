@@ -17,6 +17,8 @@ std::mutex g_TextMutex;
 TextLayer g_MenuLayer = { kMenuSwapchain, AfxVrSettings::kMenuWidth, AfxVrSettings::kMenuHeight };
 TextLayer g_FpsLayer = { kFpsSwapchain, kFpsWidth, kFpsHeight };
 TextLayer g_HintLayer = { kHintSwapchain, kHintWidth, kHintHeight };
+TextLayer g_PadLayer = { kPadSwapchain, AfxVrBomb::kPadWidth, AfxVrBomb::kPadHeight };
+TextLayer g_NoteLayer = { kNoteSwapchain, MirvVrText::kNoteWidth, MirvVrText::kNoteHeight };
 
 bool g_VrMenuOpen = false;
 XrPosef g_VrMenuPose = {};
@@ -78,12 +80,6 @@ void ApplyLiveSettings() {
 }
 
 // --- opening, closing, pressing ---------------------------------------------------------
-
-XrPosef HeadNow(bool & valid) {
-    std::lock_guard<std::mutex> lock(g_ViewMutex);
-    valid = g_ViewsValid;
-    return valid ? MiddleOf(g_Views) : XrPosef();
-}
 
 void OpenVrMenu(bool open) {
     if (open) {
@@ -259,6 +255,32 @@ void EngineThread_DrawHint() {
     g_HintLayer.drawn++;
 }
 
+// The keypad when something on it changed, and the note once.
+void EngineThread_DrawBomb() {
+    static std::string drawn;
+    static bool noted = false;
+    if (g_PadShown) {
+        const bool wrong = g_Pad.Wrong(NowSeconds());
+        char state[64];
+        sprintf_s(state, "%s %d %d %d %d", g_Pad.typed.c_str(), g_Pad.under, g_Pad.down, wrong ? 1 : 0, g_Pad.right ? 1 : 0);
+        MirvVrText::Picture picture;
+        if (drawn != state && MirvVrText::DrawKeypad(g_Pad, wrong, picture)) {
+            drawn = state;
+            std::lock_guard<std::mutex> lock(g_TextMutex);
+            std::swap(g_PadLayer.picture, picture);
+            g_PadLayer.drawn++;
+        }
+    }
+    if (g_NoteInHand && !noted) {
+        MirvVrText::Picture picture;
+        if (!MirvVrText::DrawNote(picture)) return;
+        noted = true;
+        std::lock_guard<std::mutex> lock(g_TextMutex);
+        std::swap(g_NoteLayer.picture, picture);
+        g_NoteLayer.drawn++;
+    }
+}
+
 // --- the render thread's half -----------------------------------------------------------
 
 // Bring a layer's swapchain up to date. False while it has never had a picture.
@@ -310,8 +332,20 @@ XrCompositionLayerQuad TextQuad(const TextLayer & layer, const XrPosef & pose, f
     return quad;
 }
 
+XrCompositionLayerQuad DotQuad(const XrPosef & pose, float size) {
+    XrCompositionLayerQuad dot = { XR_TYPE_COMPOSITION_LAYER_QUAD };
+    dot.layerFlags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
+    dot.space = g_Space;
+    dot.eyeVisibility = XR_EYE_VISIBILITY_BOTH;
+    dot.pose = pose;
+    dot.subImage.swapchain = g_Swapchain[kCursorSwapchain];
+    dot.subImage.imageRect.extent = { (int32_t)kCursorTexels, (int32_t)kCursorTexels };
+    dot.size.width = dot.size.height = size;
+    return dot;
+}
+
 // The menu, its pointer and the counter, on top of everything else. Returns how many.
-int BuildOwnQuads(ID3D11DeviceContext * pContext, const FrameRecord & frame, XrCompositionLayerQuad out[4]) {
+int BuildOwnQuads(ID3D11DeviceContext * pContext, const FrameRecord & frame, XrCompositionLayerQuad out[kMostOwnQuads]) {
     int count = 0;
     if (!frame.valid) return 0;
     if (frame.showFps && frame.renderedValid && ShowText(g_FpsLayer, pContext)) {
@@ -324,19 +358,16 @@ int BuildOwnQuads(ID3D11DeviceContext * pContext, const FrameRecord & frame, XrC
         pose.position.x += d[0]; pose.position.y += d[1]; pose.position.z += d[2];
         out[count++] = TextQuad(g_FpsLayer, pose, 0.34f);
     }
+    if (frame.note && ShowText(g_NoteLayer, pContext)) out[count++] = TextQuad(g_NoteLayer, frame.notePose, 0.13f);
+    if (frame.pad && ShowText(g_PadLayer, pContext)) {
+        out[count++] = TextQuad(g_PadLayer, frame.padPose, frame.padWidth);
+        if (frame.finger && FillCursorSwapchain(pContext)) out[count++] = DotQuad(frame.fingerPose, 0.010f);
+    }
     if (frame.hint && ShowText(g_HintLayer, pContext)) out[count++] = TextQuad(g_HintLayer, frame.hintPose, 0.26f);
     if (frame.menuOpen && ShowText(g_MenuLayer, pContext)) {
         out[count++] = TextQuad(g_MenuLayer, frame.menuPose, kVrMenuWidthMetres);
         if (frame.menuCursor.hit && FillCursorSwapchain(pContext)) {
-            out[count] = XrCompositionLayerQuad{ XR_TYPE_COMPOSITION_LAYER_QUAD };
-            XrCompositionLayerQuad & dot = out[count++];
-            dot.layerFlags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
-            dot.space = g_Space;
-            dot.eyeVisibility = XR_EYE_VISIBILITY_BOTH;
-            dot.pose = frame.menuCursor.pose;
-            dot.subImage.swapchain = g_Swapchain[kCursorSwapchain];
-            dot.subImage.imageRect.extent = { (int32_t)kCursorTexels, (int32_t)kCursorTexels };
-            dot.size.width = dot.size.height = 0.022f;
+            out[count++] = DotQuad(frame.menuCursor.pose, 0.022f);
         }
     }
     return count;

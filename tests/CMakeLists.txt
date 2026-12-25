@@ -65,3 +65,14 @@ else()
 endif()
 
 add_test(NAME body COMMAND test-body)
+
+# The bomb's keypad, and the line to a server's add-on.
+add_executable(test-bomb test-bomb.cpp)
+
+if(MSVC)
+    target_compile_options(test-bomb PRIVATE /W4)
+else()
+    target_compile_options(test-bomb PRIVATE -Wall -Wextra)
+endif()
+
+add_test(NAME bomb COMMAND test-bomb)

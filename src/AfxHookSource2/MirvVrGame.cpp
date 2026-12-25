@@ -2,6 +2,8 @@
 
 #include "MirvVrGame.h"
 #include "MirvVrBody.h"
+#include "MirvVrBomb.h"
+#include "MirvVr.h"
 
 #include "ClientEntitySystem.h"
 #include "SchemaSystem.h"
@@ -24,6 +26,8 @@ struct Offsets {
     ptrdiff_t scoped = 0, defusing = 0, shotsFired = 0, clip = 0;
     bool haveScoped = false, haveDefusing = false, haveShots = false, haveClip = false;
     ptrdiff_t reserve = 0, reloading = 0, item = 0, services = 0, carried = 0;
+    ptrdiff_t bombSite = 0, owner = 0, clan = 0;
+    bool haveBombSite = false, haveOwner = false, haveClan = false;
     bool haveReserve = false, haveReloading = false, haveItem = false, haveCarried = false;
 } g_Offsets;
 
@@ -53,9 +57,66 @@ int ItemOf(CEntityInstance * weapon) {
     return index;
 }
 
+// The bomb on the ground, for a terrorist who is standing over it. Looked for a few times a
+// second and read every frame while it is there. Nothing is said about one further off.
+const float kBombNear = 100.0f;
+
+void FindLyingBomb(AfxVrGameFacts & facts) {
+    static SOURCESDK::CS2::CBaseHandle bomb;
+    static ULONGLONG nextLook = 0;
+    if (!facts.alive || 2 != facts.team || !g_Offsets.haveOwner) return;
+
+    const ULONGLONG now = GetTickCount64();
+    if (now >= nextLook) {
+        nextLook = now + 200;
+        bomb = SOURCESDK::CS2::CEntityHandle();
+        const int highest = GetHighestEntityIndex();
+        for (int i = 1; i <= highest && i < 0x7fff && g_pEntityList && *g_pEntityList && g_GetEntityFromIndex; i++) {
+            CEntityInstance * entity = (CEntityInstance*)g_GetEntityFromIndex(*g_pEntityList, i);
+            const char * name = entity ? entity->GetClassName() : nullptr;
+            if (name && 0 == strcmp(name, "weapon_c4")) { bomb = entity->GetHandle(); break; }
+        }
+    }
+    CEntityInstance * entity = EntityOf(bomb);
+    unsigned owner = 0;
+    if (!entity || !ReadSafely((const unsigned char *)entity + g_Offsets.owner, &owner, sizeof(owner)) || 0xffffffffu != owner) return;
+
+    float eye[3], at[3];
+    AfxVr_GetBaseOrigin(eye);
+    entity->GetOrigin(at[0], at[1], at[2]);
+    float away = 0.0f;
+    for (int k = 0; k < 3; k++) away += (at[k] - eye[k]) * (at[k] - eye[k]);
+    if (!(away < kBombNear * kBombNear)) return;
+    facts.bombLying = true;
+    facts.bombId = (unsigned)bomb.ToInt();
+    for (int k = 0; k < 3; k++) facts.bombAt[k] = at[k];
+}
+
+// The short tag beside the player's name. Letter by letter, since only its start is known.
+bool HasVrTag(CEntityInstance * controller) {
+    static bool has = false;
+    static ULONGLONG nextLook = 0;
+    const ULONGLONG now = GetTickCount64();
+    if (now < nextLook) return has;
+    nextLook = now + 250;
+    has = false;
+    const char * text = nullptr;
+    if (!g_Offsets.haveClan || !ReadSafely((const unsigned char *)controller + g_Offsets.clan, &text, sizeof(text)) || !text) return false;
+    char tag[8] = "";
+    for (int i = 0; i < 7; i++) {
+        if (!ReadSafely(text + i, &tag[i], 1)) return false;
+        if (!tag[i]) break;
+    }
+    has = AfxVrBomb::IsVrTag(tag);
+    return has;
+}
+
 } // namespace
 
 void AfxVr_ReadGameOffsets() {
+    g_Offsets.haveBombSite = getOffset(&g_Offsets.bombSite,   "client.dll", "C_CSPlayerPawn", "m_bInBombZone");
+    g_Offsets.haveOwner    = getOffset(&g_Offsets.owner,      "client.dll", "C_BaseEntity", "m_hOwnerEntity");
+    g_Offsets.haveClan     = getOffset(&g_Offsets.clan,       "client.dll", "CCSPlayerController", "m_szClan");
     g_Offsets.haveScoped   = getOffset(&g_Offsets.scoped,     "client.dll", "C_CSPlayerPawn", "m_bIsScoped");
     g_Offsets.haveDefusing = getOffset(&g_Offsets.defusing,   "client.dll", "C_CSPlayerPawn", "m_bIsDefusing");
     g_Offsets.haveShots    = getOffset(&g_Offsets.shotsFired, "client.dll", "C_CSPlayerPawn", "m_iShotsFired");
@@ -84,6 +145,7 @@ void AfxVr_ReadGameFacts(AfxVrGameFacts & facts) {
 
     facts.health = (int)pawn->GetHealth();
     facts.team = pawn->GetTeam();
+    pawn->GetOrigin(facts.origin[0], facts.origin[1], facts.origin[2]);
     // A dead player's pawn becomes an observer: no health, or watching somebody.
     facts.alive = facts.health > 0 && 0 == pawn->GetObserverMode() && (2 == facts.team || 3 == facts.team);
 
@@ -91,6 +153,7 @@ void AfxVr_ReadGameFacts(AfxVrGameFacts & facts) {
     if (facts.alive) {
         const unsigned char * p = (const unsigned char *)pawn;
         if (g_Offsets.haveScoped)   facts.scoped = 0 != *(p + g_Offsets.scoped);
+        if (g_Offsets.haveBombSite) { facts.inBombSite = 0 != *(p + g_Offsets.bombSite); facts.bombSiteKnown = true; }
         if (g_Offsets.haveDefusing) facts.defusing = 0 != *(p + g_Offsets.defusing);
         if (g_Offsets.haveShots)    facts.shotsFired = *(const int *)(p + g_Offsets.shotsFired);
 
@@ -136,7 +199,10 @@ void AfxVr_ReadGameFacts(AfxVrGameFacts & facts) {
         }
     }
 
+    FindLyingBomb(facts);
+
     if (player->IsPlayerController()) {
+        facts.vrTag = HasVrTag(player);
         if (const char * name = player->GetPlayerName()) strncpy_s(facts.name, name, _TRUNCATE);
     }
     facts.valid = true;

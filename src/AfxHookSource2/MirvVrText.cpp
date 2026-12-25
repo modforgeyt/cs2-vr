@@ -125,6 +125,34 @@ bool DrawMenu(const MenuState & s, Picture & out) {
     return true;
 }
 
+bool DrawKeypad(const AfxVrBomb::Keypad & pad, bool wrong, Picture & out) {
+    using namespace AfxVrBomb;
+    Canvas c(kPadWidth, kPadHeight);
+    if (!c.bits) return false;
+    c.Fill(0, 0, kPadWidth, kPadHeight, RGB(46, 44, 38));
+    c.Fill(15, 18, kPadWidth - 30, 112, RGB(10, 16, 10));
+    const std::string shown = wrong ? "WRONG" : (pad.typed.empty() ? "-------" : pad.typed);
+    c.Text(shown, 15, 18, kPadWidth - 30, 112, 62, DT_CENTER, wrong ? RGB(255, 80, 60) : (pad.right ? RGB(120, 255, 120) : RGB(240, 176, 60)), true);
+    for (int i = 0; i < kKeys; i++) {
+        const Key k = KeyAt(i);
+        const bool lit = i == pad.under, down = i == pad.down;
+        c.Fill(k.x + 4, k.y + 4, kKeyWidth - 8, kKeyHeight - 8, down ? kAccent : (lit ? kHot : RGB(82, 80, 72)));
+        c.Text(std::string(1, k.what), k.x, k.y, kKeyWidth, kKeyHeight, 64, DT_CENTER, down ? RGB(20, 20, 20) : kText, true);
+    }
+    c.Take(out, 255);
+    return true;
+}
+
+bool DrawNote(Picture & out) {
+    Canvas c(kNoteWidth, kNoteHeight);
+    if (!c.bits) return false;
+    c.Fill(0, 0, kNoteWidth, kNoteHeight, RGB(238, 226, 180));
+    c.Text("Bomb code", 0, 20, kNoteWidth, 80, 52, DT_CENTER, RGB(70, 60, 40));
+    c.Text(AfxVrBomb::Code(), 0, 100, kNoteWidth, 140, 104, DT_CENTER, RGB(150, 30, 20), true);
+    c.Take(out, 255);
+    return true;
+}
+
 bool DrawLine(const std::string & text, int width, int height, Picture & out) {
     Canvas c(width, height);
     if (!c.bits) return false;

@@ -4,7 +4,7 @@
 // know when a shot kicked, which way a grenade should go and when to buzz a controller.
 //
 // Only the local player's own entity is read, and nothing about anyone else: not where they
-// are, not that they are there. This must never become a thing that knows more than the
+// are, not that they are there. The one other thing is a bomb lying at a terrorist's own feet. This must never become a thing that knows more than the
 // person wearing the headset can see.
 
 struct AfxVrGameFacts {
@@ -27,6 +27,13 @@ struct AfxVrGameFacts {
     int carried[kMostCarried] = {};
     int carriedCount = 0;
     char name[64] = "";       // the player's own
+    float origin[3] = {};     // their feet, in the map
+    bool vrTag = false;       // the scoreboard's tag beside it is VR
+
+    bool inBombSite = false, bombSiteKnown = false;
+    bool bombLying = false;   // within arm's reach or so, and nobody has it
+    unsigned bombId = 0;
+    float bombAt[3] = {};     // in the map
 };
 
 // Called once by SchemaSystem.cpp while the game's own list of field positions is there.

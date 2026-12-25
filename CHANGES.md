@@ -31,3 +31,7 @@ change made here.
 - 0.3.0: the knife is swung and thrust by hand; a grenade's pin is pulled and the molotov lit by
   hand before either can be thrown; the right trackpad inspects. Every knife goes by its class if
   its number is not known, so one that CS2 adds later still hangs on the belt.
+- 0.4.0: the bomb plants only after its code is typed on a keypad with a finger, held or lying; a
+  note on the belt has the code. A lying bomb can be taken by reaching for it. The hands and the
+  magazine are sent to a private server's VR add-on, if it answers. The name is only asked to say
+  [VR] on a server without one.

@@ -117,9 +117,9 @@ static void TestMenu() {
 static void TestBody() {
     check::Case("the belt's settings are kept, and bad ones put right");
     Settings s;
-    s.belt = false; s.handReload = false; s.boltEveryShot = true; s.beltDown = 70; s.hints = false; s.vrTag = false; s.grenadeByHand = false; s.knifeSwing = 3;
+    s.belt = false; s.handReload = false; s.boltEveryShot = true; s.beltDown = 70; s.hints = false; s.vrTag = false; s.grenadeByHand = false; s.knifeSwing = 3; s.bombByHand = false; s.showHands = false;
     Settings r = Parse(Serialize(s));
-    CHECK(!r.belt && !r.handReload && r.boltEveryShot && 70 == r.beltDown && !r.hints && !r.vrTag && !r.grenadeByHand && 3 == r.knifeSwing);
+    CHECK(!r.belt && !r.handReload && r.boltEveryShot && 70 == r.beltDown && !r.hints && !r.vrTag && !r.grenadeByHand && 3 == r.knifeSwing && !r.bombByHand && !r.showHands);
     CHECK(40 == Parse("beltDown=-5\n").beltDown && 90 == Parse("beltDown=9999\n").beltDown);
     CHECK(Parse("").belt && Parse("").handReload);
 

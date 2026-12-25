@@ -3,6 +3,14 @@
 
 AfxVrBody::HandReload g_Reload;
 AfxVrBody::GrenadeHands g_Grenade;
+AfxVrBomb::Keypad g_Pad;                     // the bomb's; see MirvVrXrBomb.inl
+AfxVrBomb::BombHands g_Bomb;
+AfxVrBomb::ServerLink g_Link;
+AfxVrBomb::HandsTeller g_Teller;
+bool g_PadShown = false, g_FingerShown = false, g_NoteInHand = false;
+bool g_RightAtBomb = false, g_LeftAtBomb = false;     // a hand is at the lying bomb
+XrPosef g_PadPose = {}, g_FingerPose = {}, g_NotePose = {};
+float g_PadWidth = 0.12f;
 AfxVrBody::BodyYaw g_Body;
 MirvVrProps::Scene g_Scene;                  // engine thread; travels with the frame's record
 unsigned g_BeltFilled = 0;                   // which slots have something in them
@@ -52,6 +60,26 @@ bool HandReloadWorks() {
 bool GrenadeByHand() {
     return g_Settings.grenadeByHand && AfxVrBody::IsThrown(GunInHand()) && g_AimMethod == kAimHand && !LeftHandGone();
 }
+
+XrPosef HeadNow(bool & valid) {
+    std::lock_guard<std::mutex> lock(g_ViewMutex);
+    valid = g_ViewsValid;
+    return valid ? MiddleOf(g_Views) : XrPosef();
+}
+
+// Planting by hand: a terrorist with a left hand to type with.
+bool BombByHand() {
+    return g_Settings.bombByHand && g_Facts.valid && g_Facts.alive && 2 == g_Facts.team && g_AimMethod == kAimHand && !LeftHandGone();
+}
+bool HoldingBomb() { return GunInHand() && AfxVrBody::kSlotBomb == GunInHand()->slot; }
+bool CarryingBomb() {
+    for (int i = 0; i < g_Facts.carriedCount; i++) if (49 == g_Facts.carried[i]) return true;
+    return false;
+}
+// When the note with the code hangs on the belt: behind the left hip, past the magazines.
+bool NoteOnBelt() { return BombByHand() && (HoldingBomb() || g_Facts.bombLying); }
+AfxVrBody::Place NotePlace() { return AfxVrBody::OnBelt(-124.0f, 0.24f, g_Settings.beltDown * 0.01f, 0.03f); }
+bool g_HandAtNote = false;
 
 void SayOnce(const char * text, double seconds = 1.6) {
     g_HintOnce = text;
@@ -151,6 +179,21 @@ void HandsOnBody(float dt, bool eject) {
     if (!right) g_RightTaken = false;
     g_PrevRightSqueeze = right;
 
+    // --- the left hand and the note ---
+    bool atNote = false;
+    if (NoteOnBelt() && g_HandValid[0]) {
+        const float at[3] = { g_HandPose[0].position.x, g_HandPose[0].position.y, g_HandPose[0].position.z };
+        float note[3], pouch[3];
+        ToRoom(NotePlace(), eyes, g_Body.yaw, note);
+        ToRoom(PouchPlace(g_Settings.beltDown * 0.01f), eyes, g_Body.yaw, pouch);
+        atNote = Distance(at, note) < 0.15f && Distance(at, note) < Distance(at, pouch);
+    }
+    if (atNote && !g_HandAtNote && !left) Buzz(0, 0.25f, 12.0f);
+    g_HandAtNote = atNote;
+    const bool grabs = left && !g_PrevLeftSqueeze;
+    if (grabs && atNote) { g_NoteInHand = g_LeftTaken = true; Buzz(0, 0.6f, 30.0f); }
+    if (!left) g_NoteInHand = false;
+
     // --- the left hand and the grenade ---
     const Gun * thrown = GrenadeByHand() ? GunInHand() : nullptr;
     bool atPouch = false;
@@ -160,14 +203,14 @@ void HandsOnBody(float dt, bool eject) {
         in.gun = thrown;
         in.weapon = !thrown ? 0 : g_Facts.weaponId ? g_Facts.weaponId : (unsigned)thrown->index;
         in.handValid = g_HandValid[0] && g_HandValid[1] && g_AimValid[1];
-        in.grab = left && !g_PrevLeftSqueeze;
+        in.grab = grabs && !g_NoteInHand;
         in.holding = left;
         if (thrown && in.handValid) {
             const float at[3] = { g_HandPose[0].position.x, g_HandPose[0].position.y, g_HandPose[0].position.z };
             if (IsMolotov(thrown)) {
                 float pouch[3];
                 ToRoom(PouchPlace(g_Settings.beltDown * 0.01f), eyes, g_Body.yaw, pouch);
-                in.atPouch = atPouch = Distance(at, pouch) < 0.17f;
+                in.atPouch = atPouch = Distance(at, pouch) < 0.17f && !atNote;
             }
             const XrVector3f grip = OnGun(0.0f, 0.0f, 0.0f);
             const float from[3] = { grip.x, grip.y, grip.z };
@@ -215,13 +258,13 @@ void HandsOnBody(float dt, bool eject) {
     in.boltEveryShot = g_Settings.boltEveryShot;
     g_ShotNow = false;
     in.handValid = g_HandValid[0] && g_HandValid[1] && g_AimValid[1];
-    in.grab = left && !g_PrevLeftSqueeze;
+    in.grab = grabs && !g_NoteInHand;
     in.holding = left;
     if (in.handValid) {
         const float at[3] = { g_HandPose[0].position.x, g_HandPose[0].position.y, g_HandPose[0].position.z };
         float pouch[3];
         ToRoom(PouchPlace(g_Settings.beltDown * 0.01f), eyes, g_Body.yaw, pouch);
-        in.atPouch = Distance(at, pouch) < 0.17f;
+        in.atPouch = Distance(at, pouch) < 0.17f && !atNote;
         const XrVector3f grip = OnGun(0.0f, 0.0f, 0.0f);
         const float from[3] = { grip.x, grip.y, grip.z };
         const XrQuaternionf q = TiltedAim(g_AimPose[1].orientation);
@@ -481,6 +524,29 @@ void EngineThread_BuildBody(const XrPosef & head, float dt) {
         }
     }
 
+    // --- the note ---
+    if (NoteOnBelt()) {
+        if (g_NoteInHand && g_HandValid[0]) {
+            const XrQuaternionf q = QuatMul(g_AimPose[0].orientation, QuatAxisAngle(1.0f, 0.0f, 0.0f, -0.6f));
+            const XrVector3f d = Turned(g_AimPose[0].orientation, 0.0f, 0.06f, -0.03f);
+            g_NotePose.orientation = q;
+            g_NotePose.position.x = g_HandPose[0].position.x + d.x;
+            g_NotePose.position.y = g_HandPose[0].position.y + d.y;
+            g_NotePose.position.z = g_HandPose[0].position.z + d.z;
+        } else {
+            float p[3];
+            ToRoom(NotePlace(), eyes, g_Body.yaw, p);
+            const Thing t = { { p[0], p[1], p[2] }, Yawed(g_Body.yaw + 124.0f), 0.95f };
+            t.Box(0, 0, 0, 0.032f, 0.022f, 0.003f, g_HandAtNote ? kLit : 0xeee2b4);
+            t.Box(0, 0, 0.004f, 0.022f, 0.004f, 0.001f, 0x96201a);
+        }
+    }
+    if (g_RightAtBomb || g_LeftAtBomb) {
+        const float * h = g_RightAtBomb ? &g_HandPose[1].position.x : &g_HandPose[0].position.x;
+        const Thing t = { { h[0], h[1] - 0.05f, h[2] }, Yawed(g_Body.yaw), 0.5f };
+        t.Box(0, 0, 0, 0.060f, 0.030f, 0.045f, kLit);
+    }
+
     // --- the gun ---
     if (byHand) {
         if (g_Reload.inHand) {
@@ -549,6 +615,14 @@ void EngineThread_BuildBody(const XrPosef & head, float dt) {
         at = { p[0], p[1] + 0.14f, p[2] };
         const Gun * hung = GunByIndex(g_BeltItem[g_HandAtSlot]);
         g_HintText = hung ? hung->name : "";
+    } else if ((g_RightAtBomb || g_LeftAtBomb) && g_Settings.hints) {
+        g_HintText = "Pull the trigger to pick it up";
+        at = g_RightAtBomb ? g_HandPose[1].position : g_HandPose[0].position;
+        at.y += 0.08f;
+    } else if (g_PadShown && g_Settings.hints && !g_NoteInHand) {
+        g_HintText = g_HandAtNote ? "Bomb code" : "Type the code. The note is behind your left hip";
+        at = g_PadPose.position;
+        at.y += 0.15f;
     } else if (thrown && g_Settings.hints && g_Grenade.Advice(thrown)) {
         g_HintText = g_Grenade.Advice(thrown);
         at = OnGun(0.05f, 0.26f, 0.0f);
@@ -571,28 +645,30 @@ void EngineThread_BuildBody(const XrPosef & head, float dt) {
 // CS2 takes a name from Steam when it connects. What is asked for here is for this server
 // alone and touches no profile; whether the server listens is the server's to say. The
 // other line is a mark that a server's own plugin can read.
-bool g_MarkedInVr = false;
-
 void TellTheServer(const char * level) {
-    // The mark is only true while the headset has the picture.
-    static bool marked = false;
     const bool inVr = g_SessionRunning && (XR_SESSION_STATE_FOCUSED == g_State || XR_SESSION_STATE_VISIBLE == g_State);
+    const double now = NowSeconds();
+    static bool tag = false;
+    if (g_Facts.valid) tag = g_Facts.vrTag;
+    const bool live = g_Link.Live();
     const bool say = inVr && g_Settings.vrTag;
-    if (marked && level[0] && say != g_MarkedInVr) {
-        g_MarkedInVr = say;
-        QueueCommand(say ? "setinfo cs2vr 1" : "setinfo cs2vr 0");
+    const char * line = g_Link.Step(now, level,
+        say && (g_Facts.valid || AfxVrBomb::ServerLink::kOff != g_Link.state), tag, g_Facts.valid ? g_Facts.team : 0);
+    if (line) {
+        // The mark is only true while the headset has the picture.
+        const bool yes = 0 == strcmp(line, "cs2vr_hello 1");
+        if (yes || !say) QueueCommand(yes ? "setinfo cs2vr 1" : "setinfo cs2vr 0");
+        QueueCommand(line, 1);
+        if (yes) advancedfx::Message("AFXVR: told the server this player is in VR.\n");
     }
-    static std::string told;
-    static double dueAt = 0.0;
-    static std::string seen;
-    if (seen != level) { seen = level; dueAt = NowSeconds() + 3.0; }
-    if (!level[0]) { told.clear(); return; }
-    if (!g_Settings.vrTag || !g_Facts.valid || !inVr || NowSeconds() < dueAt || told == seen) return;
-    if (2 != g_Facts.team && 3 != g_Facts.team) return;
-    told = seen;
-    marked = g_MarkedInVr = true;
-    QueueCommand("setinfo cs2vr 1");
+    if (live != g_Link.Live()) advancedfx::Message(live ? "AFXVR: the server's VR add-on is gone.\n" : "AFXVR: the server has the VR add-on.\n");
+
+    // Without the add-on, the name itself is asked for, once a map. Not before: the add-on
+    // leaves a name alone that says VR already, and then never answers.
+    static std::string named;
+    if (!level[0]) { named.clear(); return; }
+    if (!say || named == level || !g_Facts.valid || !g_Link.NoAnswer()) return;
+    named = level;
     const std::string name = AfxVrSettings::TaggedName(g_Facts.name);
     if (!name.empty()) QueueCommand(("setinfo name \"" + name + "\"").c_str(), 2);
-    advancedfx::Message("AFXVR: told the server this player is in VR.\n");
 }

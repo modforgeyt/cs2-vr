@@ -2,8 +2,8 @@
 
 Play Counter-Strike 2 on a Valve Index through SteamVR, against bots or on a private server.
 
-**This version (0.3.0) has never been run in real CS2 or a headset by the people who made it.**
-It builds, and aiming, all 34 guns, the hand reload and the belt pass against a stand-in for
+**This version (0.4.0) has never been run in real CS2 or a headset by the people who made it.**
+It builds, and aiming, all 34 guns, the hand reload, the belt and the bomb pass against a stand-in for
 the game. Real CS2 is what your test is for.
 
 ## What it does to your PC
@@ -70,14 +70,41 @@ moment. The incendiary grenade has a pin like the others.
 A grenade you put away has its pin back in. If the left controller is off, the trigger throws
 without any of this.
 
+### Bomb
+
+The bomb does not plant until its code is typed.
+
+1. Stand in a bomb site and take the bomb from the middle of your belt. A keypad shows above it.
+2. Press the keys with your left index finger. The code is always Counter-Strike's own, 7355608.
+   It is on a note behind your left hip: squeeze the left grip there to hold it up, and let go
+   before you type. C clears.
+3. Stand still until the bomb is planted. If you walk, it stops; hold the trigger to go on.
+
+With the right code typed outside a site, hold the trigger once you stand in one. A bomb on the
+ground near you shows a keypad too, or reach down to it and pull a trigger to pick it up.
+
+| A bomb on the ground | Bot matches, servers without the add-on | Private server with the VR add-on |
+|---|---|---|
+| Type the code | your player picks it up and plants it at your feet | it is armed where it lies |
+| Touch it with your feet | CS2 picks it up; no setting stops that | it stays until you pull a trigger |
+
+Friends on a normal screen plant the usual way. If the left controller is off, so do you.
+
+### Friends seeing your hands
+
+A private server with the VR add-on is told where your two hands and your magazine are, twenty
+times a second, over the game's own connection. The mod asks first. Without an answer it sends
+nothing more than that question, three times on a map at most. The add-on is a separate download.
+
 ## Controllers
 
 | | Left | Right |
 |---|---|---|
 | Stick | walk, the way you look | turn |
 | Stick click | slow walk on / off | old magazine out; hold to drop the gun |
-| Trigger | use: defuse, open, pick up | fire, slash, throw, plant |
-| Grip squeeze | ammo, the slide, a grenade's pin, the lighter; anywhere else, crouch | take from the belt; anywhere else, talk |
+| Trigger | use: defuse, open, pick up the bomb | fire, slash, throw, plant |
+| Index finger | the keys of the bomb's keypad | |
+| Grip squeeze | ammo, the slide, a grenade's pin, the lighter, the note; anywhere else, crouch | take from the belt; anywhere else, talk |
 | A | scoreboard while held | jump |
 | B | buy menu | second fire: scope, silencer, stab, short throw |
 | Trackpad press | VR menu; hold for Escape | look at your weapon (inspect) |
@@ -89,8 +116,8 @@ A grenade goes where you swing your hand as you let go of the trigger. Let go wi
 still, and it goes where you point.
 
 **VR menu, Belt page:** move the belt up or down, turn hand reloading, grenade pins, knife
-swings or the belt off, choose how hard a knife swing has to be, or work bolts and pumps after
-every shot.
+swings, the bomb's code or the belt off, choose how hard a knife swing has to be, or work bolts and pumps after
+every shot. **Play page:** stop showing your hands to others.
 
 ## Test
 
@@ -109,7 +136,10 @@ Start a bot match in Practice and stop at the first check that fails.
    flame, the trigger must do nothing.
 10. Equip a weapon skin and a knife you own in normal CS2. See whether both show in a bot match,
     and then on your private server.
-11. On your private server, ask a friend whether your name says [VR].
+11. As a terrorist in a bomb site, take the bomb. The trigger alone must not plant it, and a wrong
+    code must not either. Take the note, type the code and stand still: it plants.
+12. Drop the bomb (hold the right stick click), step back and type the code on it.
+13. On your private server, ask a friend whether your name says [VR].
 
 Then close the game and send back `game\csgo\console.log`. It has the frame timing, a line for
 each shot and a line for each step of a reload. It can also hold player names and server
@@ -129,10 +159,12 @@ addresses, so look it over first.
   server they may also depend on its login token.
 - When you hold the trigger, CS2 still plays its own animation of pulling the pin or lighting
   the rag, after yours.
-- The belt, the magazines, the pins and the lighter are simple shapes, always drawn in front of the game's picture.
+- The belt, the magazines, the pins, the lighter and the note on your belt are simple shapes, always drawn in front of the game's picture.
 - The gun hand is the right one. There is no left-handed layout yet.
 - [VR] by your name is a request to the server. A real server may ignore it.
-- Players on a normal screen see CS2's own body and reload, not your real arms.
+- Players on a normal screen see CS2's own body and reload, not your real arms. The server add-on
+  is meant to change that, and has not been tried with this version yet.
+- The keypad and the note are flat pictures. CS2 still plays its own typing on the bomb.
 - The revolver fires after you hold the trigger for a moment. B fans it.
 - Very close up, trust the crosshair and not the barrel: CS2 fires from your eye, and your hand
   is beside it. The two meet about 50 feet out.

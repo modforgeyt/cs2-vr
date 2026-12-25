@@ -54,11 +54,13 @@ struct Settings {
     bool belt = true;           // weapons are taken off the belt; off: stick and trackpad
     bool handReload = true;     // magazines go in by hand; off: the button does it all
     bool grenadeByHand = true;  // pins are pulled and the molotov is lit by hand
+    bool bombByHand = true;     // the code is typed before a plant
     int knifeSwing = 2;         // 0 off; 1 only hard swings count, 2 ordinary ones, 3 light ones too
     bool boltEveryShot = false; // bolts and pumps are worked after each shot too
     int beltDown = 62;          // centimetres from the eyes to the belt
     bool hints = true;          // what to do next, over the gun
     bool vrTag = true;          // ask the server to show VR beside the name
+    bool showHands = true;      // and, where its add-on can, the hands to the others
 
     // --- the private server last joined, never its password ---
     std::string server;
@@ -87,6 +89,7 @@ inline void Clamp(Settings & s) {
     s.snapTurn = ClampInt(s.snapTurn, 0, 90);
     s.beltDown = ClampInt(s.beltDown, 40, 90);
     s.knifeSwing = ClampInt(s.knifeSwing, 0, 3);
+    if (!s.vrTag) s.showHands = false;      // the tag is how the add-on answers
     s.hudSpread = ClampFloat(s.hudSpread, 0.5f, 1.5f, 1.0f);
 }
 
@@ -138,9 +141,9 @@ inline std::string Serialize(const Settings & s) {
         (double)s.gunForward, (double)s.gunRight, (double)s.gunUp, (double)s.aimTilt,
         s.snapTurn, s.vibration ? 1 : 0, s.crosshair ? 1 : 0, (double)s.hudSpread);
     std::string out = text;
-    snprintf(text, sizeof(text), "belt=%d\nhandReload=%d\nboltEveryShot=%d\nbeltDown=%d\nhints=%d\nvrTag=%d\ngrenadeByHand=%d\nknifeSwing=%d\n",
+    snprintf(text, sizeof(text), "belt=%d\nhandReload=%d\nboltEveryShot=%d\nbeltDown=%d\nhints=%d\nvrTag=%d\ngrenadeByHand=%d\nknifeSwing=%d\nbombByHand=%d\nshowHands=%d\n",
         s.belt ? 1 : 0, s.handReload ? 1 : 0, s.boltEveryShot ? 1 : 0, s.beltDown, s.hints ? 1 : 0, s.vrTag ? 1 : 0,
-        s.grenadeByHand ? 1 : 0, s.knifeSwing);
+        s.grenadeByHand ? 1 : 0, s.knifeSwing, s.bombByHand ? 1 : 0, s.showHands ? 1 : 0);
     out += text;
     if (!s.server.empty()) out += "server=" + s.server + "\n";
     return out;
@@ -185,6 +188,8 @@ inline Settings Parse(const std::string & text) {
         else if ("belt" == key) s.belt = 0 != n;
         else if ("handReload" == key) s.handReload = 0 != n;
         else if ("grenadeByHand" == key) s.grenadeByHand = 0 != n;
+        else if ("bombByHand" == key) s.bombByHand = 0 != n;
+        else if ("showHands" == key) s.showHands = 0 != n;
         else if ("knifeSwing" == key) s.knifeSwing = n;
         else if ("boltEveryShot" == key) s.boltEveryShot = 0 != n;
         else if ("beltDown" == key) s.beltDown = n;
@@ -341,7 +346,7 @@ enum Item {
     kItemSnapTurn, kItemVibration, kItemHudSpread, kItemRecenter,
     kItemJoin, kItemLeave, kItemReset,
     kItemBelt, kItemHandReload, kItemBolts, kItemBeltDown, kItemHints, kItemVrTag,
-    kItemGrenades, kItemKnife, kItemCount
+    kItemGrenades, kItemKnife, kItemBomb, kItemShowHands, kItemCount
 };
 
 enum Page { kPageGraphics, kPageGun, kPageBelt, kPagePlay, kPageCount };
@@ -376,6 +381,7 @@ inline const std::vector<MenuRow> & MenuRows() {
         { kItemBelt,        kPageBelt, "Take weapons from",     true },
         { kItemHandReload,  kPageBelt, "Reload",                true },
         { kItemGrenades,    kPageBelt, "Grenades",              true },
+        { kItemBomb,        kPageBelt, "Bomb",                  true },
         { kItemKnife,       kPageBelt, "Swing the knife",       true },
         { kItemBolts,       kPageBelt, "Bolt and pump",         true },
         { kItemBeltDown,    kPageBelt, "Belt lower / higher",   true },
@@ -385,6 +391,7 @@ inline const std::vector<MenuRow> & MenuRows() {
         { kItemVibration,   kPagePlay, "Vibration",             true },
         { kItemHudSpread,   kPagePlay, "HUD spread",            true },
         { kItemVrTag,       kPagePlay, "VR by my name",         true },
+        { kItemShowHands,   kPagePlay, "Show my hands to others", true },
         { kItemRecenter,    kPagePlay, "Recenter",              false },
         { kItemCs2Settings, kPagePlay, "CS2's own menu",        false },
         { kItemJoin,        kPagePlay, "Join my server",        false },
@@ -457,6 +464,8 @@ inline void Adjust(Settings & s, int item, int direction, const std::vector<int>
     case kItemBelt:       s.belt = !s.belt; break;
     case kItemHandReload: s.handReload = !s.handReload; break;
     case kItemGrenades:   s.grenadeByHand = !s.grenadeByHand; break;
+    case kItemBomb:       s.bombByHand = !s.bombByHand; break;
+    case kItemShowHands:  s.showHands = !s.showHands; if (s.showHands) s.vrTag = true; break;
     case kItemKnife:      s.knifeSwing += d; break;
     case kItemBolts:      s.boltEveryShot = !s.boltEveryShot; break;
     case kItemBeltDown:   s.beltDown -= 2 * d; break;
@@ -495,6 +504,8 @@ inline std::string ValueText(const Settings & s, int item, int currentRate) {
     case kItemBelt:       return s.belt ? "Belt" : "Buttons";
     case kItemHandReload: return s.handReload ? "By hand" : "Button";
     case kItemGrenades:   return s.grenadeByHand ? "By hand" : "Button";
+    case kItemBomb:       return s.bombByHand ? "Type code" : "Button";
+    case kItemShowHands:  return s.showHands ? "On" : "Off";
     case kItemKnife: {
         static const char * const swings[] = { "Off", "Hard only", "Normal", "Light too" };
         return swings[ClampInt(s.knifeSwing, 0, 3)];

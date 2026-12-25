@@ -792,6 +792,12 @@ float AfxVr_ViewPitchDegrees() { return g_LastViewPitch; }
 
 float AfxVr_BaseYawDegrees() { return g_BaseAngles[1]; }
 
+// How far the viewer's own eyes are from the game's, in the map.
+void AfxVr_GetEyeOffset(float out[3]) {
+    RoomOffsetWorld(out);
+    for (int i = 0; i < 3; i++) out[i] += g_MoveOffset[i];
+}
+
 void AfxVr_GetBaseOrigin(float out[3]) {
     out[0] = g_BaseOrigin[0];
     out[1] = g_BaseOrigin[1];

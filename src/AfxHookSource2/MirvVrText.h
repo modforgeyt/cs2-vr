@@ -7,6 +7,7 @@
 #include <string>
 
 #include "MirvVrSettings.h"
+#include "MirvVrBomb.h"
 
 namespace MirvVrText {
 
@@ -26,6 +27,10 @@ struct MenuState {
 
 // Both return false when Windows would not draw, and leave the picture alone.
 bool DrawMenu(const MenuState & state, Picture & out);
+// The bomb's keypad, and the note that says what to type.
+bool DrawKeypad(const AfxVrBomb::Keypad & pad, bool wrong, Picture & out);
+const int kNoteWidth = 448, kNoteHeight = 280;
+bool DrawNote(Picture & out);
 bool DrawLine(const std::string & text, int width, int height, Picture & out);
 
 } // namespace MirvVrText

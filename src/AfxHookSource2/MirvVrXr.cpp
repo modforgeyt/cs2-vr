@@ -8,6 +8,7 @@
 #include "MirvVrGame.h"
 #include "MirvVrText.h"
 #include "MirvVrBody.h"
+#include "MirvVrBomb.h"
 #include "MirvVrProps.h"
 #include "MirvVrXrInternal.h"
 #include "MirvTime.h"
@@ -60,7 +61,7 @@ bool g_SessionRunning = false;
 // 0 and 1 are the eyes. 2 is the panel: the main pass's image, which still has the HUD and
 // the demo menu composited into it, carried as a flat quad in space rather than smeared
 // across both eyes at screen depth. See MirvVrXr_RenderThread_SubmitPanel.
-const int kSwapchainCount = 7;
+const int kSwapchainCount = 9;
 const int kPanelSwapchain = 2;
 // Eight pixels of solid white, for the pointer dot. Tiny and its own swapchain, because
 // pointing a quad at a corner of the sheet would draw whatever menu pixel happened to be
@@ -74,6 +75,9 @@ const int kFpsSwapchain = 5;
 const int kFpsWidth = 512, kFpsHeight = 48;
 const int kHintSwapchain = 6;                // a few words over the gun or the belt
 const int kHintWidth = 640, kHintHeight = 72;
+const int kPadSwapchain = 7;                 // the bomb's keypad
+const int kNoteSwapchain = 8;                // and the note with its code
+const int kMostOwnQuads = 7;
 
 // Enough for the HUD groups the sheet is cut into, with room to add one.
 const int kMaxPanelQuads = 12;
@@ -172,6 +176,9 @@ struct FrameRecord {
     MirvVrProps::Scene scene;
     bool hint = false;
     XrPosef hintPose = {};
+    bool pad = false, finger = false, note = false;
+    XrPosef padPose = {}, fingerPose = {}, notePose = {};
+    float padWidth = 0.12f;
 };
 const int kFrameRing = 8;
 FrameRecord g_FrameRing[kFrameRing];
@@ -1613,6 +1620,8 @@ bool EnsureSwapchains(ID3D11Texture2D * pTexture) {
         else if (kMenuSwapchain == eye) { info.width = AfxVrSettings::kMenuWidth; info.height = AfxVrSettings::kMenuHeight; }
         else if (kFpsSwapchain == eye) { info.width = kFpsWidth; info.height = kFpsHeight; }
         else if (kHintSwapchain == eye) { info.width = kHintWidth; info.height = kHintHeight; }
+        else if (kPadSwapchain == eye) { info.width = AfxVrBomb::kPadWidth; info.height = AfxVrBomb::kPadHeight; }
+        else if (kNoteSwapchain == eye) { info.width = MirvVrText::kNoteWidth; info.height = MirvVrText::kNoteHeight; }
         info.faceCount = 1;
         info.arraySize = 1;
         info.mipCount = 1;
@@ -1930,7 +1939,9 @@ void PrintControls() {
         "    stick            walk, the way you look\n"
         "    stick click      slow walk on / off  (currently %s)\n"
         "    trigger          use: defuse, open, pick a gun off the floor\n"
-        "    grip             at the left hip: take a magazine or the lighter. at the slide\n"
+        "    index finger     press the keys of the bomb's keypad\n"
+        "    grip             at the left hip: take a magazine or the lighter; behind it, the\n"
+        "                     note with the bomb code. at the slide\n"
         "                     or a grenade's pin: pull it.\n"
         "                     anywhere else: crouch  (held)\n"
         "    A (X)            scoreboard  (held)\n"
@@ -2685,6 +2696,7 @@ void StopPlaying() {
     g_PadHold = AfxVrPlay::TapOrHold();
     SetTalking(false);
     StopBody();
+    StopBomb();
     g_ScoreboardUp = false;
     g_HandsFree = false;
     StopHandAim();
@@ -2696,6 +2708,8 @@ void ForgetOwnPictures() {
     g_MenuLayer.shown = 0;
     g_FpsLayer.shown = 0;
     g_HintLayer.shown = 0;
+    g_PadLayer.shown = 0;
+    g_NoteLayer.shown = 0;
 }
 
 // Fetch what the controllers are doing. Before the hands are located as well as before the
@@ -3250,6 +3264,13 @@ void PublishFrameRecord(const XrView * rendered) {
         record.scene = g_Scene;
         record.hint = !g_HintText.empty();
         record.hintPose = g_HintPose;
+        record.pad = g_PadShown;
+        record.padPose = g_PadPose;
+        record.padWidth = g_PadWidth;
+        record.finger = g_PadShown && g_FingerShown;
+        record.fingerPose = g_FingerPose;
+        record.note = g_NoteInHand;
+        record.notePose = g_NotePose;
     }
 
     if (rendered) {
@@ -4308,6 +4329,8 @@ void MirvVrXr_EngineThread_Frame() {
         EngineThread_PlaceGun(base, EffectiveFovDegrees(views[0].fov));
         EngineThread_BuildBody(base, dt);
         EngineThread_DrawHint();
+        EngineThread_DrawBomb();
+        EngineThread_TellHands();
         // The flat picture of the world is wasted work while the headset has its own two,
         // unless a scope is being looked through or the picture is the sheet itself.
         AfxVr_SetPass0Tiny(g_Settings.boost && playing && !g_Mode.sheet && !LookingThroughScope());
@@ -4942,10 +4965,10 @@ static void RenderThread_MenuFrame(ID3D11DeviceContext * pContext, ID3D11Texture
     XrCompositionLayerQuad cursor = {};
     bool haveCursor = haveSheet && BuildCursorQuad(pContext, cursor, frame);
 
-    XrCompositionLayerQuad own[4];
+    XrCompositionLayerQuad own[kMostOwnQuads];
     const int ownCount = haveSheet ? BuildOwnQuads(pContext, frame, own) : 0;
 
-    const XrCompositionLayerBaseHeader * layers[2 + 4];
+    const XrCompositionLayerBaseHeader * layers[2 + kMostOwnQuads];
     int layerCount = 0;
     if (haveSheet) {
         layers[layerCount++] = (XrCompositionLayerBaseHeader*)&quad;
@@ -5474,7 +5497,7 @@ void MirvVrXr_RenderThread_SubmitEye(int eyeIndex, ID3D11DeviceContext * pContex
         XrCompositionLayerQuad cursor = {};
         bool haveCursor = haveWorld && haveSheet && BuildCursorQuad(pContext, cursor, g_SubmittedFrame);
 
-        XrCompositionLayerQuad own[4];
+        XrCompositionLayerQuad own[kMostOwnQuads];
         const int ownCount = haveWorld ? BuildOwnQuads(pContext, g_SubmittedFrame, own) : 0;
 
         if (haveWorld) layers[layerCount++] = (XrCompositionLayerBaseHeader*)&layer;

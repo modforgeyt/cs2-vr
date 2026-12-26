@@ -2,7 +2,7 @@
 
 Play Counter-Strike 2 on a Valve Index through SteamVR, against bots or on a private server.
 
-**This version (0.9.1) has never been run in real CS2 or a headset by the people who made it.**
+**This version (0.9.2) has never been run in real CS2 or a headset by the people who made it.**
 It builds, and aiming, all 34 guns, holding them with one or two hands, the hand reload, the
 walkie-talkie, your body, the belt and the bomb pass against a stand-in for the game. Real CS2 is what your test is for.
 
@@ -164,6 +164,23 @@ the right stick. The gun does not fire until you have done all of it. CS2 still 
 and how much ammo you have, so your hands can be slower than the button but never faster. A gun
 you put away half loaded comes back half loaded.
 
+**Pulling the slide again wastes a round.** The first pull after a fresh magazine loads the gun and
+costs nothing. Every pull after that throws the loaded round out, until the gun is empty. You see it
+fly out, and a line says how many are left.
+
+- One round goes for each full pull back, about 2½ inches. Let the slide go forward again before the next.
+- Hold a pump shotgun by its pump and work it back and forward, quickly.
+- After a shot from a bolt-action or a pump shotgun, the next pull is free: it loads the next round.
+- Holding a gun steady with your left hand throws nothing out. The revolver has no slide, so it wastes
+  nothing.
+- To turn it off: VR menu, Belt page, Slide pulled again.
+
+| | CS2's own bullet count |
+|---|---|
+| Bot matches | goes down with each round |
+| Private server with a VR add-on that counts rounds | goes down with each round. No kit has that add-on yet |
+| Any other private server | stays too high. The mod counts for you, stops the gun when it is really empty and lets you change the magazine, but CS2's screen shows the old number until the next reload |
+
 ### Knife
 
 Swing it to slash, thrust it forward to stab. One swing is one attack, and it goes where the
@@ -227,8 +244,8 @@ A grenade goes where you swing your hand as you let go of the trigger. Let go wi
 still, and it goes where you point.
 
 **VR menu, Belt page:** move the belt up or down, turn hand reloading, grenade pins, knife
-swings, the bomb's code or the belt off, choose how hard a knife swing has to be, or work bolts and pumps after
-every shot. **Gun page:** how much a gun drifts in one hand. **Body page:** your body, whose arms hold the gun, and whether body and weapons are CS2's
+swings, the bomb's code or the belt off, choose how hard a knife swing has to be, work bolts and pumps after
+every shot, or stop a second pull of the slide from wasting a round. **Gun page:** how much a gun drifts in one hand. **Body page:** your body, whose arms hold the gun, and whether body and weapons are CS2's
 models or the mod's. **Play page:** stop showing your hands to others, or take the walkie-talkie off.
 
 ## Test
@@ -250,7 +267,9 @@ Then start a bot match in Practice and stop at the first check that fails.
 6. Reload a Glock and an AK-47 by hand, start to finish. The number on your left hip goes down by
    one each time and matches CS2's own. At 0 there is nothing to take.
 7. The same with a Nova, an AWP, a Negev and the R8 revolver.
-8. Pull the trigger halfway through a reload: it must not fire.
+8. Pull the trigger halfway through a reload: it must not fire. Then pull the slide of a loaded AK-47
+   and Glock four times. Three rounds should fly out, and CS2's own number should go down by three.
+   Pump a loaded Nova the same way. Fire with your left hand on the gun: nothing may fly out.
 9. Take the knife: a swing slashes once, a thrust stabs once, and walking or reaching for the
    belt does nothing. Press the right trackpad to inspect it.
 10. Pull a grenade's pin and throw it. Light a molotov and throw that. Without the pin or the
@@ -279,6 +298,11 @@ addresses, so look it over first.
   so shots go where the gun points. The gun still climbs.
 - CS2 plays its own reload animation on the gun, with its own left hand, while you do yours.
   Its magazine and slide cannot be moved by yours, so the glowing shapes stand for them.
+- Lowering CS2's own bullet count in a bot match goes by where that number lies in the December build,
+  checked again each time before it is touched. If it cannot be found, the mod counts for itself, as
+  on a server without the add-on. It is only ever lowered, and only for the gun in your own hand.
+- On a server where CS2's own count stays too high, your belt can hold one magazine less than CS2's
+  screen says: you changed one that CS2 thought was full. The belt is right until the next round.
 - After the first shell, CS2 keeps feeding shells by itself until you pump and fire.
 - Skins are CS2's own business: the mod changes nothing about them and cannot show ones you do
   not own. Whether CS2 loads yours when it is started this way is not known yet. On the private

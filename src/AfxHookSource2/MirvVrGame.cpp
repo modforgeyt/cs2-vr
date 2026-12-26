@@ -3,11 +3,13 @@
 #include "MirvVrGame.h"
 #include "MirvVrBody.h"
 #include "MirvVrBomb.h"
+#include "MirvVrOwnServer.h"
 #include "MirvVr.h"
 
 #include "ClientEntitySystem.h"
 #include "SchemaSystem.h"
 
+#include "addresses.h"
 #include "../shared/AfxConsole.h"
 #include "../deps/release/prop/cs2/sdk_src/public/icvar.h"
 
@@ -140,7 +142,137 @@ bool HasVrTag(CEntityInstance * controller) {
     return has;
 }
 
+// --- the player's own server ------------------------------------------------------------
+
+AfxVrOwnServer::Lists g_Lists;
+AfxVrOwnServer::Fields g_ServerFields;
+
+// MirvVrOwnServer.h goes by the same picture of that list as HLAE does.
+static_assert(0x190 == offsetof(SDK::CSchemaSystem, m_nScopeSize) && 0x198 == offsetof(SDK::CSchemaSystem, m_pScopeArray)
+    && 8 == offsetof(SDK::CSchemaSystemTypeScope, m_szName) && 0x470 == offsetof(SDK::CSchemaSystemTypeScope, m_nNumDeclaredClasses) && 0x478 == offsetof(SDK::CSchemaSystemTypeScope, m_pDeclaredClasses)
+    && 24 == sizeof(SDK::CSchemaDeclaredClassEntry) && 0x20 == offsetof(SDK::CSchemaDeclaredClass, m_Class) && 8 == offsetof(SDK::CSchemaClass, m_szName)
+    && 0x24 == offsetof(SDK::CSchemaClass, m_nNumFields) && 0x30 == offsetof(SDK::CSchemaClass, m_pFields) && 32 == sizeof(SDK::CSchemaField) && 0x10 == offsetof(SDK::CSchemaField, m_nOffset), "SchemaSystem.h has changed");
+
+// The service of the engine's that holds a side's list, by the name of the side.
+AfxVrOwnServer::Place ServiceOf(const char * name) {
+    typedef void * (*CreateInterface_t)(const char * name, int * result);
+    HMODULE engine = GetModuleHandleW(L"engine2.dll");
+    CreateInterface_t create = engine ? (CreateInterface_t)GetProcAddress(engine, "CreateInterface") : nullptr;
+    return create ? (AfxVrOwnServer::Place)create(name, nullptr) : nullptr;
+}
+
+// Both sides' services are of one kind. Where the player's side keeps its list, which HLAE has
+// found in another way, is where the server keeps its own.
+AfxVrOwnServer::Place ServersList() {
+    static AfxVrOwnServer::Place server = nullptr;
+    static ptrdiff_t at = -1;
+    if (-1 == at) {
+        at = -2;
+        server = ServiceOf("GameResourceServiceServerV001");
+        const AfxVrOwnServer::Place client = ServiceOf("GameResourceServiceClientV001");
+        for (ptrdiff_t k = 0x20; client && server && k <= 0x100 && at < 0; k += 8) {
+            const void * list = nullptr;
+            if (ReadSafely(client + k, &list, sizeof(list)) && list && list == *g_pEntityList) at = k;
+        }
+        if (at < 0) advancedfx::Message("AFXVR: CS2's own number of rounds stays as it is: its lists are not where they were.\n");
+    }
+    AfxVrOwnServer::Place list = nullptr;
+    return at >= 0 && ReadSafely(server + at, &list, sizeof(list)) ? list : nullptr;
+}
+
+// Asked of CS2 once its server part is there. A few tries, and then never again.
+bool KnowServerFields() {
+    static int tries = 0;
+    static ULONGLONG next = 0;
+    const ULONGLONG now = GetTickCount64();
+    if (g_ServerFields.known || tries >= 5 || now < next) return g_ServerFields.known;
+    next = now + 3000;
+    tries++;
+    AfxVrOwnServer::Wanted wanted[] = {
+        { "CEntityInstance", "m_pEntity", 0, false }, { "CBasePlayerWeapon", "m_iClip1", 0, false }, { "CBaseEntity", "m_hOwnerEntity", 0, false },
+        { "CEconEntity", "m_AttributeManager", 0, false }, { "CAttributeContainer", "m_Item", 0, false }, { "CEconItemView", "m_iItemDefinitionIndex", 0, false },
+    };
+    if (!AfxVrOwnServer::FindFields(ReadSafely, (AfxVrOwnServer::Place)AFXADDR_GET(cs2_schemasystem_g_SchemaSystem), "server.dll", wanted, 6)) {
+        if (5 == tries) advancedfx::Message("AFXVR: CS2's own number of rounds stays as it is: its server part is not as it was.\n");
+        return false;
+    }
+    g_ServerFields.entry = wanted[0].at;
+    g_ServerFields.clip = wanted[1].at;
+    g_ServerFields.owner = wanted[2].at;
+    g_ServerFields.item = wanted[3].at + wanted[4].at + wanted[5].at;
+    g_ServerFields.name = (ptrdiff_t)AFXADDR_GET(cs2_client_CEntityIdentity_m_designerName_offset);
+    return g_ServerFields.known = true;
+}
+
+AfxVrOwnServer::Place EntryOf(CEntityInstance * entity) {
+    AfxVrOwnServer::Place entry = nullptr;
+    return entity && ReadSafely((const unsigned char *)entity + g_clientDllOffsets.CEntityInstance.m_pEntity, &entry, sizeof(entry)) ? entry : nullptr;
+}
+
+bool FindOwnGun(const AfxVrGameFacts & facts, AfxVrOwnServer::Found & found) {
+    if (!g_pEntityList || !*g_pEntityList || 0 == facts.item || 0 == facts.weaponId || 0 == facts.pawnId) return false;
+    const AfxVrOwnServer::Place mine = (AfxVrOwnServer::Place)*g_pEntityList, server = ServersList();
+    if (!server || !KnowServerFields()) return false;
+    AfxVrOwnServer::Held held;
+    held.pawn = facts.pawnId;
+    held.gun = facts.weaponId;
+    held.item = facts.item;
+    return AfxVrOwnServer::FindGun(ReadSafely, g_Lists, g_ServerFields, server, mine, held, found);
+}
+
+// The first thing it does may not be what it is thought to be, after an update of CS2 say.
+bool TellChanged(void * entity, void * function, const AfxVrOwnServer::Changed * changed) {
+    typedef void (__fastcall * StateChanged_t)(void * entity, const AfxVrOwnServer::Changed * changed);
+    __try {
+        ((StateChanged_t)function)(entity, changed);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+bool InServer(const void * function) {
+    HMODULE module = nullptr;
+    MEMORY_BASIC_INFORMATION is = {};
+    return function && GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCWSTR)function, &module)
+        && module && module == GetModuleHandleW(L"server.dll")
+        && 0 != VirtualQuery(function, &is, sizeof(is)) && 0 != (is.Protect & (PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY));
+}
+
+void * StateChangedOf(AfxVrOwnServer::Place entity) {
+    AfxVrOwnServer::Place table = nullptr;
+    void * function = nullptr;
+    return ReadSafely(entity, &table, sizeof(table)) && table && ReadSafely(table + 8 * AfxVrOwnServer::kStateChangedPlace, &function, sizeof(function)) ? function : nullptr;
+}
+
 } // namespace
+
+bool AfxVr_ThrowRounds(const AfxVrGameFacts & facts, int rounds) {
+    AfxVrOwnServer::Found found;
+    if (rounds <= 0 || !facts.valid || !facts.alive || !FindOwnGun(facts, found) || found.clip < rounds) return false;
+    const int left = found.clip - rounds;
+    SIZE_T put = 0;
+    if (!WriteProcessMemory(GetCurrentProcess(), (void *)(found.gun + g_ServerFields.clip), &left, sizeof(left), &put) || sizeof(left) != put) return false;
+
+    // And that it is to be sent, or the number on the screen would only follow at the next shot.
+    static bool tell = true, said = false;
+    bool told = false;
+    void * function = tell ? StateChangedOf(found.gun) : nullptr;
+    if (InServer(function) && function == StateChangedOf(found.pawn)) {
+        const uint32_t field = (uint32_t)g_ServerFields.clip;
+        AfxVrOwnServer::Changed changed = {};
+        changed.one = 1;
+        changed.count = changed.room = 1;
+        changed.fields = &field;
+        changed.line = changed.element = changed.path = -1;
+        told = tell = TellChanged((void *)found.gun, function, &changed);
+    }
+    if (!said) {
+        said = true;
+        advancedfx::Message("AFXVR: this match runs here, so CS2's own number of rounds goes down with a pulled slide%s.\n", told ? "" : "; the number on the screen follows at the next shot");
+    }
+    return true;
+}
 
 void AfxVr_ReadGameOffsets() {
     ptrdiff_t node = 0;
@@ -222,6 +354,14 @@ void AfxVr_ReadGameFacts(AfxVrGameFacts & facts) {
                         facts.reloading = 0 != reloading;
                         facts.reloadingKnown = true;
                     }
+                    if (!g_Lists.Known() && g_pEntityList && *g_pEntityList) {
+                        const AfxVrOwnServer::Place list = (AfxVrOwnServer::Place)*g_pEntityList;
+                        g_Lists.Learn(ReadSafely, list, EntryOf(pawn), facts.pawnId);
+                        g_Lists.Learn(ReadSafely, list, EntryOf(weapon), facts.weaponId);
+                        g_Lists.Learn(ReadSafely, list, EntryOf(player), (uint32_t)player->GetHandle().ToInt());
+                    }
+                    AfxVrOwnServer::Found found;
+                    if (FindOwnGun(facts, found)) facts.ownClip = found.clip;
                 }
             }
         }

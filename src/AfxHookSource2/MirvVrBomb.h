@@ -240,12 +240,16 @@ struct ServerLink {
     double at = 0.0, next = 0.0, tagSeen = 0.0;
     bool joined = false;             // a team has been picked on this map
     bool wantsRadio = true;          // a mod that can do without one says so
-    bool radio = false;              // the add-on answered to a hello with a radio in it
-    bool trying = false;             // such a hello is the one that is out
+    bool wantsRounds = true;         // and one that throws no rounds away
+    // What the add-on can do, by the hello it answered to: 1 the hands and the bomb, 2 the radio
+    // as well, 3 the rounds as well.
+    int can = 0;
+    int trying = 0;                  // the hello that is out
     std::string map;
 
     bool Live() const { return kLive == state; }
-    bool Radio() const { return kLive == state && radio; }
+    bool Radio() const { return kLive == state && wantsRadio && can >= 2; }
+    bool Rounds() const { return kLive == state && can >= 3; }
     // It was asked and has had its time: there is no add-on here.
     bool NoAnswer(double now) const { return kOff == state && hellos >= 3 && now >= next; }
 
@@ -276,8 +280,8 @@ struct ServerLink {
             if (now - at > 5.0) { state = kOff; hellos = 3; }
             return nullptr;
         case kAsked:
-            if (tag) { state = kLive; radio = trying; tagSeen = now; hellos = 0; }
-            else if (trying && now - at > 3.0) { trying = false; at = now; return "cs2vr_hello 1"; }      // an add-on from before the radio
+            if (tag) { state = kLive; can = trying; tagSeen = now; hellos = 0; }
+            else if (trying > 1 && now - at > 3.0) { trying = 3 == trying && wantsRadio ? 2 : 1; at = now; return Line(); }      // an older add-on
             else if (now - at > 5.0) state = kOff;
             return nullptr;
         case kLive:
@@ -292,9 +296,11 @@ private:
     const char * Hello(double now) {
         state = kAsked;
         at = now;
-        trying = wantsRadio;
-        return trying ? "cs2vr_hello 2" : "cs2vr_hello 1";
+        // Three has a radio in it: a player without one is not told about rounds either.
+        trying = !wantsRadio ? 1 : wantsRounds ? 3 : 2;
+        return Line();
     }
+    const char * Line() const { return 3 == trying ? "cs2vr_hello 3" : 2 == trying ? "cs2vr_hello 2" : "cs2vr_hello 1"; }
 };
 
 // A hand as it is told to the server: from the player's eyes, along the map's own axes and in

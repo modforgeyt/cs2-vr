@@ -116,9 +116,9 @@ static void TestPlant() {
 static void TestLink() {
     check::Case("a server without the add-on hears three hellos on a map, and nothing else");
     ServerLink link;
-    int hellos = 0, others = 0, olds = 0;            // olds: the question for an add-on from before the radio
+    int hellos = 0, others = 0, olds = 0, oldest = 0;            // olds: for an add-on from before the count of rounds; oldest: from before the radio
     double t = 0.0;
-    auto Run = [&](double s, const char * map, bool want, bool tag, bool team) { for (double e = t + s; t < e; t += 0.02) if (const char * c = link.Step(t, map, want, tag, team)) (0 == strcmp(c, "cs2vr_hello 2") ? hellos : 0 == strcmp(c, "cs2vr_hello 1") ? olds : others)++; };
+    auto Run = [&](double s, const char * map, bool want, bool tag, bool team) { for (double e = t + s; t < e; t += 0.02) if (const char * c = link.Step(t, map, want, tag, team)) (0 == strcmp(c, "cs2vr_hello 3") ? hellos : 0 == strcmp(c, "cs2vr_hello 2") ? olds : 0 == strcmp(c, "cs2vr_hello 1") ? oldest : others)++; };
     Run(20, "de_dust2", true, false, false); CHECK(0 == hellos + others);                  // still choosing a team
     Run(9, "de_dust2", true, false, true); CHECK(1 == hellos && !link.NoAnswer(t));
     Run(300, "de_dust2", true, false, true); CHECK(3 == hellos && 0 == others && link.NoAnswer(t) && !link.Live());
@@ -142,18 +142,23 @@ static void TestLink() {
     link = ServerLink(); hellos = others = 0;                                               // a Steam group called VR
     Run(300, "de_dust2", true, true, true); CHECK(0 == hellos && 1 == others && !link.Live() && link.NoAnswer(t));
     check::Case("which add-on it is: with a radio, or from before it");
-    link = ServerLink(); hellos = others = olds = 0;
+    link = ServerLink(); hellos = others = olds = oldest = 0;
     Run(6, "de_dust2", true, false, true); CHECK(1 == hellos && 0 == olds && !link.Radio());
-    Run(0.5, "de_dust2", true, true, true); CHECK(link.Live() && link.Radio() && 0 == olds);
+    Run(0.5, "de_dust2", true, true, true); CHECK(link.Live() && link.Radio() && link.Rounds() && 0 == olds);
     Run(4, "de_dust2", true, false, true); CHECK(!link.Radio());
-    link = ServerLink(); hellos = others = olds = 0;
-    Run(7.1, "de_dust2", true, false, true); CHECK(1 == hellos && 1 == olds);
-    Run(1, "de_dust2", true, true, true); CHECK(link.Live() && !link.Radio());
+    link = ServerLink(); hellos = others = olds = oldest = 0;
+    Run(7.1, "de_dust2", true, false, true); CHECK(1 == hellos && 1 == olds && 0 == oldest);
+    Run(1, "de_dust2", true, true, true); CHECK(link.Live() && link.Radio() && !link.Rounds());
+    link = ServerLink(); hellos = others = olds = oldest = 0;
+    Run(10.2, "de_dust2", true, false, true); CHECK(1 == hellos && 1 == olds && 1 == oldest);
+    Run(1, "de_dust2", true, true, true); CHECK(link.Live() && !link.Radio() && !link.Rounds());
     Run(0.1, "de_nuke", true, true, true); CHECK(!link.Live() && !link.Radio());
-    link = ServerLink(); hellos = others = olds = 0;
-    Run(300, "de_dust2", true, false, true); CHECK(3 == hellos && 3 == olds && 0 == others && link.NoAnswer(t));
-    link = ServerLink(); link.wantsRadio = false; hellos = others = olds = 0;
-    Run(300, "de_dust2", true, false, true); CHECK(0 == hellos && 3 == olds && 0 == others);
+    link = ServerLink(); hellos = others = olds = oldest = 0;
+    Run(300, "de_dust2", true, false, true); CHECK(3 == hellos && 3 == olds && 3 == oldest && 0 == others && link.NoAnswer(t));
+    link = ServerLink(); link.wantsRadio = false; hellos = others = olds = oldest = 0;
+    Run(300, "de_dust2", true, false, true); CHECK(0 == hellos && 0 == olds && 3 == oldest && 0 == others);
+    link = ServerLink(); link.wantsRounds = false; hellos = others = olds = oldest = 0;
+    Run(300, "de_dust2", true, false, true); CHECK(0 == hellos && 3 == olds && 3 == oldest && 0 == others);
     CHECK(IsVrTag("VR") && !IsVrTag("[VR]") && !IsVrTag("VRX") && !IsVrTag("") && !IsVrTag(nullptr));
 }
 

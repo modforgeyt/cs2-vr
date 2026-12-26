@@ -24,6 +24,9 @@ struct AfxVrGameFacts {
     unsigned weaponId = 0;    // this very gun
     int reserve = -1;         // rounds not in it; -1: not known
     bool reloading = false, reloadingKnown = false;
+    // The rounds in the same gun as the server has them, when the match runs in the player's
+    // own CS2; -1 on a server anywhere else.
+    int ownClip = -1;
 
     // Everything carried, by item definition index.
     static const int kMostCarried = 16;
@@ -50,6 +53,11 @@ struct AfxVrGameFacts {
 void AfxVr_ReadGameOffsets();
 
 void AfxVr_ReadGameFacts(AfxVrGameFacts & facts);
+
+// Takes `rounds` out of the gun in the player's own hand, on the player's own server: the ones
+// that pulling its slide has thrown away. False anywhere else, and when it cannot be done for
+// certain. Never puts any in.
+bool AfxVr_ThrowRounds(const AfxVrGameFacts & facts, int rounds);
 
 // A number setting of the game's, or `fallback` if there is none by that name or its value
 // is outside what makes sense.

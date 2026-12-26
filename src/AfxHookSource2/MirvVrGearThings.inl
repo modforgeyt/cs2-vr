@@ -1109,6 +1109,8 @@ bool Draw(int thing, const Pen & p) {
         for (int i = 0; i < 8; i++) { const float a = kPi / 4 * (float)i; Round(p.In(Shift(cosf(a) * 0.0145f, -0.012f, sinf(a) * 0.0145f)).In(About(0, -90)), V3(0, 0, 0), 0.0050f, 0.036f); }
         return true;
     case kShell: Shell(p, 0.064f); return true;
+    case kPistolRound: Round(p, V3(0, 0, 0), 0.0050f, 0.030f); return true;      // pointing ahead, as they leave a gun
+    case kRifleRound: Round(p, V3(0, 0, 0), 0.0048f, 0.057f); return true;
     case kRadio: RadioSet(p); return true;
     case kRadioLight: RadioLights(p); return true;
     case kRadioClipT: case kRadioClipCt: RadioClip(p, kRadioClipCt == thing); return true;

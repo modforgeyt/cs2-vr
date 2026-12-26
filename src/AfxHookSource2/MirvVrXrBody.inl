@@ -63,8 +63,12 @@ double g_HintUntil = 0.0;
 std::string g_HintOnce;                      // said for a moment, ahead of the standing advice
 
 // A magazine that has been let go of.
-struct Falling { bool on = false; float at[3] = {}, speed[3] = {}; XrQuaternionf turn = {}; double since = 0.0; int feed = 0, item = 0; };
-Falling g_Falling[4];
+struct Falling { bool on = false; float at[3] = {}, speed[3] = {}; XrQuaternionf turn = {}; double since = 0.0; int feed = 0, item = 0, thing = 0; };
+Falling g_Falling[8];
+
+// The rounds that pulling a slide throws away, as far as a server that is not here goes.
+AfxVrBody::ClipCall g_ClipCall;
+double g_ClipQuietUntil = -1.0;              // CS2's number of rounds may fall with no shot fired
 
 const AfxVrBody::Gun * GunInHand() {
     if (!g_Facts.valid || !g_Facts.alive || !g_Facts.weapon[0]) return nullptr;
@@ -128,9 +132,10 @@ XrVector3f OnGun(float forward, float up, float right) {
     return v;
 }
 
-void LetFall(const XrVector3f & at, const XrQuaternionf & turn, const AfxVrBody::Gun * gun) {
+Falling & LetFall(const XrVector3f & at, const XrQuaternionf & turn, const AfxVrBody::Gun * gun) {
+    const int most = sizeof(g_Falling) / sizeof(g_Falling[0]);
     int oldest = 0;
-    for (int i = 0; i < 4; i++) { if (!g_Falling[i].on) { oldest = i; break; } if (g_Falling[i].since < g_Falling[oldest].since) oldest = i; }
+    for (int i = 0; i < most; i++) { if (!g_Falling[i].on) { oldest = i; break; } if (g_Falling[i].since < g_Falling[oldest].since) oldest = i; }
     Falling & f = g_Falling[oldest];
     f = Falling();
     f.on = true;
@@ -139,6 +144,21 @@ void LetFall(const XrVector3f & at, const XrQuaternionf & turn, const AfxVrBody:
     f.since = NowSeconds();
     f.feed = gun ? gun->feed : AfxVrBody::kFeedMagazine;
     f.item = gun ? gun->index : 7;
+    return f;
+}
+
+// A round that was in the gun flies out to its right, as it does when it is fired.
+void ThrowOut(const AfxVrBody::Gun * gun) {
+    using namespace AfxVrBody;
+    const bool pistol = gun->length < 0.30f;
+    const XrQuaternionf aim = TiltedAim(g_AimPose[1].orientation);
+    const float ahead = pistol ? 0.035f : gun->loadForward < 0.05f ? 0.06f : 0.6f * gun->loadForward;
+    Falling & f = LetFall(OnGun(ahead, pistol ? 0.065f : 0.055f, 0.022f), aim, gun);
+    f.thing = kFeedShells == gun->feed || 27 == gun->index ? MirvVrGear::kShell : pistol || 17 == gun->index || 23 == gun->index || 24 == gun->index || 26 == gun->index || 34 == gun->index ? MirvVrGear::kPistolRound : MirvVrGear::kRifleRound;
+    static int n = 0;
+    const float some = 0.15f * (float)(n++ % 3 - 1);
+    const XrVector3f v = Turned(aim, 1.5f + some, 0.9f - some, 0.35f + some);
+    f.speed[0] = v.x; f.speed[1] = v.y + 0.7f; f.speed[2] = v.z;
 }
 
 void StopBody() {
@@ -162,6 +182,25 @@ void BeltEyes(const XrPosef & head, float out[3]) {
     const float eyes[3] = { head.position.x, head.position.y, head.position.z };
     const float turn[4] = { head.orientation.x, head.orientation.y, head.orientation.z, head.orientation.w };
     AfxVrBody::BodyEyes(eyes, turn, g_Body.yaw, out);
+}
+
+// The rounds that were thrown away, taken off CS2's own number where that can be done: at once in
+// a match that runs here, by its add-on on a server that has one. Anywhere else the hand's own
+// count holds the trigger, and CS2's number stays too high until the next magazine.
+void CountTheThrown(const AfxVrBody::ReloadInput & in) {
+    const bool here = g_Facts.ownClip >= 0;
+    const int held = g_Reload.Held();
+    if (here && held > 0 && !in.reloading && AfxVr_ThrowRounds(g_Facts, held)) {
+        g_Reload.Booked(held);
+        g_Facts.ownClip -= held;
+        g_ClipQuietUntil = in.now + 1.0;
+    }
+    int booked = 0;
+    const int left = g_ClipCall.Step(in.now, !here && g_Link.Rounds() && in.waste, in.weapon, g_Facts.clip, g_Reload.Held(), in.reloading, in.shot, booked);
+    g_Reload.Booked(booked);
+    if (left < 0) return;
+    g_ClipQuietUntil = in.now + 1.0;
+    QueueCommand(("cs2vr_clip " + std::to_string(in.gun->index) + " " + std::to_string(left)).c_str());
 }
 
 // Once a frame while playing, before the buttons: what each hand is at, and what its squeeze
@@ -296,13 +335,17 @@ void HandsOnBody(float dt, bool eject) {
     in.now = now;
     in.gun = gun;
     in.weapon = g_Facts.weaponId ? g_Facts.weaponId : (unsigned)gun->index;
-    in.clip = g_Facts.clip;
+    // On the player's own server its number is the true one; the player's side may be behind.
+    in.clip = g_Facts.ownClip >= 0 && g_Facts.ownClip < g_Facts.clip ? g_Facts.ownClip : g_Facts.clip;
     in.reserve = g_Facts.reserve;
     in.reloading = g_Facts.reloading;
     in.reloadingKnown = g_Facts.reloadingKnown;
     in.ejectButton = eject;
     in.shot = g_ShotNow;
     in.boltEveryShot = g_Settings.boltEveryShot;
+    in.waste = g_Settings.rackWaste;
+    in.endless = g_EndlessAmmo;
+    in.twoHands = g_Hold.both;
     g_ShotNow = false;
     in.handValid = g_HandValid[0] && g_HandValid[1] && g_AimValid[1];
     in.grab = grabs;
@@ -318,7 +361,9 @@ void HandsOnBody(float dt, bool eject) {
         float away = 0.0f;
         const float f = in.forward - gun->loadForward, u = in.up - gun->loadUp;
         const float toLoad = sqrtf(f * f + u * u + in.right * in.right);
+        away = 9.0f;
         in.atFront = LeftAtFront(&away) && away < toLoad;
+        in.toFront = away;
         const float cf = in.forward - gun->cockForward, cu = in.up - gun->cockUp, cr = in.right - gun->cockRight;
         if (atRadio && toRadio < toLoad && toRadio < sqrtf(cf * cf + cu * cu + cr * cr)) in.grab = false;
     }
@@ -329,6 +374,7 @@ void HandsOnBody(float dt, bool eject) {
     if (eject && kFeedShells == gun->feed) SayOnce("Grab a shell at your left hip");
 
     const int events = g_Reload.Step(in);
+    CountTheThrown(in);
     if (grabs) g_LeftTaken = in.grab && g_Reload.consumed;
     if (!left) g_LeftTaken = false;
 
@@ -341,13 +387,19 @@ void HandsOnBody(float dt, bool eject) {
     if (events & kEventLoad) { Buzz(0, 1.0f, 40.0f); Buzz(1, 0.5f, 30.0f); }
     if (events & kEventGrip) Buzz(0, 0.4f, 15.0f);
     if (events & kEventCock) { Buzz(0, 1.0f, 50.0f); Buzz(1, 0.7f, 40.0f); }
+    if (events & kEventThrown) {
+        ThrowOut(gun);
+        if (g_Settings.hints) SayOnce(g_Reload.rounds < 0 ? "One round out" : 0 == g_Reload.rounds ? "That was the last one" : (std::to_string(g_Reload.rounds) + " left").c_str(), 1.0);
+    }
+    // The hand that has worked a pump holds the gun up with it.
+    if ((events & kEventCock) && IsPump(gun) && left && !g_Hold.both) g_FrontGrabbed = true;
     // A fresh one is never thrown away: CS2 has not counted it, so it is on the belt again.
     if (events & kEventDrop) { Buzz(0, 0.4f, 20.0f); if (g_Settings.hints && !in.atPouch && in.grab) SayOnce("Back on your belt", 1.0); }
     if (events & kEventRefused) { Buzz(0, 0.3f, 60.0f); SayOnce(g_Reload.full ? "It is already full" : "No ammo left for it"); }
     if (events) {
-        advancedfx::Message("AFXVR: hands on %s:%s%s%s%s%s%s%s  clip %i, reserve %i%s, belt %i, CS2 %s\n", gun->name,
+        advancedfx::Message("AFXVR: hands on %s:%s%s%s%s%s%s%s%s  clip %i, reserve %i%s, belt %i, CS2 %s\n", gun->name,
             events & kEventEject ? " magazine out" : "", events & kEventTake ? " ammo taken" : "", events & kEventLoad ? " loaded" : "",
-            events & kEventCock ? " cocked" : "", events & kEventRefused ? " refused" : "", events & kEventDrop ? " put back" : "",
+            events & kEventCock ? " cocked" : "", events & kEventThrown ? " and a round thrown out" : "", events & kEventRefused ? " refused" : "", events & kEventDrop ? " put back" : "",
             events & kEventAskReload ? " asked CS2" : "", g_Facts.clip, g_Facts.reserve, g_EndlessAmmo ? " (endless)" : "", g_Reload.Left(g_Facts.reserve, gun),
             !g_Facts.reloadingKnown ? "not known" : g_Facts.reloading ? "reloading" : "not reloading");
     }
@@ -355,7 +407,7 @@ void HandsOnBody(float dt, bool eject) {
 
 // Whether a button that fires may reach the game. A pull that may not says why.
 bool FireAllowed(bool pressed, HeldBack & button) {
-    const bool may = !HandReloadWorks() || g_Reload.CanFire();
+    const bool may = !HandReloadWorks() || (g_Reload.CanFire() && !g_ClipCall.Waits(NowSeconds()));
     if (!may) {
         button.locked = true;
         if (pressed && !button.was) Buzz(1, 0.25f, 12.0f);
@@ -528,7 +580,7 @@ void EngineThread_BuildBody(const XrPosef & head, float dt) {
     g_HintText.clear();
     const double now = NowSeconds();
     const bool playing = AfxVrMath::kVrModePlay == g_Mode.mode && !g_Mode.sheet && g_Facts.valid && g_Facts.alive;
-    if (!playing) { g_Body.valid = false; for (int i = 0; i < 4; i++) g_Falling[i].on = false; StopFigure(); return; }
+    if (!playing) { g_Body.valid = false; for (Falling & f : g_Falling) f.on = false; StopFigure(); return; }
 
     float pitch, yaw, roll;
     XrQuatToSourceAngles(head.orientation, pitch, yaw, roll);
@@ -647,7 +699,7 @@ void EngineThread_BuildBody(const XrPosef & head, float dt) {
             AddAmmo(t, gun->feed, gun->index);
             if (g_Scene.count > had) g_Scene.items[had].lit = 1.0f;
         }
-        if (kUncocked == step) {
+        if (kUncocked == step || g_Reload.gripping) {
             // The handle to pull. CS2's own slide cannot be moved, so this one stands for it
             // and comes back with the hand.
             const float back = g_Reload.gripping ? (g_Reload.gripBack > 0.0f ? g_Reload.gripBack : 0.0f) : 0.0f;
@@ -677,16 +729,17 @@ void EngineThread_BuildBody(const XrPosef & head, float dt) {
     }
 
     // --- what was let go of ---
-    for (int i = 0; i < 4; i++) {
-        Falling & f = g_Falling[i];
+    for (Falling & f : g_Falling) {
         if (!f.on) continue;
         const float age = (float)(now - f.since);
         if (age > 0.9f) { f.on = false; continue; }
         f.speed[1] -= 9.8f * dt;
         for (int k = 0; k < 3; k++) f.at[k] += f.speed[k] * dt;
-        f.turn = QuatMul(f.turn, QuatAxisAngle(1.0f, 0.0f, 0.0f, 3.0f * dt));
+        f.turn = QuatMul(f.turn, f.thing ? QuatAxisAngle(0.0f, 1.0f, 0.0f, -14.0f * dt) : QuatAxisAngle(1.0f, 0.0f, 0.0f, 3.0f * dt));
         const Thing t = { { f.at[0], f.at[1], f.at[2] }, f.turn, age < 0.6f ? 1.0f : (0.9f - age) / 0.3f };
-        AddAmmo(t, f.feed, f.item);
+        if (!f.thing) { AddAmmo(t, f.feed, f.item); continue; }
+        // A shell stands upright by itself, and lies in a gun.
+        AddItem(f.thing, t.at, MirvVrGear::kShell == f.thing ? QuatMul(t.turn, QuatAxisAngle(1.0f, 0.0f, 0.0f, 1.5707963f)) : t.turn, t.solid);
     }
 
     // --- the words ---
@@ -750,6 +803,7 @@ void TellTheServer(const char * level) {
     const bool live = g_Link.Live();
     const bool say = inVr && g_Settings.vrTag;
     g_Link.wantsRadio = g_Settings.radio;
+    g_Link.wantsRounds = g_Settings.rackWaste && g_Settings.handReload;
     const char * line = g_Link.Step(now, level,
         say && (g_Facts.valid || AfxVrBomb::ServerLink::kOff != g_Link.state), tag,
         g_Facts.valid && (2 == g_Facts.team || 3 == g_Facts.team));
@@ -757,7 +811,7 @@ void TellTheServer(const char * level) {
         QueueCommand(line);
         if (0 != strcmp(line, "cs2vr_hello 0")) advancedfx::Message("AFXVR: told the server this player is in VR.\n");
     }
-    if (live != g_Link.Live()) advancedfx::Message(live ? "AFXVR: the server's VR add-on is gone.\n" : "AFXVR: the server has the VR add-on%s.\n", g_Link.Radio() ? ", with the radio" : "");
+    if (live != g_Link.Live()) advancedfx::Message(live ? "AFXVR: the server's VR add-on is gone.\n" : "AFXVR: the server has the VR add-on%s%s.\n", g_Link.Radio() ? ", with the radio" : "", g_Link.Rounds() ? " and the count of rounds" : "");
 
     // Without the add-on, the name itself is asked for, once a map. Not before: the add-on
     // leaves a name alone that says VR already, and then never answers.

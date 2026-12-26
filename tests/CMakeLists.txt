@@ -77,6 +77,17 @@ endif()
 
 add_test(NAME bomb COMMAND test-bomb)
 
+# The rounds in the gun, on a server in the player's own CS2.
+add_executable(test-own-server test-own-server.cpp)
+
+if(MSVC)
+    target_compile_options(test-own-server PRIVATE /W4)
+else()
+    target_compile_options(test-own-server PRIVATE -Wall -Wextra)
+endif()
+
+add_test(NAME own-server COMMAND test-own-server)
+
 # The walkie-talkie.
 add_executable(test-radio test-radio.cpp)
 

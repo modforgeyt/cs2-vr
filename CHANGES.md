@@ -74,3 +74,12 @@ change made here.
   shells, the revolver's loader, the pin's ring, the lighter, the knife, grenades and the bomb. What
   the left hand carries now lies in its palm. New fingertips, nails and skin, and the stitches on a
   bent cuff stay on the cloth. How a gun, the belt and the radio work is unchanged.
+- 0.9.2: pulling the slide of a loaded gun again throws a round out, until it is empty; the first pull
+  after a fresh magazine is free, and so is the one after a shot from a bolt or a pump. It works over
+  and over in one squeeze, a pump is worked from the hold, and a hand that only steadies the gun does
+  nothing. The round is seen flying out, and a setting turns it off. In a match that runs in the
+  player's own CS2, CS2's number of rounds is lowered with it, for the gun in the player's own hand
+  and never upwards. A server's add-on can do the same when it answers `cs2vr_hello 3`; anywhere else
+  the mod keeps count and holds the trigger. Fixed in reloading: when CS2 said it had finished a moment before the
+  rounds were in, a second magazine could be used up; a shotgun's pump could only be worked after
+  letting go of it.

@@ -58,6 +58,7 @@ struct Settings {
     int sway = 2;               // how a gun wavers in one hand: 0 not at all, 3 a lot
     int knifeSwing = 2;         // 0 off; 1 only hard swings count, 2 ordinary ones, 3 light ones too
     bool boltEveryShot = false; // bolts and pumps are worked after each shot too
+    bool rackWaste = true;      // pulling the slide of a loaded gun again throws a round away
     int beltDown = 62;          // centimetres from the eyes to the belt
     bool hints = true;          // what to do next, over the gun
     bool vrTag = true;          // ask the server to show VR beside the name
@@ -154,9 +155,9 @@ inline std::string Serialize(const Settings & s) {
         (double)s.gunForward, (double)s.gunRight, (double)s.gunUp, (double)s.aimTilt,
         s.snapTurn, s.vibration ? 1 : 0, s.crosshair ? 1 : 0, (double)s.hudSpread);
     std::string out = text;
-    snprintf(text, sizeof(text), "belt=%d\nhandReload=%d\nboltEveryShot=%d\nbeltDown=%d\nhints=%d\nvrTag=%d\ngrenadeByHand=%d\nknifeSwing=%d\nbombByHand=%d\nshowHands=%d\nmenuRoom=%d\ngear=%d\ngameModels=%d\nbody=%d\nownArms=%d\nbodyBehind=%d\nradio=%d\nsway=%d\n",
+    snprintf(text, sizeof(text), "belt=%d\nhandReload=%d\nboltEveryShot=%d\nbeltDown=%d\nhints=%d\nvrTag=%d\ngrenadeByHand=%d\nknifeSwing=%d\nbombByHand=%d\nshowHands=%d\nmenuRoom=%d\ngear=%d\ngameModels=%d\nbody=%d\nownArms=%d\nbodyBehind=%d\nradio=%d\nsway=%d\nrackWaste=%d\n",
         s.belt ? 1 : 0, s.handReload ? 1 : 0, s.boltEveryShot ? 1 : 0, s.beltDown, s.hints ? 1 : 0, s.vrTag ? 1 : 0,
-        s.grenadeByHand ? 1 : 0, s.knifeSwing, s.bombByHand ? 1 : 0, s.showHands ? 1 : 0, s.menuRoom ? 1 : 0, s.gear, s.gameModels ? 1 : 0, s.body ? 1 : 0, s.ownArms ? 1 : 0, s.bodyBehind ? 1 : 0, s.radio ? 1 : 0, s.sway);
+        s.grenadeByHand ? 1 : 0, s.knifeSwing, s.bombByHand ? 1 : 0, s.showHands ? 1 : 0, s.menuRoom ? 1 : 0, s.gear, s.gameModels ? 1 : 0, s.body ? 1 : 0, s.ownArms ? 1 : 0, s.bodyBehind ? 1 : 0, s.radio ? 1 : 0, s.sway, s.rackWaste ? 1 : 0);
     out += text;
     if (!s.menuSpot.empty()) out += "menuSpot=" + s.menuSpot + "\n";
     if (!s.server.empty()) out += "server=" + s.server + "\n";
@@ -208,6 +209,7 @@ inline Settings Parse(const std::string & text) {
         else if ("knifeSwing" == key) s.knifeSwing = n;
         else if ("sway" == key) s.sway = n;
         else if ("boltEveryShot" == key) s.boltEveryShot = 0 != n;
+        else if ("rackWaste" == key) s.rackWaste = 0 != n;
         else if ("beltDown" == key) s.beltDown = n;
         else if ("hints" == key) s.hints = 0 != n;
         else if ("vrTag" == key) s.vrTag = 0 != n;
@@ -371,7 +373,7 @@ enum Item {
     kItemBelt, kItemHandReload, kItemBolts, kItemBeltDown, kItemHints, kItemVrTag,
     kItemGrenades, kItemKnife, kItemBomb, kItemShowHands, kItemMenuRoom,
     kItemGear, kItemGameModels,
-    kItemBody, kItemOwnArms, kItemBodyBehind, kItemRadio, kItemSway, kItemCount
+    kItemBody, kItemOwnArms, kItemBodyBehind, kItemRadio, kItemSway, kItemWaste, kItemCount
 };
 
 enum Page { kPageGraphics, kPageGun, kPageBelt, kPageBody, kPagePlay, kPageCount };
@@ -411,6 +413,7 @@ inline const std::vector<MenuRow> & MenuRows() {
         { kItemBomb,        kPageBelt, "Bomb",                  true },
         { kItemKnife,       kPageBelt, "Swing the knife",       true },
         { kItemBolts,       kPageBelt, "Bolt and pump",         true },
+        { kItemWaste,       kPageBelt, "Slide pulled again",    true },
         { kItemBeltDown,    kPageBelt, "Belt lower / higher",   true },
         { kItemHints,       kPageBelt, "Reload hints",          true },
 
@@ -505,6 +508,7 @@ inline void Adjust(Settings & s, int item, int direction, const std::vector<int>
     case kItemKnife:      s.knifeSwing += d; break;
     case kItemSway:       s.sway += d; break;
     case kItemBolts:      s.boltEveryShot = !s.boltEveryShot; break;
+    case kItemWaste:      s.rackWaste = !s.rackWaste; break;
     case kItemBeltDown:   s.beltDown -= 2 * d; break;
     case kItemGameModels: s.gameModels = !s.gameModels; break;
     case kItemBody:       s.body = !s.body; break;
@@ -559,6 +563,7 @@ inline std::string ValueText(const Settings & s, int item, int currentRate) {
         return swings[ClampInt(s.knifeSwing, 0, 3)];
     }
     case kItemBolts:      return s.boltEveryShot ? "Every shot" : "Reloads";
+    case kItemWaste:      return s.rackWaste ? "Wastes a round" : "Does nothing";
     case kItemBeltDown:   snprintf(t, sizeof(t), "%d in", (int)((float)s.beltDown / 2.54f + 0.5f)); return t;
     case kItemHints:      return s.hints ? "On" : "Off";
     case kItemSway: {

@@ -45,7 +45,10 @@ SOURCESDK::CS2::ISource2EngineToClient * g_pEngineToClient = &eng;
 CMirvTime g_MirvTime; bool CMirvTime::GetCurrentDemoTick(int&){return false;} float CMirvTime::interval_per_tick_get(){return 1/64.f;}
 // ---- the pretend game
 static AfxVrGameFacts facts;
-void AfxVr_ReadGameFacts(AfxVrGameFacts & f) { f = facts; }
+// g_own: the match runs in this CS2. Its server's number of rounds is the true one, and the player's side is behind.
+static bool g_own; static int g_ownClip, g_behind, g_thrown;
+void AfxVr_ReadGameFacts(AfxVrGameFacts & f) { if (g_own && facts.clip != g_ownClip && ++g_behind > 4) { facts.clip = g_ownClip; g_behind = 0; } facts.ownClip = g_own ? g_ownClip : -1; f = facts; }
+bool AfxVr_ThrowRounds(const AfxVrGameFacts & f, int n) { if (!g_own || n <= 0 || g_ownClip < n || facts.reloading) return false; g_ownClip -= n; g_thrown += n; return true; }
 void AfxVr_ReadGameOffsets() {}
 static float g_infinite; float AfxVr_ReadNumber(const char * n, float, float, float d) { return strcmp(n,"sv_infinite_ammo") ? d : g_infinite; }
 static AfxVrScene::Marks marks; static bool g_noRoom; static std::string g_room="de_mirage_vanity";
@@ -193,7 +196,7 @@ static bool g_server, g_endless; static int magSize=30; static double relAt; sta
 static bool IsKey(int k,int vk){return k==vk||k==-(int)MapVirtualKeyA(vk,MAPVK_VK_TO_VSC);}
 static void Serve(){ if(!g_server)return; for(;keyAt<keys.size();keyAt++)if(keys[keyAt].second&&IsKey(keys[keyAt].first,'R')){asked++;if(!facts.reloading&&facts.clip<magSize&&facts.reserve>0){facts.reloading=true;relAt=T;}}
   if(facts.reloading&&T-relAt>2.0){const B::Gun*g=B::GunByIndex(facts.item);if(g&&B::kFeedShells==g->feed){facts.clip++;if(!g_endless)facts.reserve--;relAt=T-1.5;if(facts.clip>=magSize||!facts.reserve)facts.reloading=false;}
-   else{/* a whole magazine in, and what was left in the old one is gone */facts.clip=magSize;if(!g_endless)facts.reserve--;facts.reloading=false;}} }
+   else{/* a whole magazine in, and what was left in the old one is gone */facts.clip=g_ownClip=magSize;if(!g_endless)facts.reserve--;facts.reloading=false;}} }
 static void Step(int n){for(int i=0;i<n;i++){Serve();Frame();}}
 // Until everything that was asked for has been made: the shapes are built on a thread of their own.
 static void Built(){DWORD t=GetTickCount();Step(4);while(!MirvVrProps::Settled()&&GetTickCount()-t<60000)Step(4);Step(2);printf("shapes made in %lu ms\n",GetTickCount()-t);}
@@ -330,7 +333,7 @@ static void BeltRun(){
 static void Hands(){
   printf("== hands\n");g_server=true;head={0,0,0,1.6f,0};hand[1]={0,0,.2f,1.35f,-.35f};hand[0]={0,0,-.2f,1.35f,-.3f};
   const float eyes[3]={0,1.6f,0};float p[3];
-  bool tag=false;Wait(3500);Wait(32000);EXPECT(Sent("cs2vr_hello 1")==3&&Sent("cs2vr_hello 0")==0&&Sent("cs2vr_pose")==0,"hello %d pose %d",Sent("cs2vr_hello 1"),Sent("cs2vr_pose"));for(auto&s:g_sent){tag|=s=="setinfo name \"[VR] Greg\"";}EXPECT(tag,"name tag");
+  bool tag=false;Wait(3500);Wait(40000);EXPECT(Sent("cs2vr_hello 1")==3&&Sent("cs2vr_hello 0")==0&&Sent("cs2vr_pose")==0,"hello %d pose %d",Sent("cs2vr_hello 1"),Sent("cs2vr_pose"));for(auto&s:g_sent){tag|=s=="setinfo name \"[VR] Greg\"";}EXPECT(tag,"name tag");
   float white[4]={0,0,0,1};(void)white;
   int guns[]={1,2,3,4,7,8,9,10,11,13,14,16,17,19,23,24,26,27,28,30,32,33,34,36,38,39,40,60,61,63,64,25,29,35};
   for(int gi:guns){const B::Gun*g=B::GunByIndex(gi);strcpy(facts.weapon,"weapon_x");facts.item=gi;facts.weaponId=1000+gi;magSize=B::AmmoFor(g).rounds;facts.clip=magSize/3;facts.reserve=B::AmmoFor(g).spare;facts.reloading=false;facts.reloadingKnown=true;Carry({gi,42});asked=0;
@@ -389,11 +392,11 @@ static const Lay & Pad(){const Lay*l=ByW(384);return l?*l:g_noLay;}
 static void Tip(float u,float v,float front){const Lay l=Pad();float x=(u-.5f)*l.w,y=(.5f-v)*l.h,d[3];AfxVrMath::QuatRotate(l.pose.orientation.x,l.pose.orientation.y,l.pose.orientation.z,l.pose.orientation.w,x,y,front,d[0],d[1],d[2]);hand[0].yaw=hand[0].pitch=0;hand[0].x=l.pose.position.x+d[0];hand[0].y=l.pose.position.y+d[1];hand[0].z=l.pose.position.z+d[2]+.05f;}
 static bool TypeKeys(const char*code){for(;*code;code++){if(!ByW(384)||Pad().w<=0)return false;float u=0,v=0;for(int i=0;i<AfxVrBomb::kKeys;i++){auto k=AfxVrBomb::KeyAt(i);if(k.what==*code){u=(k.x+59)/384.f;v=(k.y+50)/576.f;}}for(float f=.04f;f>-.012f;f-=.008f){Tip(u,v,f);Step(1);if(!ByW(384))return true;}for(float f=-.012f;f<.045f;f+=.012f){Tip(u,v,f);Step(1);if(!ByW(384))return true;}}return true;}
 static void Away(){hand[0]={0,0,-.35f,1.25f,-.2f};Step(3);}
-static bool g_adds,g_addBusy,g_addsRadio;static size_t g_heard;static double g_holdAt;static int g_plants,g_pickups,g_slot5,g_serverArm,g_serverGrab;static bool g_touch;
+static bool g_adds,g_addBusy,g_addsRadio,g_addsRounds;static int g_clipLines;static size_t g_heard;static double g_holdAt;static int g_plants,g_pickups,g_slot5,g_serverArm,g_serverGrab;static bool g_touch;
 // CS2 and, where g_adds, the add-on
 static void World(){for(;g_heard<g_sent.size();g_heard++){const std::string&c=g_sent[g_heard];
    if(c=="slot5"){g_slot5++;bool has=false;for(int i=0;i<facts.carriedCount;i++)has|=facts.carried[i]==49;if(has){strcpy(facts.weapon,"weapon_c4");facts.item=49;facts.weaponId=4949;facts.clip=-1;}}
-   if(g_adds){if(c=="cs2vr_hello 1"||(g_addsRadio&&c=="cs2vr_hello 2"))facts.vrTag=true;if(c=="cs2vr_hello 0")facts.vrTag=false;if(!g_addBusy&&facts.bombLying){if(c=="cs2vr_bomb arm"){g_serverArm++;facts.bombLying=false;g_plants++;}if(c=="cs2vr_bomb grab"){g_serverGrab++;facts.bombLying=false;Carry({7,49});}}}}
+   if(g_adds){if(c=="cs2vr_hello 1"||(g_addsRadio&&c=="cs2vr_hello 2")||(g_addsRounds&&c=="cs2vr_hello 3"))facts.vrTag=true;if(g_addsRounds&&!strncmp(c.c_str(),"cs2vr_clip ",11)){int item=0,clip=-1;g_clipLines++;EXPECT(sscanf(c.c_str()+11,"%d %d",&item,&clip)==2&&item==facts.item&&clip>=0&&clip<facts.clip,"%s with %d in it",c.c_str(),facts.clip);if(item==facts.item&&clip>=0&&clip<facts.clip&&!facts.reloading)facts.clip=clip;}if(c=="cs2vr_hello 0")facts.vrTag=false;if(!g_addBusy&&facts.bombLying){if(c=="cs2vr_bomb arm"){g_serverArm++;facts.bombLying=false;g_plants++;}if(c=="cs2vr_bomb grab"){g_serverGrab++;facts.bombLying=false;Carry({7,49});}}}}
   bool use=KeyDown('E');if(use&&facts.bombLying&&g_touch){facts.bombLying=false;g_pickups++;Carry({7,49});}
   if(facts.item==49&&leftDown>leftUp&&facts.inBombSite){if(g_holdAt<0)g_holdAt=T;if(T-g_holdAt>3.2){g_plants++;Carry({7});strcpy(facts.weapon,"weapon_ak47");facts.item=7;facts.weaponId=6001;facts.clip=30;g_holdAt=-1;}}else g_holdAt=-1;}
 static void Run(int n){for(int i=0;i<n;i++){World();Step(1);}}
@@ -444,9 +447,9 @@ static void Bomb(){
   // a CT has no part in it
   facts.team=3;facts.bombLying=false;Carry({7});Ak();EXPECT(!ByW(384),"keypad for a CT");facts.team=2;
   // everything so far was a server that never answered
-  EXPECT(Sent("cs2vr_pose")==0&&Sent("cs2vr_bomb")==0&&Sent("cs2vr_voice")==0&&Sent("cs2vr_hello")<=6,"unanswered: %d %d %d",Sent("cs2vr_pose"),Sent("cs2vr_bomb"),Sent("cs2vr_hello"));
+  EXPECT(Sent("cs2vr_pose")==0&&Sent("cs2vr_bomb")==0&&Sent("cs2vr_voice")==0&&Sent("cs2vr_hello")<=9,"unanswered: %d %d %d",Sent("cs2vr_pose"),Sent("cs2vr_bomb"),Sent("cs2vr_hello"));
   // the add-on
-  printf("== add-on\n");g_sent.clear();g_heard=0;g_adds=true;g_level="de_nuke";RunFor(9500);EXPECT(facts.vrTag&&Sent("cs2vr_hello 1")==1,"no hello");facts.team=2;EXPECT(Sent("setinfo name")==0,"named beside the tag");
+  printf("== add-on\n");g_sent.clear();g_heard=0;g_adds=true;g_level="de_nuke";RunFor(12500);EXPECT(facts.vrTag&&Sent("cs2vr_hello 1")==1,"no hello");facts.team=2;EXPECT(Sent("setinfo name")==0,"named beside the tag");
   Ak();hand[1]={0,0,.2f,1.35f,-.35f};hand[0]={0,0,-.2f,1.35f,-.35f};g_sent.clear();g_heard=0;{DWORD t=GetTickCount();while(GetTickCount()-t<2000){hand[0].x+=.001f;if(hand[0].x>.1f)hand[0].x=-.2f;Run(1);}int n=Sent("cs2vr_pose");printf("%d poses in 2 s\n",n);EXPECT(n>=25&&n<=42,"%d poses in 2 s",n);}
   hand[0]={0,0,-.2f,1.35f,-.35f};RunFor(300);int v[15]={};auto LastPose=[&](){std::string l;for(auto&s:g_sent)if(!strncmp(s.c_str(),"cs2vr_pose",10))l=s;for(int k=0;k<15;k++)v[k]=-9999;int n=sscanf(l.c_str(),"cs2vr_pose %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d",v,v+1,v+2,v+3,v+4,v+5,v+6,v+7,v+8,v+9,v+10,v+11,v+12,v+13,v+14);printf("%s\n",l.c_str());return n;};{int n=LastPose();EXPECT(n==15&&v[13]==0&&v[14]==0,"%d numbers, item %d gun %d",n,v[13],v[14]);
    // both hands .35 m before and .25 m below the eyes, .2 m to each side
@@ -604,7 +607,7 @@ static void RadioRun(){
    facts.alive=true;facts.health=100;cursorShowing=false;g_leftOff=false;if(i==4){val[L "trackpad/force"]=1;Run(5);val[L "trackpad/force"]=0;}RunFor(700);
    if(i!=1)EXPECT(!MicOpen(),"%s: open again by itself",why[i].what);Drop();Run(4);EXPECT(!MicOpen(),"%s: open at the end",why[i].what);facts.team=3;}
   Off();RunFor(300);
-  printf("== radio, with the add-on\n");facts.vrTag=false;g_adds=g_addsRadio=true;g_sent.clear();g_heard=0;g_level="de_train";RunFor(6000);EXPECT(facts.vrTag&&Sent("cs2vr_hello 2")==1&&Sent("cs2vr_hello 1")==0,"hello");EXPECT(Voice()=="cs2vr_voice team","does not start on the team: %s",Voice().c_str());
+  printf("== radio, with the add-on\n");facts.vrTag=false;g_adds=g_addsRadio=true;g_sent.clear();g_heard=0;g_level="de_train";RunFor(9000);EXPECT(facts.vrTag&&Sent("cs2vr_hello 2")==1&&Sent("cs2vr_hello 1")==0,"hello");EXPECT(Voice()=="cs2vr_voice team","does not start on the team: %s",Voice().c_str());
   Grab();RunFor(300);EXPECT(MicOpen(),"team");Dump("radio-blue.pam",EyeSc(0));
   g_sent.push_back("+voicerecord");g_heard=g_sent.size();size_t from=g_sent.size();Button();{size_t shut=0,said=0;for(size_t i=from;i<g_sent.size();i++){if(g_sent[i]=="-voicerecord"&&!shut)shut=i+1;if(g_sent[i]=="cs2vr_voice all"&&!said)said=i+1;}EXPECT(shut&&said,"red: closed %d said %d",(int)shut,(int)said);}
   EXPECT(!MicOpen(),"open while it changes");RunFor(900);EXPECT(MicOpen()&&Voice()=="cs2vr_voice all","red is not open");Dump("radio-red.pam",EyeSc(0));
@@ -621,6 +624,43 @@ static void Miss(float&up,float&right,float&seen){const float r=15,yw=hand[1].ya
   right=-AfxVrMath::NormalizeDegrees(camYaw-ey-AfxVr_YawOffsetDegrees());up=-camPitch-ep;seen=0;if(const Lay*c=ByW(32)){float cy,cp;Dir(c->pose.position,cy,cp);seen=hypotf(Diff(cy+AfxVr_YawOffsetDegrees(),camYaw),cp+camPitch);}}
 static float Worst(int ms,float*apart=0){float worst=0,off=0;DWORD t=GetTickCount();while(GetTickCount()-t<(DWORD)ms){Run(1);float u,r,s;Miss(u,r,s);worst=fmaxf(worst,hypotf(u,r));off=fmaxf(off,s);}if(apart)*apart=off;return worst;}
 static void Front(float more=0){const B::Gun*g=B::GunByIndex(facts.item);AtGun(facts.item==4?.01f:.42f*g->length,(facts.item==4?-.03f:.03f)+more,0);}
+// ---- the slide of a loaded gun, pulled again
+// Taken hold of once and pulled back and forward so many times.
+static void Rack(int id,int times){const B::Gun*g=B::GunByIndex(id);const bool pump=B::IsPump(g);const float f=pump?.42f*g->length:g->cockForward,u=pump?.03f:g->cockUp,r=pump?0:g->cockRight;AtGun(f,u,r);Run(3);val[L "squeeze/force"]=1;Run(pump?8:3);
+  for(int n=0;n<times;n++){for(int i=1;i<=9;i++){AtGun(f-.01f*i,u,r);Run(1);}for(int i=8;i>=0;i--){AtGun(f-.01f*i,u,r);Run(1);}Run(2);}
+  val[L "squeeze/force"]=0;Run(3);}
+static int Told(const char*what){int n=0;for(size_t p=0;(p=g_log.find(what,p))!=std::string::npos;p++)n++;return n;}
+static void Load(int id,int clip,int reserve){static unsigned n=9000;Off();Gun(id,clip,reserve);facts.weaponId=++n;g_ownClip=clip;facts.shotsFired=0;Run(8);g_log.clear();}
+static bool Shoots(int more=0){leftDown=0;val[R "trigger/value"]=1;Run(4);const bool did=leftDown==1;if(did){facts.clip--;g_ownClip--;facts.shotsFired=1;}Run(3+more);val[R "trigger/value"]=0;Run(3);facts.shotsFired=0;Run(2);return did;}
+static void RackRun(bool off){
+  g_server=true;facts.team=3;hand[1]={0,0,.15f,1.35f,-.40f};Off();RunFor(300);Built();
+  if(off){printf("== rack, switched off\n");g_own=true;for(int id:{7,4,35}){g_thrown=0;Load(id,5,3);Rack(id,4);EXPECT(g_thrown==0&&Told("hands on")==0&&Shoots(),"%d thrown out",g_thrown);}return;}
+  for(int id:{7,4,9,16,25,27,35}){const B::Gun*g=B::GunByIndex(id);const int full=B::AmmoFor(g).rounds,n=full>4?3:2;
+    printf("== rack %s, a match that runs here\n",g->name);g_own=true;Load(id,full,3);g_thrown=0;
+    Rack(id,1);EXPECT(g_thrown==0&&Told(" cocked")==1,"the first pull: %d thrown, %d cocked",g_thrown,Told(" cocked"));
+    Rack(id,n);EXPECT(g_thrown==n&&g_ownClip==full-n&&Told("a round thrown out")==n,"%d pulls: %d thrown, %d in it",n,g_thrown,g_ownClip);
+    EXPECT(ByW(640),"no word of how many are left");Run(12);EXPECT(facts.clip==full-n&&Told("AFXVR: shot")==0,"%d shots that were none, %d in it",Told("AFXVR: shot"),facts.clip);
+    EXPECT(Shoots()&&Told("AFXVR: shot")==1,"does not fire after it, or twice: %d",Told("AFXVR: shot"));
+    if(g->feed!=B::kFeedShells){Off();Run(3);asked=0;keyAt=keys.size();Eject();EXPECT(asked==1&&facts.reloading,"CS2 is not asked to reload");TakeOne();PutIn(id);RunFor(300);Rack(id,1);for(int k=0;k<250;k++)Run(1);EXPECT(g_ownClip==full&&facts.reserve==2,"%d in it, %d left",g_ownClip,facts.reserve);g_thrown=0;Rack(id,1);EXPECT(g_thrown==1,"after a new magazine: %d thrown",g_thrown);}
+    printf("== rack %s, a server with nothing on it\n",g->name);g_own=false;Load(id,full,3);Rack(id,1+n);EXPECT(Told("a round thrown out")==n&&facts.clip==full,"%d thrown, %d in CS2's",Told("a round thrown out"),facts.clip);EXPECT(Sent("cs2vr_clip")==0,"a server without the add-on is told");
+    if(g->feed!=B::kFeedShells){/* CS2 thinks it is full and would refuse */Off();Run(3);asked=0;keyAt=keys.size();Eject();EXPECT(!Shoots()&&asked==0,"no magazine in it and it fires, or CS2 was asked: %d",asked);TakeOne();PutIn(id);Rack(id,1);EXPECT(Told(" refused")==0&&Shoots(),"a full one put in by hand does not fire");}
+  }
+  printf("== rack, seen\n");
+  for(int id:{7,4,35}){const Pose was=head,gun=hand[1];Load(id,5,3);Rack(id,1);hand[1]={30,0,-.05f,1.35f,-.45f};head={0,-18,0,1.6f,0};RunFor(1200);const int before=Coloured(EyeSc(0),0);const B::Gun*g=B::GunByIndex(id);const bool pump=B::IsPump(g);const float f=pump?.42f*g->length:g->cockForward,u=pump?.03f:g->cockUp,r=pump?0:g->cockRight;AtGun(f,u,r);Run(3);val[L "squeeze/force"]=1;Run(8);
+    for(int i=1;i<=9;i++){AtGun(f-.01f*i,u,r);Run(1);}if(pump)for(int i=8;i>=0;i--){AtGun(f-.01f*i,u,r);Run(1);}Run(9);EXPECT(Told("a round thrown out")==1,"%d thrown out",Told("a round thrown out"));char n[40];sprintf(n,"rack-%d.pam",id);printf("  drawn %d, before %d\n",Coloured(EyeSc(0),n),before);val[L "squeeze/force"]=0;Off();head=was;hand[1]=gun;Run(4);}
+  printf("== rack, down to none\n");
+  {Load(4,5,0);Rack(4,8);EXPECT(Told("a round thrown out")==5&&!Shoots(),"%d thrown out of 5",Told("a round thrown out"));EXPECT(Told(" refused")==0,"refused by itself");
+   Load(7,2,3);Rack(7,3);EXPECT(Told("a round thrown out")==2,"%d thrown out of 2",Told("a round thrown out"));Off();RunFor(700);EXPECT(Told("magazine out")==1&&facts.reloading,"an empty one stays in");TakeOne();PutIn(7);for(int k=0;k<250;k++)Run(1);Rack(7,1);EXPECT(facts.clip==30&&Shoots(),"not loaded again");}
+  printf("== rack, by accident\n");
+  for(int id:{4,1,35,7,25}){const B::Gun*g=B::GunByIndex(id);const int full=B::AmmoFor(g).rounds;Load(id,full,3);Rack(id,1);g_log.clear();
+    for(int k=0;k<4;k++){Off();Run(3);const bool p=g->length<.30f;const float f=p?.01f:.42f*g->length,u=p?-.03f:.03f;AtGun(f,u,0);Run(3);val[L "squeeze/force"]=1;Run(4);
+      for(int i=0;i<60;i++){AtGun(f+.025f*sinf(i*.11f)-.02f*(k&1),u+.015f*sinf(i*.17f),.015f*sinf(i*.13f));if(i%20==5){facts.clip--;facts.shotsFired++;}Run(1);}
+      facts.shotsFired=0;val[L "squeeze/force"]=0;Run(3);}
+    EXPECT(Told("a round thrown out")==0,"%s: %d thrown out by the hand that holds it up",g->name,Told("a round thrown out"));}
+  printf("== rack, an add-on that counts along\n");Load(7,30,3);Off();facts.vrTag=false;g_adds=g_addsRadio=g_addsRounds=true;g_sent.clear();g_heard=0;g_level="de_train";RunFor(6000);EXPECT(facts.vrTag&&Sent("cs2vr_hello 3")==1&&Sent("cs2vr_hello 2")==0,"hello");
+  Load(7,30,3);g_clipLines=0;Rack(7,4);RunFor(700);EXPECT(facts.clip==27&&g_clipLines>=1&&g_clipLines<=4,"%d in it after %d lines",facts.clip,g_clipLines);EXPECT(Told("AFXVR: shot")==0,"%d shots that were none",Told("AFXVR: shot"));EXPECT(Shoots()&&facts.clip==26,"does not fire");Rack(7,1);RunFor(700);EXPECT(facts.clip==25,"%d in it",facts.clip);
+  asked=0;keyAt=keys.size();Off();Run(3);Eject();EXPECT(asked==1&&facts.reloading,"not asked to reload");
+}
 static void HoldRun(){
   const char*const grip=L "squeeze/force";
   Carry({7,4,42});Ak();facts.team=3;hand[1]={0,0,.15f,1.35f,-.40f};AtRadio();RunFor(400);Built();Off();RunFor(400);float apart=0,w;
@@ -644,7 +684,7 @@ static void HoldRun(){
 int main(int argc,char**argv){bool hands=argc>1;bool trouble=argc>1&&!strcmp(argv[1],"trouble"),knife=argc>1&&!strncmp(argv[1],"knife",5);g_plain=argc>1&&strstr(argv[1],"plain");
   setvbuf(stdout,0,_IONBF,0);
   char me[MAX_PATH];GetModuleFileNameA(0,me,MAX_PATH);SetEnvironmentVariableA("AFXVR_OPENXR_LOADER",me);bool scene=argc>1&&!strncmp(argv[1],"scene",5);SetEnvironmentVariableA("AFXVR_MATCH",scene?"0":"1");SetEnvironmentVariableA("AFXVR_MENU_ROOM",scene?"1":"0");
-  CreateDirectoryA("set",0);FILE*mk=fopen("set\\starting","w");fclose(mk);SetEnvironmentVariableA("AFXVR_SETTINGS","set");remove("set\\cs2vr.ini");remove("set\\menu-room");if(scene&&strstr(argv[1],"crash")){FILE*f=fopen("set\\menu-room","w");fclose(f);}{FILE*f=fopen("set\\cs2vr.ini","w");/* a detailed belt takes a tenth of a second a frame without a graphics card */if(!getenv("DETAIL"))fputs("gear=0\n",f);if(strcmp(argc>1?argv[1]:"","body")&&!getenv("BODY"))fputs("body=0\n",f);if(strcmp(argc>1?argv[1]:"","hold"))fputs("sway=0\n",f);if(!hands||g_plain)fputs(g_plain?"grenadeByHand=0\nknifeSwing=0\n":"belt=0\nhandReload=0\n",f);fclose(f);}
+  CreateDirectoryA("set",0);FILE*mk=fopen("set\\starting","w");fclose(mk);SetEnvironmentVariableA("AFXVR_SETTINGS","set");remove("set\\cs2vr.ini");remove("set\\menu-room");if(scene&&strstr(argv[1],"crash")){FILE*f=fopen("set\\menu-room","w");fclose(f);}{FILE*f=fopen("set\\cs2vr.ini","w");/* a detailed belt takes a tenth of a second a frame without a graphics card */if(!getenv("DETAIL"))fputs("gear=0\n",f);if(strcmp(argc>1?argv[1]:"","body")&&!getenv("BODY"))fputs("body=0\n",f);if(strcmp(argc>1?argv[1]:"","hold"))fputs("sway=0\n",f);if(argc>1&&!strcmp(argv[1],"rack-off"))fputs("rackWaste=0\n",f);if(!hands||g_plain)fputs(g_plain?"grenadeByHand=0\nknifeSwing=0\n":"belt=0\nhandReload=0\n",f);fclose(f);}
   WNDCLASSA wc={};wc.lpfnWndProc=DefWindowProcA;wc.lpszClassName="x";RegisterClassA(&wc);wnd=CreateWindowA("x","x",WS_POPUP|WS_VISIBLE,0,0,504,560,0,0,0,0);
   DXGI_SWAP_CHAIN_DESC sd={};sd.BufferCount=2;sd.BufferDesc.Width=504;sd.BufferDesc.Height=560;sd.BufferDesc.Format=DXGI_FORMAT_R8G8B8A8_UNORM;sd.BufferUsage=DXGI_USAGE_RENDER_TARGET_OUTPUT;sd.OutputWindow=wnd;sd.SampleDesc.Count=1;sd.Windowed=TRUE;D3D_FEATURE_LEVEL fl;
   HRESULT h=D3D11CreateDeviceAndSwapChain(0,D3D_DRIVER_TYPE_HARDWARE,0,0,0,0,D3D11_SDK_VERSION,&sd,&g_pSwapChain,&g_pDevice,&fl,&ctx);if(FAILED(h)){printf("no d3d %lx\n",h);return 2;}
@@ -665,6 +705,7 @@ int main(int argc,char**argv){bool hands=argc>1;bool trouble=argc>1&&!strcmp(arg
   if(argc>1&&!strcmp(argv[1],"belt")){Wait(1500);BeltRun();printf("DONE fails=%d\n",g_fail);return g_fail?1:0;}
   if(argc>1&&!strcmp(argv[1],"body")){Wait(800);BodyRun();printf("DONE fails=%d\n",g_fail);return g_fail?1:0;}
   if(argc>1&&!strcmp(argv[1],"hold")){Wait(800);HoldRun();printf("DONE fails=%d\n",g_fail);return g_fail?1:0;}
+  if(argc>1&&!strncmp(argv[1],"rack",4)){Wait(800);RackRun(strstr(argv[1],"off"));printf("DONE fails=%d\n",g_fail);return g_fail?1:0;}
   if(argc>1&&!strcmp(argv[1],"radio")){Wait(800);RadioRun();printf("DONE fails=%d\n",g_fail);return g_fail?1:0;}
   if(knife){Knife();printf("DONE fails=%d\n",g_fail);return g_fail?1:0;}
   if(hands){Hands();printf("DONE fails=%d\n",g_fail);return g_fail?1:0;}

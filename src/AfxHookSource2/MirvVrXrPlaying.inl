@@ -407,8 +407,13 @@ void FeelTheGame() {
     static AfxVrGameFacts was;
     if (g_Facts.valid && g_Facts.alive) {
         if (was.valid && was.alive) {
-            const bool shot = g_Facts.shotsFired > was.shotsFired
-                || (g_Facts.clip >= 0 && was.clip >= 0 && g_Facts.clip == was.clip - 1 && 0 == strcmp(g_Facts.weapon, was.weapon));
+            // The number of rounds falls for one that was thrown away as well, and a shot that was
+            // counted already may be seen in it a moment later.
+            static double countedAt = -10.0;
+            const double at = NowSeconds();
+            const bool counted = g_Facts.shotsFired > was.shotsFired;
+            if (counted) countedAt = at;
+            const bool shot = counted || (at > g_ClipQuietUntil && at - countedAt > 0.25 && g_Facts.clip >= 0 && was.clip >= 0 && g_Facts.clip == was.clip - 1 && 0 == strcmp(g_Facts.weapon, was.weapon));
             if (shot) { g_ShotNow = g_HoldShot = true; LogShot(); g_LastKickAt = NowSeconds(); Buzz(1, 0.8f, 35.0f); }
             if (g_Facts.health < was.health) {
                 float hurt = 0.3f + (float)(was.health - g_Facts.health) / 60.0f;

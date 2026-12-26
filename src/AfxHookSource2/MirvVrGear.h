@@ -67,7 +67,7 @@ enum Thing {
     kShellCardT, kShellCardCt,       // loops for shells
     kBombStrapsT, kBombStrapsCt,
     kSlingT, kSlingCt,
-    kPin, kLighter, kFlame, kLoader, kShell, kBox, kGlowBall,
+    kPin, kLighter, kFlame, kLoader, kShell, kPistolRound, kRifleRound, kBox, kGlowBall,
     kBodyRigT, kBodyRigCt,           // the strap across the chest again, cut to lie on a body
     kFigureT, kFigureCt,             // a body to wear them, bent by its bones: see BuildFigure
     kRadio,                          // the walkie-talkie, its front to -z and its antenna up

@@ -295,7 +295,7 @@ struct SentHand {
 // What the left hand holds, by the add-on's numbers.
 enum SentItem {
     kSentNothing = 0, kSentRifleMagazine, kSentPistolMagazine, kSentShell, kSentBox, kSentLoader,
-    kSentPin, kSentLighter, kSentNote
+    kSentPin, kSentLighter, kSentNote           // the note is not taken in the hand any more: never sent
 };
 
 inline int Whole(float v) { return (int)floorf(v + 0.5f); }

@@ -2,7 +2,7 @@
 
 Play Counter-Strike 2 on a Valve Index through SteamVR, against bots or on a private server.
 
-**This version (0.5.0) has never been run in real CS2 or a headset by the people who made it.**
+**This version (0.5.1) has never been run in real CS2 or a headset by the people who made it.**
 It builds, and aiming, all 34 guns, the hand reload, the belt and the bomb pass against a stand-in for
 the game. Real CS2 is what your test is for.
 
@@ -96,8 +96,7 @@ The bomb does not plant until its code is typed.
 
 1. Stand in a bomb site and take the bomb from the middle of your belt. A keypad shows above it.
 2. Press the keys with your left index finger. The code is always Counter-Strike's own, 7355608.
-   It is on a note behind your left hip: squeeze the left grip there to hold it up, and let go
-   before you type. C clears.
+   It is on a sticky note on the bomb, under the keys. C clears.
 3. Stand still until the bomb is planted. If you walk, it stops; hold the trigger to go on.
 
 With the right code typed outside a site, hold the trigger once you stand in one. A bomb on the
@@ -125,7 +124,7 @@ server kit, from version 1.2.0.
 | Stick click | slow walk on / off | old magazine out; hold to drop the gun |
 | Trigger | use: defuse, open, pick up the bomb | fire, slash, throw, plant |
 | Index finger | the keys of the bomb's keypad | |
-| Grip squeeze | ammo, the slide, a grenade's pin, the lighter, the note; anywhere else, crouch | take from the belt; anywhere else, talk |
+| Grip squeeze | ammo, the slide, a grenade's pin, the lighter; anywhere else, crouch | take from the belt; anywhere else, talk |
 | A | scoreboard while held | jump |
 | B | buy menu | second fire: scope, silencer, stab, short throw |
 | Trackpad press | VR menu; hold for Escape | look at your weapon (inspect) |
@@ -161,7 +160,7 @@ Then start a bot match in Practice and stop at the first check that fails.
 10. Equip a weapon skin and a knife you own in normal CS2. See whether both show in a bot match,
     and then on your private server.
 11. As a terrorist in a bomb site, take the bomb. The trigger alone must not plant it, and a wrong
-    code must not either. Take the note, type the code and stand still: it plants.
+    code must not either. Read the note on the bomb, type the code and stand still: it plants.
 12. Drop the bomb (hold the right stick click), step back and type the code on it.
 13. On your private server, ask a friend whether your name says [VR].
 
@@ -183,7 +182,7 @@ addresses, so look it over first.
   server they may also depend on its login token.
 - When you hold the trigger, CS2 still plays its own animation of pulling the pin or lighting
   the rag, after yours.
-- The belt, the magazines, the pins, the lighter and the note on your belt are simple shapes, always drawn in front of the game's picture.
+- The belt, the magazines, the pins and the lighter are simple shapes, always drawn in front of the game's picture.
 - In the menu's room you do not see a body of your own, and CS2 may show its pause menu's extra
   buttons for a moment.
 - The gun hand is the right one. There is no left-handed layout yet.

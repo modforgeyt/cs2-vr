@@ -40,3 +40,4 @@ change made here.
   the way back when that fails. The VR menu looks like CS2's settings. Fixed: the trigger pull that
   chose something in the VR menu also pressed whatever was behind it in CS2's menu; long hints
   were cut off.
+- 0.5.1: the code is on a sticky note on the bomb itself, held or lying, and not on the belt.

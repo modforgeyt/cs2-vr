@@ -282,7 +282,7 @@ void EngineThread_DrawBomb() {
             g_PadLayer.drawn++;
         }
     }
-    if (g_NoteInHand && !noted) {
+    if (g_NoteShown && !noted) {
         MirvVrText::Picture picture;
         if (!MirvVrText::DrawNote(picture)) return;
         noted = true;
@@ -369,7 +369,7 @@ int BuildOwnQuads(ID3D11DeviceContext * pContext, const FrameRecord & frame, XrC
         pose.position.x += d[0]; pose.position.y += d[1]; pose.position.z += d[2];
         out[count++] = TextQuad(g_FpsLayer, pose, 0.34f);
     }
-    if (frame.note && ShowText(g_NoteLayer, pContext)) out[count++] = TextQuad(g_NoteLayer, frame.notePose, 0.13f);
+    if (frame.note && ShowText(g_NoteLayer, pContext)) out[count++] = TextQuad(g_NoteLayer, frame.notePose, frame.noteWidth);
     if (frame.pad && ShowText(g_PadLayer, pContext)) {
         out[count++] = TextQuad(g_PadLayer, frame.padPose, frame.padWidth);
         if (frame.finger && FillCursorSwapchain(pContext)) out[count++] = DotQuad(frame.fingerPose, 0.010f);

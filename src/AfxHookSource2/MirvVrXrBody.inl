@@ -7,9 +7,10 @@ AfxVrBomb::Keypad g_Pad;                     // the bomb's; see MirvVrXrBomb.inl
 AfxVrBomb::BombHands g_Bomb;
 AfxVrBomb::ServerLink g_Link;
 AfxVrBomb::HandsTeller g_Teller;
-bool g_PadShown = false, g_FingerShown = false, g_NoteInHand = false;
+bool g_PadShown = false, g_FingerShown = false, g_NoteShown = false;
 bool g_RightAtBomb = false, g_LeftAtBomb = false;     // a hand is at the lying bomb
 XrPosef g_PadPose = {}, g_FingerPose = {}, g_NotePose = {};
+float g_NoteWidth = 0.10f;
 float g_PadWidth = 0.12f;
 AfxVrBody::BodyYaw g_Body;
 MirvVrProps::Scene g_Scene;                  // engine thread; travels with the frame's record
@@ -76,10 +77,6 @@ bool CarryingBomb() {
     for (int i = 0; i < g_Facts.carriedCount; i++) if (49 == g_Facts.carried[i]) return true;
     return false;
 }
-// When the note with the code hangs on the belt: behind the left hip, past the magazines.
-bool NoteOnBelt() { return BombByHand() && (HoldingBomb() || g_Facts.bombLying); }
-AfxVrBody::Place NotePlace() { return AfxVrBody::OnBelt(-124.0f, 0.24f, g_Settings.beltDown * 0.01f, 0.03f); }
-bool g_HandAtNote = false;
 
 void SayOnce(const char * text, double seconds = 1.6) {
     g_HintOnce = text;
@@ -179,20 +176,7 @@ void HandsOnBody(float dt, bool eject) {
     if (!right) g_RightTaken = false;
     g_PrevRightSqueeze = right;
 
-    // --- the left hand and the note ---
-    bool atNote = false;
-    if (NoteOnBelt() && g_HandValid[0]) {
-        const float at[3] = { g_HandPose[0].position.x, g_HandPose[0].position.y, g_HandPose[0].position.z };
-        float note[3], pouch[3];
-        ToRoom(NotePlace(), eyes, g_Body.yaw, note);
-        ToRoom(PouchPlace(g_Settings.beltDown * 0.01f), eyes, g_Body.yaw, pouch);
-        atNote = Distance(at, note) < 0.15f && Distance(at, note) < Distance(at, pouch);
-    }
-    if (atNote && !g_HandAtNote && !left) Buzz(0, 0.25f, 12.0f);
-    g_HandAtNote = atNote;
     const bool grabs = left && !g_PrevLeftSqueeze;
-    if (grabs && atNote) { g_NoteInHand = g_LeftTaken = true; Buzz(0, 0.6f, 30.0f); }
-    if (!left) g_NoteInHand = false;
 
     // --- the left hand and the grenade ---
     const Gun * thrown = GrenadeByHand() ? GunInHand() : nullptr;
@@ -203,14 +187,14 @@ void HandsOnBody(float dt, bool eject) {
         in.gun = thrown;
         in.weapon = !thrown ? 0 : g_Facts.weaponId ? g_Facts.weaponId : (unsigned)thrown->index;
         in.handValid = g_HandValid[0] && g_HandValid[1] && g_AimValid[1];
-        in.grab = grabs && !g_NoteInHand;
+        in.grab = grabs;
         in.holding = left;
         if (thrown && in.handValid) {
             const float at[3] = { g_HandPose[0].position.x, g_HandPose[0].position.y, g_HandPose[0].position.z };
             if (IsMolotov(thrown)) {
                 float pouch[3];
                 ToRoom(PouchPlace(g_Settings.beltDown * 0.01f), eyes, g_Body.yaw, pouch);
-                in.atPouch = atPouch = Distance(at, pouch) < 0.17f && !atNote;
+                in.atPouch = atPouch = Distance(at, pouch) < 0.17f;
             }
             const XrVector3f grip = OnGun(0.0f, 0.0f, 0.0f);
             const float from[3] = { grip.x, grip.y, grip.z };
@@ -258,13 +242,13 @@ void HandsOnBody(float dt, bool eject) {
     in.boltEveryShot = g_Settings.boltEveryShot;
     g_ShotNow = false;
     in.handValid = g_HandValid[0] && g_HandValid[1] && g_AimValid[1];
-    in.grab = grabs && !g_NoteInHand;
+    in.grab = grabs;
     in.holding = left;
     if (in.handValid) {
         const float at[3] = { g_HandPose[0].position.x, g_HandPose[0].position.y, g_HandPose[0].position.z };
         float pouch[3];
         ToRoom(PouchPlace(g_Settings.beltDown * 0.01f), eyes, g_Body.yaw, pouch);
-        in.atPouch = Distance(at, pouch) < 0.17f && !atNote;
+        in.atPouch = Distance(at, pouch) < 0.17f;
         const XrVector3f grip = OnGun(0.0f, 0.0f, 0.0f);
         const float from[3] = { grip.x, grip.y, grip.z };
         const XrQuaternionf q = TiltedAim(g_AimPose[1].orientation);
@@ -524,23 +508,6 @@ void EngineThread_BuildBody(const XrPosef & head, float dt) {
         }
     }
 
-    // --- the note ---
-    if (NoteOnBelt()) {
-        if (g_NoteInHand && g_HandValid[0]) {
-            const XrQuaternionf q = QuatMul(g_AimPose[0].orientation, QuatAxisAngle(1.0f, 0.0f, 0.0f, -0.6f));
-            const XrVector3f d = Turned(g_AimPose[0].orientation, 0.0f, 0.06f, -0.03f);
-            g_NotePose.orientation = q;
-            g_NotePose.position.x = g_HandPose[0].position.x + d.x;
-            g_NotePose.position.y = g_HandPose[0].position.y + d.y;
-            g_NotePose.position.z = g_HandPose[0].position.z + d.z;
-        } else {
-            float p[3];
-            ToRoom(NotePlace(), eyes, g_Body.yaw, p);
-            const Thing t = { { p[0], p[1], p[2] }, Yawed(g_Body.yaw + 124.0f), 0.95f };
-            t.Box(0, 0, 0, 0.032f, 0.022f, 0.003f, g_HandAtNote ? kLit : 0xeee2b4);
-            t.Box(0, 0, 0.004f, 0.022f, 0.004f, 0.001f, 0x96201a);
-        }
-    }
     if (g_RightAtBomb || g_LeftAtBomb) {
         const float * h = g_RightAtBomb ? &g_HandPose[1].position.x : &g_HandPose[0].position.x;
         const Thing t = { { h[0], h[1] - 0.05f, h[2] }, Yawed(g_Body.yaw), 0.5f };
@@ -619,8 +586,8 @@ void EngineThread_BuildBody(const XrPosef & head, float dt) {
         g_HintText = "Pull the trigger to pick it up";
         at = g_RightAtBomb ? g_HandPose[1].position : g_HandPose[0].position;
         at.y += 0.08f;
-    } else if (g_PadShown && g_Settings.hints && !g_NoteInHand) {
-        g_HintText = g_HandAtNote ? "Bomb code" : "Type the code (note: left hip)";
+    } else if (g_PadShown && g_Settings.hints) {
+        g_HintText = "Type the code";
         at = g_PadPose.position;
         at.y += 0.15f;
     } else if (thrown && g_Settings.hints && g_Grenade.Advice(thrown)) {

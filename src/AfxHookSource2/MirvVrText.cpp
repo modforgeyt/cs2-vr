@@ -169,10 +169,19 @@ bool DrawKeypad(const AfxVrBomb::Keypad & pad, bool wrong, Picture & out) {
 bool DrawNote(Picture & out) {
     Canvas c(kNoteWidth, kNoteHeight);
     if (!c.bits) return false;
-    c.Fill(0, 0, kNoteWidth, kNoteHeight, RGB(238, 226, 180));
-    c.Text("Bomb code", 0, 20, kNoteWidth, 80, 52, DT_CENTER, RGB(70, 60, 40));
-    c.Text(AfxVrBomb::Code(), 0, 100, kNoteWidth, 140, 104, DT_CENTER, RGB(150, 30, 20), true);
+    const wchar_t * const hand = L"Segoe Print";      // Windows' handwriting
+    c.Fill(0, 0, kNoteWidth, kNoteHeight, RGB(255, 226, 92));
+    c.Fill(0, 0, kNoteWidth, 46, RGB(240, 206, 70));   // where the glue is
+    c.Text("Code", 0, 44, kNoteWidth, 76, 52, DT_CENTER, RGB(60, 56, 48), false, hand);
+    c.Text(AfxVrBomb::Code(), 0, 118, kNoteWidth, 130, 92, DT_CENTER, RGB(30, 40, 110), true, hand);
     c.Take(out, 255);
+    // The corner that has come loose, folded over.
+    const int fold = 52;
+    for (int y = kNoteHeight - fold; y < kNoteHeight; y++) for (int x = kNoteWidth - fold; x < kNoteWidth; x++) {
+        unsigned char * p = &out.rgba[4 * ((size_t)y * kNoteWidth + x)];
+        const bool gone = (x - (kNoteWidth - fold)) + (y - (kNoteHeight - fold)) >= fold;
+        p[0] = gone ? 0 : 206; p[1] = gone ? 0 : 172; p[2] = gone ? 0 : 52; p[3] = gone ? 0 : 255;
+    }
     return true;
 }
 

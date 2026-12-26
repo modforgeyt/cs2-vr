@@ -76,7 +76,7 @@ const int kFpsWidth = 512, kFpsHeight = 48;
 const int kHintSwapchain = 6;                // a few words over the gun or the belt
 const int kHintWidth = 640, kHintHeight = 72;
 const int kPadSwapchain = 7;                 // the bomb's keypad
-const int kNoteSwapchain = 8;                // and the note with its code
+const int kNoteSwapchain = 8;                // and the note with its code, stuck on the bomb
 const int kMostOwnQuads = 7;
 
 // Enough for the HUD groups the sheet is cut into, with room to add one.
@@ -178,6 +178,7 @@ struct FrameRecord {
     XrPosef hintPose = {};
     bool pad = false, finger = false, note = false;
     XrPosef padPose = {}, fingerPose = {}, notePose = {};
+    float noteWidth = 0.10f;
     float padWidth = 0.12f;
 };
 const int kFrameRing = 8;
@@ -1943,8 +1944,7 @@ void PrintControls() {
         "    stick click      slow walk on / off  (currently %s)\n"
         "    trigger          use: defuse, open, pick a gun off the floor\n"
         "    index finger     press the keys of the bomb's keypad\n"
-        "    grip             at the left hip: take a magazine or the lighter; behind it, the\n"
-        "                     note with the bomb code. at the slide\n"
+        "    grip             at the left hip: take a magazine or the lighter. at the slide\n"
         "                     or a grenade's pin: pull it.\n"
         "                     anywhere else: crouch  (held)\n"
         "    A (X)            scoreboard  (held)\n"
@@ -3285,8 +3285,9 @@ void PublishFrameRecord(const XrView * rendered) {
         record.padWidth = g_PadWidth;
         record.finger = g_PadShown && g_FingerShown;
         record.fingerPose = g_FingerPose;
-        record.note = g_NoteInHand;
+        record.note = g_NoteShown;
         record.notePose = g_NotePose;
+        record.noteWidth = g_NoteWidth;
     }
 
     if (rendered) {

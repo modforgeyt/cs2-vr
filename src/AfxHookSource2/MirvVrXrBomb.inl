@@ -31,7 +31,7 @@ float LyingBomb(XrVector3f & way) {
 }
 
 void StopBomb() {
-    g_PadShown = g_FingerShown = g_NoteInHand = false;
+    g_PadShown = g_FingerShown = g_NoteShown = false;
     g_RightAtBomb = g_LeftAtBomb = false;
     g_BombUseUntil = 0.0;
     g_BombAim = BombAim();
@@ -71,12 +71,20 @@ void BombWithHands(bool walking) {
     // On the bomb in the hand. A lying one is on the game's floor, which nobody's arm reaches
     // from a crouch that is a button, so its pad comes up to the hand, on the way to it.
     XrVector3f grab = {};
-    g_PadShown = false;
+    g_PadShown = g_NoteShown = false;
     if (hands && in.holding) {
         g_PadShown = !g_Bomb.armed && BombHands::kNothing == g_Bomb.doing;
         g_PadPose.position = OnGun(0.05f, 0.08f, 0.0f);
         g_PadPose.orientation = QuatMul(TiltedAim(g_AimPose[1].orientation), QuatAxisAngle(1.0f, 0.0f, 0.0f, -0.6f));
         g_PadWidth = 0.12f;
+        // The note with the code is stuck on the bomb, right under the keys, a little askew.
+        g_NoteShown = BombHands::kPlanting != g_Bomb.doing;
+        g_NoteWidth = 0.10f;
+        const float under = 0.5f * (g_PadWidth * (float)kPadHeight / (float)kPadWidth
+            + g_NoteWidth * (float)MirvVrText::kNoteHeight / (float)MirvVrText::kNoteWidth) + 0.008f;
+        const XrVector3f d = Turned(g_PadPose.orientation, 0.0f, -under, 0.0f);
+        g_NotePose.position = { g_PadPose.position.x + d.x, g_PadPose.position.y + d.y, g_PadPose.position.z + d.z };
+        g_NotePose.orientation = QuatMul(g_PadPose.orientation, QuatAxisAngle(0.0f, 0.0f, 1.0f, -0.06f));
     } else if (hands && in.lying) {
         XrVector3f way;
         const float away = LyingBomb(way);
@@ -84,7 +92,7 @@ void BombWithHands(bool walking) {
         grab.x = head.position.x + way.x * reach; grab.y = head.position.y + way.y * reach; grab.z = head.position.z + way.z * reach;
         g_PadShown = BombHands::kNothing == g_Bomb.doing;
         g_PadPose.position.x = head.position.x + way.x * 0.85f * reach;
-        g_PadPose.position.y = head.position.y + way.y * 0.85f * reach + 0.20f;
+        g_PadPose.position.y = head.position.y + way.y * 0.85f * reach + 0.25f;
         g_PadPose.position.z = head.position.z + way.z * 0.85f * reach;
         // One at the feet: out in front of the chest, and not under the chin.
         const float outX = g_PadPose.position.x - head.position.x, outZ = g_PadPose.position.z - head.position.z;
@@ -96,6 +104,12 @@ void BombWithHands(bool walking) {
         }
         FaceTheEyes(g_PadPose, head.position);
         g_PadWidth = 0.14f;
+        // Its note stays down there on it. As wide as it has to be to be read from up here.
+        g_NoteShown = away > 0.2f;
+        g_NoteWidth = 0.12f * away > 0.10f ? 0.12f * away : 0.10f;
+        g_NotePose.position = { head.position.x + way.x * away, head.position.y + way.y * away + 0.08f, head.position.z + way.z * away };
+        FaceTheEyes(g_NotePose, head.position);
+        g_NotePose.orientation = QuatMul(g_NotePose.orientation, QuatAxisAngle(0.0f, 0.0f, 1.0f, -0.06f));
     }
 
     // --- the finger ---
@@ -110,12 +124,12 @@ void BombWithHands(bool walking) {
         float x, y;
         AfxVrMath::QuatRotate(q[0], q[1], q[2], q[3], tip.x - g_PadPose.position.x, tip.y - g_PadPose.position.y, tip.z - g_PadPose.position.z, x, y, front);
         const float u = x / g_PadWidth + 0.5f, v = 0.5f - y / (g_PadWidth * (float)kPadHeight / (float)kPadWidth);
-        in.pad = g_Pad.Step(!g_NoteInHand, u, v, front, now);
-        g_FingerShown = !g_NoteInHand && u > -0.3f && u < 1.3f && v > -0.3f && v < 1.3f && front > -0.05f && front < 0.20f;
+        in.pad = g_Pad.Step(true, u, v, front, now);
+        g_FingerShown = u > -0.3f && u < 1.3f && v > -0.3f && v < 1.3f && front > -0.05f && front < 0.20f;
         g_FingerPose.position = tip;
         g_FingerPose.orientation = g_PadPose.orientation;
         if (kPadKey == in.pad) Buzz(0, 0.5f, 15.0f);
-        if (kPadWrong == in.pad) { Buzz(0, 1.0f, 150.0f); SayOnce("Wrong code (note: left hip)", 2.5); }
+        if (kPadWrong == in.pad) { Buzz(0, 1.0f, 150.0f); SayOnce("Wrong code. Try again", 2.5); }
         if (kPadRight == in.pad) { Buzz(0, 1.0f, 60.0f); Buzz(1, 0.6f, 60.0f); advancedfx::Message("AFXVR: bomb code typed%s.\n", in.lying ? " on the ground" : ""); }
         if (g_Pad.right && kPadRight != in.pad) g_Pad.Reset();
     } else if (g_Pad.right) {
@@ -134,7 +148,7 @@ void BombWithHands(bool walking) {
     // A trigger that went down elsewhere stays what it was until it comes up.
     if (!trigger || !triggerWas) g_RightAtBomb = lyingInReach && AfxVrBody::Distance(toRight, there) < 0.20f;
     const bool typing = g_FingerShown && front < 0.12f;
-    if (!use || !useWas) g_LeftAtBomb = lyingInReach && !typing && !g_NoteInHand && AfxVrBody::Distance(toLeft, there) < 0.20f;
+    if (!use || !useWas) g_LeftAtBomb = lyingInReach && !typing && AfxVrBody::Distance(toLeft, there) < 0.20f;
     in.grab = (g_RightAtBomb && trigger && !triggerWas) || (g_LeftAtBomb && use && !useWas);
     triggerWas = trigger;
     useWas = use;
@@ -218,7 +232,6 @@ void EngineThread_TellHands() {
     }
     if (g_Grenade.gripping || g_Grenade.ring) item = kSentPin;
     if (g_Grenade.lighter) item = kSentLighter;
-    if (g_NoteInHand) item = kSentNote;
     const std::string line = g_Teller.Step(now, hands, item, state);
     if (!line.empty()) QueueCommand(line.c_str());
 }

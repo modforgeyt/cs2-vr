@@ -1,5 +1,5 @@
 diff --git a/AfxHookSource2/CMakeLists.txt b/AfxHookSource2/CMakeLists.txt
-index 83a71421..60f8eedd 100644
+index 83a71421..f0f16fd1 100644
 --- a/AfxHookSource2/CMakeLists.txt
 +++ b/AfxHookSource2/CMakeLists.txt
 @@ -67,6 +67,28 @@ SET(AFXHOOKSOURCE2SNIPPETS_OUTPUTS ${AFXHOOKSOURCE2SNIPPETS_OUTPUTS} PARENT_SCOP
@@ -31,13 +31,14 @@ index 83a71421..60f8eedd 100644
  #set_target_properties(
  #    ${PROJECT_NAME}
  #    PROPERTIES 
-@@ -267,6 +289,32 @@ target_sources(${PROJECT_NAME} PRIVATE
+@@ -267,6 +289,33 @@ target_sources(${PROJECT_NAME} PRIVATE
  
  	MirvTime.cpp
  	MirvTime.h
 +	MirvVr.cpp
 +	MirvVr.h
 +	MirvVrBody.h
++	MirvVrFigure.h
 +	MirvVrGame.cpp
 +	MirvVrGame.h
 +	MirvVrGear.cpp
@@ -100,7 +101,7 @@ index 05682a16..b82f2345 100644
      }
  }
 diff --git a/AfxHookSource2/RenderSystemDX11Hooks.cpp b/AfxHookSource2/RenderSystemDX11Hooks.cpp
-index ddfd2529..c2259ad3 100644
+index ddfd2529..e2021ae2 100644
 --- a/AfxHookSource2/RenderSystemDX11Hooks.cpp
 +++ b/AfxHookSource2/RenderSystemDX11Hooks.cpp
 @@ -8,6 +8,8 @@
@@ -124,7 +125,41 @@ index ddfd2529..c2259ad3 100644
  CRenderCommands g_RenderCommands;
  
  bool g_bEnableReShade = true;
-@@ -2522,6 +2529,14 @@ public:
+@@ -2301,6 +2308,33 @@ void STDMETHODCALLTYPE New_OMSetRenderTargets( ID3D11DeviceContext * This,
+     g_Old_OMSetRenderTargets(This, NumViews, ppRenderTargetViews, pDepthStencilView);
+ }
+ 
++// cs2-vr-spectator: how far away this pass's world is, for what the mod draws over it.
++bool AfxVr_GetGameDepth(AfxVrGameDepth & out) {
++    // The view is only known to be alive in the pass that set it.
++    if (g_iDraw < 3 || nullptr == g_pCurrentDepthStencilView) return false;
++    ID3D11Resource * pResource = nullptr;
++    g_pCurrentDepthStencilView->GetResource(&pResource);
++    if (!pResource) return false;
++    out.texture = nullptr;
++    pResource->QueryInterface(__uuidof(ID3D11Texture2D), (void**)&out.texture);
++    pResource->Release();
++    if (!out.texture) return false;
++    SOURCESDK::VMatrix projectionMatrix;
++    g_RenderThread_ProjectionMatrix.Get(projectionMatrix);
++    out.at[0] = g_ViewPort.TopLeftX;
++    out.at[1] = g_ViewPort.TopLeftY;
++    out.at[2] = g_ViewPort.Width;
++    out.at[3] = g_ViewPort.Height;
++    out.from = g_ViewPort.MinDepth;
++    out.to = g_ViewPort.MaxDepth;
++    out.nearest = projectionMatrix.m[2][3] / projectionMatrix.m[2][2];
++    out.furthest = projectionMatrix.m[2][3] / (projectionMatrix.m[2][2] + 1);
++    if (out.nearest > 0.0f && out.furthest > out.nearest) return true;
++    out.texture->Release();
++    out.texture = nullptr;
++    return false;
++}
++
+ void STDMETHODCALLTYPE New_OMSetBlendState( ID3D11DeviceContext * This,
+     /* [annotation] */ 
+     _In_opt_  ID3D11BlendState *pBlendState,
+@@ -2522,6 +2556,14 @@ public:
                      if (pRenderTargetViews[0]) {
                          if(g_BeforeUiRT) g_BeforeUiRT->Release();
                          g_BeforeUiRT = pRenderTargetViews[0];
@@ -139,7 +174,7 @@ index ddfd2529..c2259ad3 100644
                      }
              }
          }
-@@ -2590,6 +2605,15 @@ public:
+@@ -2590,6 +2632,15 @@ public:
                  if (pRenderTargetViews[0]) pRenderTargetViews[0]->Release();
              }
  
@@ -155,7 +190,7 @@ index ddfd2529..c2259ad3 100644
              ID3D11RenderTargetView* pRenderTargetViews[1] = {nullptr};
              pDeviceContext->OMGetRenderTargets(1, &pRenderTargetViews[0], nullptr);
              if (pRenderTargetViews[0]) {
-@@ -2935,6 +2959,36 @@ void Before_Present() {
+@@ -2935,6 +2986,36 @@ void Before_Present() {
                      pSrcResource->Release();
                  }
              }
@@ -192,7 +227,7 @@ index ddfd2529..c2259ad3 100644
          }
      }
  }
-@@ -3732,6 +3786,13 @@ public:
+@@ -3732,6 +3813,13 @@ public:
      void EngineThread_Prepare() {
          m_ExtraPassesIterator = m_ExtraPasses.begin();
  
@@ -206,7 +241,7 @@ index ddfd2529..c2259ad3 100644
          if (m_Recording || 0 != m_Preview.size()) {
              if (m_AutoForceFullReSmoke) {
                  if (!m_Restore_smoke_volume_lod_ratio_change) {
-@@ -3758,10 +3819,50 @@ public:
+@@ -3758,10 +3846,50 @@ public:
      }
  
      bool EngineThread_HasNextRenderPass() {
@@ -258,7 +293,7 @@ index ddfd2529..c2259ad3 100644
          m_LastExtraPassesIterator = m_ExtraPassesIterator;
  
          bool bPreview = false;
-@@ -3795,6 +3896,47 @@ public:
+@@ -3795,6 +3923,47 @@ public:
      }    
  
      void EngineThread_BeginMainRenderPass() {
@@ -306,7 +341,7 @@ index ddfd2529..c2259ad3 100644
          bool bPreview = false;
          for(auto it = m_MainPass.begin(); it != m_MainPass.end(); it++) {
              bPreview = bPreview || it->GetPreview();
-@@ -3803,7 +3945,10 @@ public:
+@@ -3803,7 +3972,10 @@ public:
  
          if(bPreview) EngineThread_SetupPreview(true);
       
@@ -318,7 +353,7 @@ index ddfd2529..c2259ad3 100644
      }
  
      void EngineThread_EndMainRenderPass() {
-@@ -4377,6 +4522,10 @@ private:
+@@ -4377,6 +4549,10 @@ private:
      std::multiset<CStream,RenderPassCompare>::iterator m_ExtraPassesIterator;
      std::multiset<CStream,RenderPassCompare>::iterator m_LastExtraPassesIterator;
  
@@ -329,6 +364,60 @@ index ddfd2529..c2259ad3 100644
      std::map<std::string, CStreamSettings> m_Streams;
  
      std::string m_Preview;
+diff --git a/AfxHookSource2/SceneSystem.cpp b/AfxHookSource2/SceneSystem.cpp
+index 480eff24..9eb63685 100644
+--- a/AfxHookSource2/SceneSystem.cpp
++++ b/AfxHookSource2/SceneSystem.cpp
+@@ -8,6 +8,7 @@
+ #include "MirvColors.h"
+ #include "StreamSettings.h"
+ #include "addresses.h"
++#include "MirvVr.h" // cs2-vr-spectator
+ 
+ #include "../shared/StringTools.h"
+ #include "../deps/release/Detours/src/detours.h"
+@@ -1176,8 +1177,41 @@ void __fastcall new_InitDrawingData(unsigned char * pDrawingData,void *pSceneVie
+ typedef void (__fastcall * DrawSceneData_t)(void * pDrawingData, CBaseSceneData * pSceneData);
+ DrawSceneData_t org_DrawSceneData = nullptr;
+ 
++// cs2-vr-spectator: the local player's own arms round the gun, and the legs of the first
++// person view, where the mod draws the body itself. Only those two, by their entity, and
++// their shadows stay.
++static bool IsHiddenInVr(void * pDrawingData, const CBaseSceneData* pSceneData) {
++	const unsigned pawn = g_AfxVrHidden.pawnId.load(std::memory_order_relaxed), arms = g_AfxVrHidden.armsId.load(std::memory_order_relaxed);
++	if(0 == pawn && 0 == arms) return false;
++	const unsigned entity = (unsigned)GetSceneDataEntityHandle(pSceneData).ToInt();
++	if(0 == entity || 0xffffffffu == entity) return false;
++	if(entity == arms) {
++		g_AfxVrHidden.arms.fetch_add(1, std::memory_order_relaxed);
++		return true;
++	}
++	if(entity != pawn) return false;
++	SceneLayerContext context;
++	SetContextFromDrawingData(context, pDrawingData);
++	if(!SceneLayerContextIsFirstPersonLegs(context)) return false;
++	g_AfxVrHidden.legs.fetch_add(1, std::memory_order_relaxed);
++	return true;
++}
++
+ void __fastcall new_DrawSceneData(void * pDrawingData, CBaseSceneData* pSceneData) {
+ 
++	if(nullptr != pDrawingData && IsHiddenInVr(pDrawingData, pSceneData)) {
++		void * pCommandList = ((void **)pDrawingData)[4];
++		SceneObjectDrawPolicy passPolicy = SceneObjectDrawPolicy::Draw;
++		if(g_bSceneFilterSystemActive) TryGetPassPolicy(pCommandList, passPolicy);
++		org_DrawCurrentPrimitives(pDrawingData); // What is waiting is drawn as it was meant to be.
++		BlockColorDepth(pCommandList, SceneObjectDrawPolicy::Hide);
++		org_DrawSceneData(pDrawingData, pSceneData);
++		org_DrawCurrentPrimitives(pDrawingData);
++		BlockColorDepth(pCommandList, passPolicy);
++		return;
++	}
++
++
+ 	if(g_bSceneFilterSystemActive && nullptr != pDrawingData) {
+ 
+ 		void * pCRenderContextDx11_SoftwareCommandList = ((void **)pDrawingData)[4];
 diff --git a/AfxHookSource2/SchemaSystem.cpp b/AfxHookSource2/SchemaSystem.cpp
 index ebe231a2..981df338 100644
 --- a/AfxHookSource2/SchemaSystem.cpp

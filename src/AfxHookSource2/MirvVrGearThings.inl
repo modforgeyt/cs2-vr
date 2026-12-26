@@ -87,10 +87,16 @@ const Hung kPistolAt = { 88, 0.226f, -0.045f }, kZeusAt = { 127, 0.222f, -0.030f
 
 // The front of the strap across the chest, from the belt's middle, and the cups on it.
 const float kChestHalf = 0.255f;
-V3 Chest(float x) { const float t = x / kChestHalf; return V3(x, kChest, -(0.142f + kBehind) + 0.075f * t * t * t * t + 0.03f * t * t); }
-Place CupAt(int i) {
-    static const float at[5] = { -0.11f, 0.0f, 0.11f, -0.22f, 0.22f };
-    const V3 c = Chest(at[i]), d = Unit(Chest(at[i] + 0.01f) - Chest(at[i] - 0.01f));
+V3 Chest(float x, bool body = false) {
+    // On a body it lies against the chest, which is rounder and further back.
+    if (body) { const float t = std::min(0.985f, fabsf(x) / 0.200f); return V3(x, kChest, 0.010f - 0.156f * powf(1 - powf(t, 2.9f), 1 / 2.9f)); }
+    const float t = x / kChestHalf;
+    return V3(x, kChest, -(0.142f + kBehind) + 0.075f * t * t * t * t + 0.03f * t * t);
+}
+Place CupAt(int i, bool body = false) {
+    static const float at[2][5] = { { -0.11f, 0.0f, 0.11f, -0.22f, 0.22f }, { -0.090f, 0.0f, 0.090f, -0.170f, 0.170f } };
+    const float x = at[body ? 1 : 0][i];
+    const V3 c = Chest(x, body), d = Unit(Chest(x + 0.01f, body) - Chest(x - 0.01f, body));
     V3 out = Unit(Cross(d, V3(0, 1, 0)));
     if (out.z > 0) out = out * -1.0f;
     Place q;
@@ -99,11 +105,11 @@ Place CupAt(int i) {
     return q;
 }
 
-void Rig(const Pen & p, bool ct) {
+void Rig(const Pen & p, bool ct, bool body) {
     // The strap across the chest: its front is where the grenades hang.
-    const float half = kChestHalf;
+    const float half = body ? 0.188f : kChestHalf;
     std::vector<Step> across;
-    const auto chest = Chest;
+    const auto chest = [body](float x) { return Chest(x, body); };
     for (int i = 0; i <= 28; i++) {
         const float x = half * (2 * (float)i / 28 - 1);
         const V3 d = Unit(chest(x + 0.01f) - chest(x - 0.01f));
@@ -121,7 +127,7 @@ void Rig(const Pen & p, bool ct) {
             std::vector<Step> r = across;
             for (size_t i = 0; i < r.size(); i++) r[i].at = r[i].at + V3(0, 0.016f * (float)row, 0) + r[i].out * 0.0045f;
             band.Strap(r, 0.0115f, 0.0011f, false);
-            for (float x = -0.228f; x < 0.23f; x += 0.038f) {
+            for (float x = body ? -0.152f : -0.228f; x < (body ? 0.16f : 0.23f); x += 0.038f) {
                 const V3 c = chest(x), d = Unit(chest(x + 0.01f) - chest(x - 0.01f));
                 V3 out = Unit(Cross(d, V3(0, 1, 0)));
                 if (out.z > 0) out = out * -1.0f;
@@ -139,7 +145,7 @@ void Rig(const Pen & p, bool ct) {
         const V3 from = chest(x);
         for (int i = 0; i <= 24; i++) {
             const float t = (float)i / 24, a = t * 3.05f;
-            const V3 at(x + 0.022f * (float)s * std::min(1.0f, 1.5f * t), from.y + 0.020f + 0.108f * sinf(a) + 0.05f * std::max(0.0f, t - 0.5f), from.z - 0.006f + 0.165f * (1 - cosf(a)));
+            const V3 at(x + 0.022f * (float)s * std::min(1.0f, 1.5f * t), from.y + 0.020f + (body ? 0.160f * powf(sinf(a) + 0.0001f, 0.72f) : 0.108f * sinf(a)) + 0.05f * std::max(0.0f, t - 0.5f), from.z - 0.006f + (body ? 0.158f : 0.165f) * (1 - cosf(a)));
             const Step q = { at, V3(1, 0, 0), Unit(V3(0, sinf(a) + 0.02f, -cosf(a))) };
             up.push_back(q);
         }
@@ -151,7 +157,7 @@ void Rig(const Pen & p, bool ct) {
         }
         for (int i = 0; i <= 12; i++) {
             const float t = (float)i / 12, bx = x * (1 - 0.12f * t);
-            const float ring = -sqrtf(std::max(0.0f, (kRing + 0.004f) * (kRing + 0.004f) - bx * bx));
+            const float ring = (body ? -0.86f : -1.0f) * sqrtf(std::max(0.0f, (kRing + 0.004f) * (kRing + 0.004f) - bx * bx));
             const V3 at(bx, from.y - 0.026f - (from.y - 0.026f - 0.022f) * t, from.z + (ring - from.z) * (0.35f * t + 0.65f * t * t) + 0.004f * (1 - t));
             const Step q = { at, V3(1, 0, 0), V3(0, 0, -1) };
             down.push_back(q);
@@ -187,7 +193,7 @@ void Rig(const Pen & p, bool ct) {
 
     // A holder for each grenade: a cup, and an elastic round its neck.
     for (int i = 0; i < 5; i++) {
-        const Place q = CupAt(i);
+        const Place q = CupAt(i, body);
         const Pen cup = cloth.In(q);
         const float r = 0.0315f;
         Bag(cup, { Pen::At(-0.056f, r * 0.55f, r * 0.55f, r * 0.55f, 0, 0, 0.8f), Pen::At(-0.053f, r * 0.86f, r * 0.80f, r * 0.80f, 0, 0, 0.4f), Pen::At(-0.044f, r, r * 0.90f, r * 0.88f), Pen::At(-0.010f, r * 1.02f, r * 0.90f, r * 0.88f) }, 0.0022f, 0.040f, 0.0022f);
@@ -988,7 +994,8 @@ bool Draw(int thing, const Pen & p) {
     }
     switch (thing) {
     case kBeltT: case kBeltCt: Belt(p, kBeltCt == thing); return true;
-    case kRigT: case kRigCt: Rig(p, kRigCt == thing); return true;
+    case kRigT: case kRigCt: Rig(p, kRigCt == thing, false); return true;
+    case kBodyRigT: case kBodyRigCt: Rig(p, kBodyRigCt == thing, true); return true;
     case kPouchT: case kPouchCt: Pouch(p, kPouchCt == thing, 0.0375f, 0.0175f, 0.105f, false); return true;
     case kSmallPouchT: case kSmallPouchCt: Pouch(p, kSmallPouchCt == thing, 0.0215f, 0.0150f, 0.070f, true); return true;
     case kBoxPouchT: case kBoxPouchCt: Pouch(p, kBoxPouchCt == thing, 0.0740f, 0.0430f, 0.090f, false); return true;

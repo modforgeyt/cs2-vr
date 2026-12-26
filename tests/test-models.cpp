@@ -149,7 +149,107 @@ static void TestStraighten() {
     CHECK(!Straighten(big, 0.8f, kAlong, nullptr, f));
 }
 
+// A character of ours, told the way CS2 tells its own: x ahead, z up, in inches.
+static Model MakeCharacter() {
+    using namespace MirvVrFigure;
+    const Build b = Ordinary();
+    Model m;
+    const auto bone = [&](const std::string & name, int parent, const V3 & at) {
+        const float k = 64.0f / b.eyes.y;
+        const MirvVrModels::Bone o = { name, parent, { -at.z * k, -at.x * k, at.y * k } };
+        m.bones.push_back(o);
+        return (int)m.bones.size() - 1;
+    };
+    int up = bone("root_motion", -1, Vec(0, 0, 0));
+    const char * const middle[6] = { "pelvis", "spine_1", "spine_2", "spine_3", "neck_0", "head_0" };
+    int spine[6];
+    for (int i = 0; i < 6; i++) up = spine[i] = bone(middle[i], up, b.joint[i]);
+    bone("eyeball_l", up, b.eyes); bone("eyeball_r", up, b.eyes);
+    bone("holster", spine[0], b.joint[kPelvis]);
+    for (int s = 0; s < 2; s++) {
+        const std::string side = s ? "_R" : "_L";
+        const auto j = [&](int k) { return b.joint[Of(s, k)]; };
+        int a = bone("clavicle" + side, spine[3], j(kClavicle));
+        a = bone("arm_upper" + side, a, j(kUpperArm));
+        a = bone("arm_lower" + side, a, j(kForearm));
+        bone("arm_lower" + side + "_TWIST", a, Mix(j(kForearm), j(kHand), 0.2f));
+        bone("arm_lower" + side + "_TWIST1", a, Mix(j(kForearm), j(kHand), 0.8f));
+        a = bone("hand" + side, a, j(kHand));
+        const char * const fingers[5] = { "finger_thumb_", "finger_index_", "finger_middle_", "finger_ring_", "finger_pinky_" };
+        for (int f = 0; f < 5; f++) { int last = a; for (int k = 0; k < 3; k++) last = bone(fingers[f] + std::string(1, (char)('0' + k)) + side, last, b.joint[Finger(s, f, k)]); }
+        a = bone("leg_upper" + side, spine[0], j(kThigh));
+        a = bone("leg_lower" + side, a, j(kShin));
+        a = bone("ankle" + side, a, j(kFoot));
+        bone("ball" + side, a, j(kToes));
+    }
+    // A triangle on every bone.
+    for (size_t i = 0; i < m.bones.size(); i++) for (int k = 0; k < 3; k++) {
+        MirvVrModels::Vertex v = {};
+        for (int c = 0; c < 3; c++) v.at[c] = m.bones[i].at[c] + (c == k ? 0.5f : 0.0f);
+        v.out[0] = 1; v.along[2] = 1;
+        m.indices.push_back((uint32_t)m.vertices.size());
+        m.vertices.push_back(v);
+        Weight w = {};
+        w.bone[0] = (int)i; w.share[0] = 1;
+        m.weights.push_back(w);
+    }
+    const Piece all = { 0, 0, (uint32_t)m.indices.size() };
+    m.pieces.push_back(all);
+    m.materials.resize(1);
+    return m;
+}
+
+static void TestCharacter() {
+    using namespace MirvVrFigure;
+    check::Case("one of CS2's characters as the player's body");
+    const Build ours = Ordinary();
+    Model m = MakeCharacter();
+    const std::vector<MirvVrModels::Bone> bones = m.bones;
+    Build b;
+    std::vector<Skin> skin;
+    std::string why;
+    CHECK(Embody(m, b, skin, why) && skin.size() == m.vertices.size());
+    CHECK(fabsf(b.eyes.y - 1.626f) < 0.001f);
+    for (int i = 0; i < kBones; i++) if (i < kSide || ((i - kSide) % kPerSide != kForearmA && (i - kSide) % kPerSide != kForearmB)) CHECK(Long(b.joint[i] - ours.joint[i] * (1.626f / ours.eyes.y)) < 0.002f);
+    // Its head is gone and nothing else, and what the figure has no joint for goes with its neighbour.
+    CHECK(m.indices.size() == 3 * (bones.size() - 3) && 1 == m.pieces.size() && m.pieces[0].count == m.indices.size());
+    for (size_t i = 0; i < bones.size(); i++) {
+        const int on = skin[i * 3].bone[0];
+        CHECK(on < kBones && fabsf(skin[i * 3].share[0] - 1.0f) < 1e-5f);
+        if ("holster" == bones[i].name) CHECK(kPelvis == on);
+        if ("arm_lower_R_TWIST" == bones[i].name) CHECK(Of(1, kForearmA) == on);
+        if ("arm_lower_L_TWIST1" == bones[i].name) CHECK(Of(0, kForearmB) == on);
+        if ("ball_L" == bones[i].name) CHECK(Of(0, kToes) == on);
+    }
+    // It can be moved like the mod's own.
+    Body body;
+    Pose pose;
+    Input in;
+    in.eyes[1] = 1.626f;
+    for (int i = 0; i < 20; i++) body.Solve(b, in, pose);
+    CHECK(pose.valid);
+
+    // Not one: a name is missing, it lies down, it is as small as a toy, or its skin is not whole.
+    for (size_t i = 0; i < bones.size(); i++) {
+        const std::string & n = bones[i].name;
+        if ("root_motion" == n || "holster" == n || 0 == n.compare(0, 7, "eyeball") || std::string::npos != n.find("TWIST")) continue;
+        Model bad = MakeCharacter();
+        bad.bones[i].name = "x";
+        why.clear();
+        CHECK(!Embody(bad, b, skin, why) && !why.empty());
+    }
+    Model flat = MakeCharacter(), toy = MakeCharacter(), bare = MakeCharacter(), lost = MakeCharacter();
+    for (size_t i = 0; i < flat.bones.size(); i++) { std::swap(flat.bones[i].at[0], flat.bones[i].at[2]); for (int k = 0; k < 3; k++) toy.bones[i].at[k] *= 0.1f; }
+    bare.weights.pop_back();
+    CHECK(!Embody(flat, b, skin, why)); CHECK(!Embody(toy, b, skin, why)); CHECK(!Embody(bare, b, skin, why));
+    for (size_t i = 0; i < lost.weights.size(); i++) lost.weights[i].bone[0] = 99999;
+    CHECK(Embody(lost, b, skin, why) && skin[0].bone[0] < kBones);
+    Model empty;
+    CHECK(!Embody(empty, b, skin, why));
+}
+
 static void RunTests() {
+    TestCharacter();
     TestPackage();
     TestPicture();
     TestRubbish();

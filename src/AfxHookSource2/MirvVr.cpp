@@ -808,6 +808,8 @@ void AfxVr_SetStand(bool on, const float at[3], float yaw) {
     g_Stand.yaw = yaw;
 }
 
+AfxVrHidden g_AfxVrHidden;
+
 // How far the viewer's own eyes are from the game's, in the map.
 void AfxVr_GetEyeOffset(float out[3]) {
     RoomOffsetWorld(out);

@@ -32,6 +32,14 @@ struct AfxVrGameFacts {
     char name[64] = "";       // the player's own
     bool vrTag = false;       // the scoreboard's tag beside it is VR
 
+    // The body: where its feet are in the map, whether they are on the ground, and which of
+    // CS2's characters it is.
+    bool feetKnown = false;
+    float feetZ = 0;
+    bool onGround = true;
+    char character[160] = "";
+    unsigned pawnId = 0, armsId = 0;      // what CS2 draws of it itself
+
     bool inBombSite = false, bombSiteKnown = false;
     bool bombLying = false;   // within arm's reach or so, and nobody has it
     unsigned bombId = 0;

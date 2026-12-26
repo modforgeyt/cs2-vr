@@ -18,7 +18,7 @@ theirs — in either direction.
 | [OpenXR loader](https://github.com/KhronosGroup/OpenXR-SDK) | `hook\x64\openxr_loader.dll` | Apache-2.0 | Finds and loads the machine's OpenXR runtime. |
 | [OpenEXR](https://github.com/AcademySoftwareFoundation/openexr) and [Imath](https://github.com/AcademySoftwareFoundation/Imath) | `hook\x64\OpenEXR*.dll`, `Iex*.dll`, `IlmThread*.dll`, `Imath*.dll` | BSD-3-Clause | Imported by HLAE's image writers. Loaded with the hook whether or not anything is recorded. |
 | Microsoft Visual C++ runtime | `hook\x64\msvcp140*.dll`, `vcruntime140*.dll`, `concrt140.dll` | Microsoft redistributable terms | Shipped beside the hook so nothing has to be installed first. |
-| [meshoptimizer](https://github.com/zeux/meshoptimizer) (its index and vertex decoders, commit 67a14bf) | inside `AfxHookSource2.dll`; source in `src/third-party/` | MIT, `hook\LICENSES\LICENSE-meshoptimizer.txt` | Unpacks CS2's own weapon models while the game runs. |
+| [meshoptimizer](https://github.com/zeux/meshoptimizer) (its index and vertex decoders, commit 67a14bf) | inside `AfxHookSource2.dll`; source in `src/third-party/` | MIT, `hook\LICENSES\LICENSE-meshoptimizer.txt` | Unpacks CS2's own models while the game runs. |
 | [Zstandard](https://github.com/facebook/zstd) (its decoder, commit 9943ea1) | inside `AfxHookSource2.dll`; source in `src/third-party/` | BSD-3-Clause, `hook\LICENSES\LICENSE-zstd.txt` | The same. |
 | Libraries linked into the hook by advancedfx (Detours, protobuf, Abseil, libdeflate, easywsclient, RapidXML and others) | inside `AfxHookSource2.dll` | see `hook\LICENSES\` and `hook\LICENSES\advancedfx\THIRDPARTY.yml` | HLAE's own dependencies. |
 
@@ -26,12 +26,12 @@ theirs — in either direction.
 and nothing here may be used to redistribute them. Counter-Strike 2 has to be installed
 from Steam by whoever runs this.
 
-The mod can show CS2's own weapon models on the belt. It opens them in the Counter-Strike 2
+The mod can show CS2's own weapon models on the belt and CS2's own character as the player's body. It opens them in the Counter-Strike 2
 that is installed on the same PC, while the game runs, and only reads them: no copy of them is
 in this project, in a release, or left on the disk. How those files are laid out was learnt from
 [ValveResourceFormat](https://github.com/ValveResourceFormat/ValveResourceFormat) (MIT, commit
-549c841); the code that reads them is this project's own. The belts, the pouches, the stand-ins
-for the weapons and everything they are painted with are made by this project's own code, from
+549c841); the code that reads them is this project's own. The belts, the pouches, the CT and
+the T body, the stand-ins for the weapons and everything they are painted with are made by this project's own code, from
 numbers, and use nobody's pictures.
 
 If a component is missing from this table, that is a bug in the table: please open an issue.

@@ -47,10 +47,10 @@ Place About(int axis, float degrees) {
 Place Of(const Frame & f) { Place p; p.at = V3(f.at[0], f.at[1], f.at[2]); p.right = V3(f.right[0], f.right[1], f.right[2]); p.up = V3(f.up[0], f.up[1], f.up[2]); p.back = V3(f.back[0], f.back[1], f.back[2]); return p; }
 
 // How much of each stuff one repeat of its picture covers.
-const float kRepeat[kStuffCount] = { 0.12f, 0.06f, 0.040f, 0.032f, 0.075f, 0.040f, 0.08f, 0.16f, 0.08f, 0.030f, 0.10f, 0.10f, 0.08f, 0.08f };
+const float kRepeat[kStuffCount] = { 0.12f, 0.06f, 0.040f, 0.032f, 0.075f, 0.040f, 0.08f, 0.16f, 0.08f, 0.030f, 0.10f, 0.10f, 0.08f, 0.08f, 0.045f, 0.050f, 0.10f };
 
 struct Corner { V3 at; V2 uv; float wear; };
-struct Triangle { Corner c[3]; int stuff; uint32_t tint; float glow; float smooth; };
+struct Triangle { Corner c[3]; int stuff; uint32_t tint; float glow; float smooth; int part; };
 
 struct Pen {
     std::vector<Triangle> & out;
@@ -59,6 +59,7 @@ struct Pen {
     uint32_t tint = 0xffffff;
     float glow = 0.0f;
     float smooth = 50.0f;                // corners sharper than this stay sharp
+    int part = 0;                        // of a body
     explicit Pen(std::vector<Triangle> & o) : out(o) {}
 
     Pen In(const Place & p) const { Pen q(*this); q.place = place.Then(p); return q; }
@@ -66,7 +67,7 @@ struct Pen {
     Pen & operator=(const Pen &) = delete;
 
     void Tri(const Corner & a, const Corner & b, const Corner & c) const {
-        Triangle t = { { a, b, c }, stuff, tint, glow, smooth };
+        Triangle t = { { a, b, c }, stuff, tint, glow, smooth, part };
         for (int i = 0; i < 3; i++) t.c[i].at = place.Do(t.c[i].at);
         if (Length(Cross(t.c[1].at - t.c[0].at, t.c[2].at - t.c[0].at)) > 2e-8f) out.push_back(t);       // a sliver has no side to light
     }
@@ -476,7 +477,7 @@ void Finish(const std::vector<Triangle> & in, Mesh & out) {
             if (lightAt.end() == found) found = lightAt.insert(std::make_pair(lit, open(p, normal))).first;
             const uint32_t sky = (uint32_t)(255 * std::min(1.0f, 0.12f + 0.95f * found->second));
             v.tint = ((t.tint >> 16) & 255) | (t.tint & 0xff00) | ((t.tint & 255) << 16) | (sky << 24);
-            v.kind = (uint32_t)t.stuff | ((uint32_t)(255 * std::min(1.0f, std::max(0.0f, t.c[k].wear))) << 8) | ((uint32_t)(255 * t.glow) << 16);
+            v.kind = (uint32_t)t.stuff | ((uint32_t)(255 * std::min(1.0f, std::max(0.0f, t.c[k].wear))) << 8) | ((uint32_t)(255 * t.glow) << 16) | ((uint32_t)t.part << 24);
             std::vector<int> all = where;
             for (int q = 0; q < 3; q++) all.push_back((int)(v.out[q] * 200));
             for (int q = 0; q < 3; q++) all.push_back((int)(v.along[q] * 30));
@@ -566,7 +567,7 @@ int Dress(const Worn & worn, bool (*known)(int thing, float out[3]), Placed * ou
     }
     for (int i = 0; i < 5; i++) if (const int item = worn.item[5 + i]) {
         const V3 h = half(kWeapon + item, 0.03f, 0.06f, 0.03f);
-        Place cup = CupAt(i);
+        Place cup = CupAt(i, worn.body);
         cup.at.y *= worn.height;
         const float fit = 46 == item ? 0.80f : 1.0f;     // the bottle is wider than a cup
         put(PutAt(kWeapon + item, 5 + i, cup.Then(Shift(0, std::min(0.070f, h.y * fit - 0.047f), 0)), V3(fit, fit, fit)));
@@ -601,7 +602,24 @@ int Dress(const Worn & worn, bool (*known)(int thing, float out[3]), Placed * ou
     }
     if (worn.lighter) put(PutAt(kLighter, kAtPouch, Of(OnRing(-88, kRing + 0.030f, 0.012f))));
     // Last, since the straps over the shoulders go thin near the eyes and show what is under them.
-    put(PutAt(kRigT + side, -1, middle, V3(1, worn.height, 1)));
+    put(PutAt((worn.body ? kBodyRigT : kRigT) + side, -1, middle, V3(1, worn.height, 1)));
+    if (worn.body) {
+        // Drawn in or let out to fit whoever wears it. What hangs on it goes with its place on it.
+        const Girth & g = worn.girth;
+        const auto within = [](float v, float lo, float hi) { return v > lo ? (v < hi ? v : hi) : lo; };
+        const float room = 0.005f, x = within((g.half + room) / kRing, 0.75f, 1.4f), z = within((0.5f * (g.ahead + g.behind) + room) / kRing, 0.70f, 1.4f), back = within(0.5f * (g.behind - g.ahead), -0.08f, 0.08f);
+        const float chest = within(0.150f - g.chest, -0.10f, 0.05f);
+        for (int i = 0; i < n; i++) {
+            Placed & o = out[i];
+            if (kBodyRigT + side == o.thing || (o.slot >= 5 && o.slot < 10)) { o.at[2] += chest; continue; }
+            if (kBeltT + side == o.thing || kSlingT + side == o.thing || kShellCardT + side == o.thing) { o.size[0] *= x; o.size[2] *= z; o.at[2] += back; continue; }
+            const float away = sqrtf(o.at[0] * o.at[0] + o.at[2] * o.at[2]);
+            if (away < 0.05f) continue;
+            const float c = o.at[0] / away, s = o.at[2] / away, edge = kRing / sqrtf(c * c / (x * x) + s * s / (z * z));
+            o.at[0] += c * (edge - kRing);
+            o.at[2] += s * (edge - kRing) + back;
+        }
+    }
     return n;
 }
 
@@ -753,6 +771,24 @@ Look At(int stuff, float x, float y) {
         return Lit(k, k * 0.99f, k * 0.97f, 0.24f + 0.16f * c + 0.08f * brushed, 0.95f, 0.5f + 0.06f * brushed);
     }
     case kPaper: { const float k = 0.72f + 0.12f * c + 0.08f * f; return Lit(k, k * 0.95f, k * 0.84f, 0.88f, 0, 0.5f + 0.16f * f); }
+    case kDenim: {
+        // Blue over white in slanting lines, faded where it rubs.
+        float over;
+        const float w = Weave(x, y, 36, over, 1), fibre = over > 0.5f ? Noise(x, y, 288, 36, 7) : Noise(x, y, 36, 288, 8), fade = 0.40f + 0.25f * c, k = 0.60f + 0.40f * w + 0.22f * (fibre - 0.5f);
+        const float white = over > 0.5f ? 0.0f : 0.35f;
+        return Lit(k * (0.040f + 0.050f * fade + 0.10f * white), k * (0.062f + 0.062f * fade + 0.11f * white), k * (0.115f + 0.085f * fade + 0.12f * white), 0.90f - 0.05f * w, 0, w * (0.8f + 0.2f * fibre));
+    }
+    case kCloth: {
+        float over;
+        const float w = Weave(x, y, 48, over, 1), fibre = over > 0.5f ? Noise(x, y, 384, 48, 7) : Noise(x, y, 48, 384, 8), k = (0.62f + 0.38f * w + 0.14f * (fibre - 0.5f)) * (0.86f + 0.28f * c);
+        return Lit(0.42f * k, 0.42f * k, 0.42f * k, 0.93f - 0.05f * w, 0, w * (0.8f + 0.2f * fibre));
+    }
+    case kSkin: {
+        float a, b;
+        Cells(x, y, 80, 5, a, b);
+        const float lines = Ease(0.0f, 0.22f, b - a), warm = Ease(0.35f, 0.75f, c), k = 0.90f + 0.10f * lines;
+        return Lit(k * (0.52f + 0.05f * warm), k * (0.300f - 0.020f * warm), k * (0.205f - 0.020f * warm), 0.52f + 0.10f * f, 0, 0.35f + 0.55f * lines);
+    }
     default: return Lit(0.60f, 0.60f, 0.60f, 0.08f + 0.06f * c, 0, 0.5f);
     }
 }
@@ -762,7 +798,7 @@ Look At(int stuff, float x, float y) {
 void PaintStuff(int stuff, std::vector<uint8_t> & colour, std::vector<uint8_t> & surface) {
     const int n = kPaintSize;
     // How far the surface goes up and down, in points of the picture.
-    static const float deep[kStuffCount] = { 1.2f, 2.2f, 7.0f, 6.0f, 6.0f, 6.5f, 1.0f, 2.0f, 0.8f, 9.0f, 2.4f, 0.9f, 1.4f, 0.0f };
+    static const float deep[kStuffCount] = { 1.2f, 2.2f, 7.0f, 6.0f, 6.0f, 6.5f, 1.0f, 2.0f, 0.8f, 9.0f, 2.4f, 0.9f, 1.4f, 0.0f, 5.5f, 4.5f, 2.2f };
     std::vector<Look> look((size_t)n * n);
     for (int y = 0; y < n; y++) for (int x = 0; x < n; x++) look[(size_t)(y * n + x)] = At(stuff, ((float)x + 0.5f) / (float)n, ((float)y + 0.5f) / (float)n);
     colour.resize((size_t)n * n * 4);
@@ -781,5 +817,7 @@ void PaintStuff(int stuff, std::vector<uint8_t> & colour, std::vector<uint8_t> &
         surface[i * 4 + 2] = byte(l.metal); surface[i * 4 + 3] = byte(l.high);
     }
 }
+
+#include "MirvVrGearFigure.inl"
 
 } // namespace MirvVrGear

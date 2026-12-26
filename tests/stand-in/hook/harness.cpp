@@ -50,13 +50,14 @@ void AfxVr_ReadGameOffsets() {}
 static float g_infinite; float AfxVr_ReadNumber(const char * n, float, float, float d) { return strcmp(n,"sv_infinite_ammo") ? d : g_infinite; }
 static AfxVrScene::Marks marks; static bool g_noRoom; static std::string g_room="de_mirage_vanity";
 std::string AfxVr_MenuRoom() { return g_room; } bool AfxVr_HaveMap(const std::string & m) { return !g_noRoom; } std::string AfxVr_ModelFolder() { return std::string(); } void AfxVr_FindMarks(AfxVrScene::Marks & m) { m = marks; }
-static float camYaw = 40, camPitch = 0, kickPitch = 0; static std::deque<std::pair<int,int>> flight;
+static bool g_armsGone, g_inStep; static float g_eyeZ = 64; static float camYaw = 40, camPitch = 0, kickPitch = 0; static std::deque<std::pair<int,int>> flight;
 static int leftDown, leftUp, rightDown, rightUp, wheel; static std::vector<std::pair<int,bool>> keys; static bool cursorShowing;
 UINT MockSendInput(UINT n, LPINPUT in, int) { int dx=0,dy=0; for (UINT i=0;i<n;i++) { if (in[i].type==INPUT_MOUSE) { DWORD f=in[i].mi.dwFlags; if ((f&MOUSEEVENTF_MOVE)&&!(f&MOUSEEVENTF_ABSOLUTE)) { dx+=in[i].mi.dx; dy+=in[i].mi.dy; } if (f&MOUSEEVENTF_LEFTDOWN) leftDown++; if (f&MOUSEEVENTF_LEFTUP) leftUp++; if (f&MOUSEEVENTF_RIGHTDOWN) rightDown++; if (f&MOUSEEVENTF_RIGHTUP) rightUp++; if (f&MOUSEEVENTF_WHEEL) wheel += (int)in[i].mi.mouseData; } else keys.push_back({in[i].ki.wVk?in[i].ki.wVk:-(int)in[i].ki.wScan, !(in[i].ki.dwFlags&KEYEVENTF_KEYUP)}); }
  if (flight.empty()) flight.push_back({0,0}); flight.back().first+=dx; flight.back().second+=dy; return n; }
 static bool g_front = true;
 HWND MockForeground() { return g_front ? wnd : NULL; }
 BOOL MockCursorInfo(PCURSORINFO p) { p->flags = cursorShowing ? CURSOR_SHOWING : 0; return TRUE; }
+static int g_eyeNow; static bool GameDepth(AfxVrGameDepth & out); bool AfxVr_GetGameDepth(AfxVrGameDepth & out) { return GameDepth(out); }
 // ---- the pretend runtime
 static double T = 1.0; static const double DT = 1.0/90;
 struct Pose { float yaw, pitch; float x,y,z; };
@@ -147,9 +148,10 @@ static void Frame() {
   // counts land two frames late
   flight.push_back({0,0});
   while (flight.size() > 3) { auto c = flight.front(); flight.pop_front(); camYaw = AfxVrMath::NormalizeDegrees(camYaw - c.first*0.022f*1.25f*(facts.scoped?zoomFov/90:1)); camPitch += c.second*0.022f*1.25f*(facts.scoped?zoomFov/90:1); if (camPitch>89) camPitch=89; if (camPitch<-89) camPitch=-89; }
+  if(g_AfxVrHidden.armsId&&!g_armsGone)g_AfxVrHidden.arms++;
   float * o=(float*)(view+0x4a0), * a=(float*)(view+0x4b8), * f=(float*)(view+0x498);
   AfxVr_BeforeViewSetupRead(view);
-  float ox=100,oy=200,oz=64, ax=camPitch+kickPitch, ay=camYaw, az=0, fov=facts.scoped?zoomFov:90.f; if(g_noCamera){ox=ax=ay=g_noCamera;fov=0;}
+  float ox=100,oy=200,oz=g_eyeZ, ax=camPitch+kickPitch, ay=camYaw, az=0, fov=facts.scoped?zoomFov:90.f; if(g_noCamera){ox=ax=ay=g_noCamera;fov=0;}
   AfxVr_AfterViewSetup(view, ox,oy,oz,ax,ay,az,fov); o[0]=ox;o[1]=oy;o[2]=oz;a[0]=ax;a[1]=ay;a[2]=az;f[0]=fov;f[1]=68; onceAngles[0]=ax;onceAngles[1]=ay;onceAngles[2]=az;
   vmOff[0]=2;vmOff[1]=2;vmOff[2]=-2;vmFov=68; AfxVr_OverrideViewmodel(vmOff,&vmFov); f[1]=vmFov;
   bool passes=MirvVrXr_WantsPasses(); int n=passes?3:1; unsigned long long t=MirvVrXr_EngineThread_FrameTicket();
@@ -157,7 +159,8 @@ static void Frame() {
   float aspect=2016.f/2240; f[0]=2*atanf(tanf(f[0]*M_PI/360)*aspect/(4/3.f))*360/(2*M_PI);
   for(int p=0;p<n;p++){ AfxVr_OnBeginRenderPass(p); for(int k=0;k<3;k++){applied[p][k]=o[k];applied[p][3+k]=a[k];} applied[p][6]=f[0];
     if(p==0){ if(MirvVrXr_WantsPanelClear()) MirvVrXr_RenderThread_ClearForPanel(ctx,target,t); if(MirvVrXr_WantsPanel()) MirvVrXr_RenderThread_SubmitPanel(ctx,target,t); }
-    else MirvVrXr_RenderThread_SubmitEye(p-1,ctx,target,t); }
+    else { g_eyeNow=p-1; MirvVrXr_RenderThread_SubmitEye(p-1,ctx,target,t); } }
+  if(g_inStep){/* without a graphics card the pictures pile up faster than they are drawn */static ID3D11Query*q;if(!q){D3D11_QUERY_DESC d={D3D11_QUERY_EVENT,0};g_pDevice->CreateQuery(&d,&q);}ctx->End(q);ctx->Flush();while(ctx->GetData(q,0,0,0)==S_FALSE)Sleep(1);}
   Sleep(1);
 }
 static void Frames(int n){for(int i=0;i<n;i++)Frame();}
@@ -169,6 +172,21 @@ static void Dir(const XrVector3f&p,float&yaw,float&pitch){float dx=p.x-head.x,dy
 #define R "/user/hand/right/input/"
 static bool KeyDown(int vk){bool d=false;for(auto&k:keys)if(k.first==vk||k.first==-(int)MapVirtualKeyA(vk,MAPVK_VK_TO_VSC))d=k.second;return d;}
 static float Diff(float a,float b){return fabsf(AfxVrMath::NormalizeDegrees(a-b));}
+// ---- what is in front: 0 the game says nothing of it, 1 the floor, 2 a wall a hand away, 3 numbers that mean something else
+static int g_depthKind; static float g_floorY = 1.6f-64/39.37f;
+static bool GameDepth(AfxVrGameDepth & out) {
+  if (!g_depthKind || last.empty() || last[0].kind) return false;
+  const int W=126,H=140; static ID3D11Texture2D * t; static std::vector<float> d((size_t)W*H);
+  if (!t) { D3D11_TEXTURE2D_DESC q={};q.Width=W;q.Height=H;q.MipLevels=q.ArraySize=1;q.Format=DXGI_FORMAT_R32_TYPELESS;q.SampleDesc.Count=1;q.BindFlags=D3D11_BIND_SHADER_RESOURCE;g_pDevice->CreateTexture2D(&q,0,&t); }
+  const XrFovf & f=last[0].fov[g_eyeNow]; const XrPosef & e=last[0].eye[g_eyeNow]; const float n=2,far1=8000,from=.1f,to=1;
+  for (int y=0;y<H;y++) for (int x=0;x<W;x++) {
+    float tx=tanf(f.angleLeft)+(tanf(f.angleRight)-tanf(f.angleLeft))*(x+.5f)/W, ty=tanf(f.angleUp)+(tanf(f.angleDown)-tanf(f.angleUp))*(y+.5f)/H, w[3];
+    AfxVrMath::QuatRotate(e.orientation.x,e.orientation.y,e.orientation.z,e.orientation.w,tx,ty,-1,w[0],w[1],w[2]);
+    float z=far1; if (w[1]<-.01f) z=(e.position.y-g_floorY)/-w[1]*39.37f; if (z>far1) z=far1; if (g_depthKind==2&&z>4) z=4;
+    d[(size_t)y*W+x]= g_depthKind==3 ? .5f : from+(to-from)*(far1/(far1-n))*(1-n/z);
+  }
+  ctx->UpdateSubresource(t,0,0,d.data(),W*4,0); t->AddRef(); out={t,{0,0,(float)W,(float)H},from,to,n,far1}; return true;
+}
 // ---- reloading by hand and the belt, against a pretend server that does what CS2's does
 namespace B = AfxVrBody;
 static bool g_server, g_endless; static int magSize=30; static double relAt; static int asked; static size_t keyAt;
@@ -289,7 +307,7 @@ static void BeltRun(){
   // two of a kind of place: the one that is not in the hand is still there
   Carry({7,46,48});strcpy(facts.weapon,"weapon_molotov");facts.item=46;facts.weaponId=8046;facts.clip=-1;Step(4);AtBody(1,B::SlotPlace(B::kSlotFire,.62f));Step(4);g_sent.clear();Squeeze(1);EXPECT(GotSlot("slot10"),"the other fire grenade");HoldUp();Carry({7,4,42,44,43});Gun(7,10,3);
   // looked down at, with a neck: everything is where it was
-  auto Reach=[&](const char*what,float yaw,float ex,float ey,float ez){for(int sl:{(int)B::kSlotPistol,(int)B::kSlotKnife,(int)B::kSlotHe}){float e[3]={ex,ey,ez},p[3];B::ToRoom(B::SlotPlace(sl,.62f),e,yaw,p);Put(1,p);Step(5);g_sent.clear();Squeeze(1);EXPECT(GotSlot(B::SlotCommand(sl)),"%s: slot %d not reached",what,sl);}HoldUp();};
+  auto Reach=[&](const char*what,float yaw,float ex,float ey,float ez){for(int sl:{(int)B::kSlotPistol,(int)B::kSlotKnife,(int)B::kSlotHe}){float e[3]={ex,ey,ez},p[3];B::ToRoom(B::SlotPlace(sl,.62f),e,yaw,p);bool got=false;/* a chest that is looked at is drawn back, and what hangs on it goes along */for(int n=0;n<(getenv("BODY")?7:1)&&!got;n++){Put(1,p);Step(5);g_sent.clear();Squeeze(1);got=GotSlot(B::SlotCommand(sl));p[2]+=.05f;}EXPECT(got,"%s: slot %d not reached",what,sl);}HoldUp();};
   Reach("standing",0,0,1.6f,0);
   {const float a=-65*(float)M_PI/180;head={0,-65,0,1.51f+.09f*cosf(a)+.09f*sinf(a),.09f-(.09f*cosf(a)-.09f*sinf(a))};printf("looking down, eyes at %.2f %.2f\n",head.y,head.z);Step(30);float e[3]={0,1.6f,0},p[3];B::ToRoom(B::SlotPlace(B::kSlotHe,.62f),e,0,p);p[2]+=.02f;Reach("looking down",0,0,1.6f,0);}
   head={0,0,0,1.15f,0};Step(30);Reach("sitting",0,0,1.15f,0);head={0,0,.8f,1.75f,-.6f};Step(30);Reach("tall, elsewhere in the room",0,.8f,1.75f,-.6f);head={0,0,0,1.0f,0};Step(30);Reach("on one's knees",0,0,1.0f,0);head={0,0,0,1.6f,0};Step(30);
@@ -513,7 +531,7 @@ static void SceneRun(bool crashed,bool never){
   // the server changes its map, and that takes a while: its player stays with it
   g_sent.clear();g_did=0;g_level="";cursorShowing=true;Menu(9000);EXPECT(Sent("map ")==0,"lost between two maps");g_level="de_nuke";cursorShowing=false;Menu(1000);
   // leaving it leads back, to the place that was kept
-  auto Press=[&](int item){val[L "trackpad/force"]=1;Menu(60);val[L "trackpad/force"]=0;Menu(100);EXPECT(ByW(1024),"no VR menu");for(int go=0;go<2;go++)for(int page=0,hit=0;page<4&&!hit;page++)for(float v=.02f;v<1&&!hit;v+=.02f)for(float u=.05f;u<1&&!hit;u+=.1f){auto h=AfxVrSettings::HitMenu(page,u,v);if(go?(page==AfxVrSettings::kPagePlay&&h.item==item):(h.tab==AfxVrSettings::kPagePlay)){hit=1;const Lay*m=ByW(1024);if(!m)break;float x=(u-.5f)*m->w,yy=(.5f-v)*m->h,d[3];AfxVrMath::QuatRotate(m->pose.orientation.x,m->pose.orientation.y,m->pose.orientation.z,m->pose.orientation.w,x,yy,0,d[0],d[1],d[2]);float tx=m->pose.position.x+d[0]-hand[1].x,ty=m->pose.position.y+d[1]-hand[1].y,tz=m->pose.position.z+d[2]-hand[1].z;hand[1].yaw=atan2f(-tx,-tz)*180/M_PI;hand[1].pitch=atan2f(ty,hypotf(tx,tz))*180/M_PI;Menu(60);val[R "trigger/value"]=1;Menu(60);val[R "trigger/value"]=0;Menu(60);}}};
+  auto Press=[&](int item){val[L "trackpad/force"]=1;Menu(60);val[L "trackpad/force"]=0;Menu(100);EXPECT(ByW(1024),"no VR menu");for(int go=0;go<2;go++)for(int page=0,hit=0;page<AfxVrSettings::kPageCount&&!hit;page++)for(float v=.02f;v<1&&!hit;v+=.02f)for(float u=.05f;u<1&&!hit;u+=.1f){auto h=AfxVrSettings::HitMenu(page,u,v);if(go?(page==AfxVrSettings::kPagePlay&&h.item==item):(h.tab==AfxVrSettings::kPagePlay)){hit=1;const Lay*m=ByW(1024);if(!m)break;float x=(u-.5f)*m->w,yy=(.5f-v)*m->h,d[3];AfxVrMath::QuatRotate(m->pose.orientation.x,m->pose.orientation.y,m->pose.orientation.z,m->pose.orientation.w,x,yy,0,d[0],d[1],d[2]);float tx=m->pose.position.x+d[0]-hand[1].x,ty=m->pose.position.y+d[1]-hand[1].y,tz=m->pose.position.z+d[2]-hand[1].z;hand[1].yaw=atan2f(-tx,-tz)*180/M_PI;hand[1].pitch=atan2f(ty,hypotf(tx,tz))*180/M_PI;Menu(60);val[R "trigger/value"]=1;Menu(60);val[R "trigger/value"]=0;Menu(60);}}};
   g_sent.clear();g_did=0;Press(AfxVrSettings::kItemLeave);EXPECT(Sent("disconnect")==1,"does not leave");Menu(11500);EXPECT(Sent("map de_mirage_vanity")==1&&InRoom(),"does not come out in the room");EyesAt("back",500,y,84,60);
   // and leaving the room leads to the menu on its screen, which can be stepped out of again
   g_sent.clear();g_did=0;Press(AfxVrSettings::kItemLeave);Menu(8000);EXPECT(Sent("disconnect")==1&&Sent("map ")==0&&Sheets()==1&&last[0].kind==1,"room does not let go");Press(AfxVrSettings::kItemCs2Settings);Menu(11500);EXPECT(Sent("map ")==1&&InRoom(),"no way back in");
@@ -523,10 +541,38 @@ static void SceneRun(bool crashed,bool never){
   g_sent.clear();g_did=0;Press(AfxVrSettings::kItemMenuRoom);val[L "trackpad/force"]=1;Menu(60);val[L "trackpad/force"]=0;Menu(9000);EXPECT(Sent("disconnect")==1&&Sent("map ")==0&&last[0].kind==1,"switch does nothing");
   // a room that is not in the install
   g_noRoom=true;g_sent.clear();g_did=0;Press(AfxVrSettings::kItemMenuRoom);val[L "trackpad/force"]=1;Menu(60);val[L "trackpad/force"]=0;Menu(8000);EXPECT(Sent("map ")==0&&Sheets()==1,"loads a map that is not there");}
+// ---- the player's own body
+static void BodyRun(){
+  printf("== body\n");g_inStep=true;Carry({7,4,42,31,44,43,45,47,48});facts.item=7;facts.weaponId=7001;facts.clip=30;facts.reserve=3;facts.feetKnown=true;facts.feetZ=0;facts.onGround=true;facts.pawnId=77;facts.armsId=88;
+  hand[0]={0,0,-.25f,1.15f,-.35f};hand[1]={0,0,.2f,1.25f,-.45f};head={0,0,0,1.6f,0};Step(5);Built();head={0,-60,0,1.477f,-.033f};Step(20);
+  const int plain=Coloured(EyeSc(0),"body0.pam");Coloured(EyeSc(1),"body1.pam");EXPECT(plain>20000,"no body to be seen: %d",plain);
+  EXPECT(g_AfxVrHidden.pawnId==77&&g_AfxVrHidden.armsId==88,"CS2's arms and legs stay");
+  // CS2's arms are found and left out, and later they are not
+  auto Arms=[](int ms){DWORD t=GetTickCount();while(GetTickCount()-t<(DWORD)ms)Step(1);Step(2);};
+  Arms(4000);EXPECT(!strstr(g_log.c_str(),"cannot be left out"),"gave its arms up");int with=Coloured(EyeSc(0),0);g_armsGone=true;Step(70);For(100);EXPECT(strstr(g_log.c_str(),"cannot be left out"),"two pairs of arms");int without=Coloured(EyeSc(0),"noarms.pam");EXPECT(without<with-1500,"its arms are still there: %d %d",with,without);
+  g_armsGone=false;Arms(500);EXPECT(strstr(g_log.c_str(),"are found again"),"its arms did not come back");
+  // crouched by the button, by oneself, on the floor, far away, spun about
+  g_eyeZ=46;Arms(700);EXPECT(Coloured(EyeSc(0),"crouch.pam")>20000,"crouched");g_eyeZ=64;head.y=.8f;Arms(300);EXPECT(Coloured(EyeSc(0),0)>20000,"sitting");head.y=1.477f;
+  for(int i=0;i<40;i++){head.yaw+=45;camYaw+=25;Step(1);}head.yaw=0;Arms(600);EXPECT(Coloured(EyeSc(0),0)>20000,"after spinning");
+  hand[1]={0,0,3,1.2f,-4};hand[0]={90,80,.01f,1.55f,.01f};Arms(200);hand[0]={0,0,-.25f,1.15f,-.35f};hand[1]={0,0,.2f,1.25f,-.45f};Arms(200);EXPECT(Coloured(EyeSc(0),0)>20000,"after reaching too far");
+  // no controllers, off the ground
+  g_leftOff=g_rightOff=true;Arms(2600);EXPECT(Coloured(EyeSc(0),0)>15000,"without controllers");g_leftOff=g_rightOff=false;facts.onGround=false;Arms(400);facts.onGround=true;Arms(300);
+  // the other team, death, a new life, the menu
+  facts.team=2;Built();Arms(300);EXPECT(Coloured(EyeSc(0),"t.pam")>20000,"no body for a T");facts.alive=false;facts.health=0;Step(6);EXPECT(Coloured(EyeSc(0),0)==0,"body of a dead player");EXPECT(g_AfxVrHidden.pawnId==0&&g_AfxVrHidden.armsId==0,"still hides things when dead");facts.alive=true;facts.health=100;facts.team=3;Arms(300);EXPECT(Coloured(EyeSc(0),0)>20000,"no body in a new life");
+  // what the game drew: numbers that make no sense are not believed, the floor is, and a wall hides it
+  EXPECT(MirvVrProps::DepthProved()==0,"believed without a look");
+  g_depthKind=1;for(int i=0;i<200&&!MirvVrProps::DepthProved();i++)Arms(20);EXPECT(MirvVrProps::DepthProved()==1,"the floor is not where it is: %d",MirvVrProps::DepthProved());Arms(100);const int floor=Coloured(EyeSc(0),"floor.pam");EXPECT(floor>plain*8/10,"the floor hides the body: %d of %d",floor,plain);
+  g_depthKind=2;Arms(200);const int wall=Coloured(EyeSc(0),"wall.pam");EXPECT(wall<floor/2,"a wall does not hide it: %d of %d",wall,floor);
+  g_depthKind=0;Arms(200);EXPECT(Coloured(EyeSc(0),0)>plain*8/10,"without its depth");
+  MirvVrProps::Release();g_depthKind=3;for(int i=0;i<900&&!MirvVrProps::DepthProved();i++)Arms(20);EXPECT(MirvVrProps::DepthProved()==-1,"nonsense believed: %d",MirvVrProps::DepthProved());Built();Arms(100);EXPECT(Coloured(EyeSc(0),0)>plain*8/10,"nonsense hides the body");g_depthKind=0;
+  // reached for: everything where it is seen
+  B::Spots at;{const float e[3]={0,1.6f,0};B::SpotsOf(e,0,.62f,at);}head={0,0,0,1.6f,0};Arms(300);for(int sl:{(int)B::kSlotPistol,(int)B::kSlotKnife,(int)B::kSlotZeus,(int)B::kSlotHe,(int)B::kSlotFlash,(int)B::kSlotSmoke}){float p[3];const float e[3]={0,1.6f,0};B::ToRoom(B::SlotPlace(sl,.62f,true),e,0,p);Put(1,p);Arms(150);g_sent.clear();Squeeze(1);EXPECT(GotSlot(B::SlotCommand(sl)),"slot %d not reached on the body",sl);}
+  hand[1]={0,0,.2f,1.25f,-.45f};Con("mirv_vr_xr stop");Step(5);EXPECT(g_AfxVrHidden.pawnId==0&&g_AfxVrHidden.armsId==0,"still hides things without a headset");
+}
 int main(int argc,char**argv){bool hands=argc>1;bool trouble=argc>1&&!strcmp(argv[1],"trouble"),knife=argc>1&&!strncmp(argv[1],"knife",5);g_plain=argc>1&&strstr(argv[1],"plain");
   setvbuf(stdout,0,_IONBF,0);
   char me[MAX_PATH];GetModuleFileNameA(0,me,MAX_PATH);SetEnvironmentVariableA("AFXVR_OPENXR_LOADER",me);bool scene=argc>1&&!strncmp(argv[1],"scene",5);SetEnvironmentVariableA("AFXVR_MATCH",scene?"0":"1");SetEnvironmentVariableA("AFXVR_MENU_ROOM",scene?"1":"0");
-  CreateDirectoryA("set",0);FILE*mk=fopen("set\\starting","w");fclose(mk);SetEnvironmentVariableA("AFXVR_SETTINGS","set");remove("set\\cs2vr.ini");remove("set\\menu-room");if(scene&&strstr(argv[1],"crash")){FILE*f=fopen("set\\menu-room","w");fclose(f);}{FILE*f=fopen("set\\cs2vr.ini","w");/* a detailed belt takes a tenth of a second a frame without a graphics card */if(!getenv("DETAIL"))fputs("gear=0\n",f);if(!hands||g_plain)fputs(g_plain?"grenadeByHand=0\nknifeSwing=0\n":"belt=0\nhandReload=0\n",f);fclose(f);}
+  CreateDirectoryA("set",0);FILE*mk=fopen("set\\starting","w");fclose(mk);SetEnvironmentVariableA("AFXVR_SETTINGS","set");remove("set\\cs2vr.ini");remove("set\\menu-room");if(scene&&strstr(argv[1],"crash")){FILE*f=fopen("set\\menu-room","w");fclose(f);}{FILE*f=fopen("set\\cs2vr.ini","w");/* a detailed belt takes a tenth of a second a frame without a graphics card */if(!getenv("DETAIL"))fputs("gear=0\n",f);if(strcmp(argc>1?argv[1]:"","body")&&!getenv("BODY"))fputs("body=0\n",f);if(!hands||g_plain)fputs(g_plain?"grenadeByHand=0\nknifeSwing=0\n":"belt=0\nhandReload=0\n",f);fclose(f);}
   WNDCLASSA wc={};wc.lpfnWndProc=DefWindowProcA;wc.lpszClassName="x";RegisterClassA(&wc);wnd=CreateWindowA("x","x",WS_POPUP|WS_VISIBLE,0,0,504,560,0,0,0,0);
   DXGI_SWAP_CHAIN_DESC sd={};sd.BufferCount=2;sd.BufferDesc.Width=504;sd.BufferDesc.Height=560;sd.BufferDesc.Format=DXGI_FORMAT_R8G8B8A8_UNORM;sd.BufferUsage=DXGI_USAGE_RENDER_TARGET_OUTPUT;sd.OutputWindow=wnd;sd.SampleDesc.Count=1;sd.Windowed=TRUE;D3D_FEATURE_LEVEL fl;
   HRESULT h=D3D11CreateDeviceAndSwapChain(0,D3D_DRIVER_TYPE_HARDWARE,0,0,0,0,D3D11_SDK_VERSION,&sd,&g_pSwapChain,&g_pDevice,&fl,&ctx);if(FAILED(h)){printf("no d3d %lx\n",h);return 2;}
@@ -545,6 +591,7 @@ int main(int argc,char**argv){bool hands=argc>1;bool trouble=argc>1&&!strcmp(arg
   if(trouble){Trouble();printf("DONE fails=%d\n",g_fail);return g_fail?1:0;}
   if(argc>1&&!strcmp(argv[1],"bomb")){Bomb();printf("DONE fails=%d\n",g_fail);return g_fail?1:0;}
   if(argc>1&&!strcmp(argv[1],"belt")){Wait(1500);BeltRun();printf("DONE fails=%d\n",g_fail);return g_fail?1:0;}
+  if(argc>1&&!strcmp(argv[1],"body")){Wait(800);BodyRun();printf("DONE fails=%d\n",g_fail);return g_fail?1:0;}
   if(knife){Knife();printf("DONE fails=%d\n",g_fail);return g_fail?1:0;}
   if(hands){Hands();printf("DONE fails=%d\n",g_fail);return g_fail?1:0;}
   // aim

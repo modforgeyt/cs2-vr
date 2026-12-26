@@ -163,7 +163,8 @@ inline Place OnBelt(float degreesToTheRight, float radius, float beltDown, float
     return p;
 }
 
-inline Place SlotPlace(int slot, float beltDown) {
+// On a body that is seen the grenades lie against its chest: `body`.
+inline Place SlotPlace(int slot, float beltDown, bool body = false) {
     switch (slot) {
     case kSlotPrimary: return OnBelt(42.0f, 0.25f, beltDown, 0.02f);
     case kSlotPistol:  return OnBelt(88.0f, 0.23f, beltDown, -0.04f);
@@ -174,8 +175,11 @@ inline Place SlotPlace(int slot, float beltDown) {
     }
     const float chest = -0.55f * beltDown;
     static const float across[] = { -0.11f, 0.0f, 0.11f, -0.22f, 0.22f };    // HE, flash, smoke, decoy, fire
+    static const float closer[] = { -0.090f, 0.0f, 0.090f, -0.175f, 0.175f }, ahead[] = { 0.112f, 0.120f, 0.112f, 0.062f, 0.062f };
     Place p = { 0.0f, chest, 0.17f };
-    if (slot >= kSlotHe && slot <= kSlotFire) p.right = across[slot - kSlotHe];
+    if (slot < kSlotHe || slot > kSlotFire) return p;
+    p.right = (body ? closer : across)[slot - kSlotHe];
+    if (body) p.forward = ahead[slot - kSlotHe];
     return p;
 }
 
@@ -196,21 +200,31 @@ inline float Distance(const float a[3], const float b[3]) {
     return sqrtf(x * x + y * y + z * z);
 }
 
+// Where everything on the belt is in the room.
+struct Spots { float slot[kSlotCount][3]; float pouch[3]; };
+inline void SpotsOf(const float eyes[3], float yaw, float beltDown, Spots & out) {
+    for (int i = 0; i < kSlotCount; i++) ToRoom(SlotPlace(i, beltDown), eyes, yaw, out.slot[i]);
+    ToRoom(PouchPlace(beltDown), eyes, yaw, out.pouch);
+}
+
 // The slot a hand is reaching for: the nearest one that has something in it, if near enough.
 // `now` is the one it was at: a hand half way between two stays with that, and does not flutter.
-inline int SlotAt(const float hand[3], const float eyes[3], float yaw, float beltDown, unsigned filled, int now = kSlotNone) {
+inline int SlotAt(const float hand[3], const Spots & spots, unsigned filled, int now = kSlotNone) {
     int best = kSlotNone;
     float bestAway = 0.15f;
     for (int i = 0; i < kSlotCount; i++) {
         if (0 == (filled & (1u << i))) continue;
-        float at[3];
-        ToRoom(SlotPlace(i, beltDown), eyes, yaw, at);
-        float away = Distance(hand, at);
+        float away = Distance(hand, spots.slot[i]);
         if (i >= kSlotHe) away *= 1.3f;       // the chest row is tight and near a raised gun
         if (i == now) away -= 0.025f;
         if (away < bestAway) { bestAway = away; best = i; }
     }
     return best;
+}
+inline int SlotAt(const float hand[3], const float eyes[3], float yaw, float beltDown, unsigned filled, int now = kSlotNone) {
+    Spots spots;
+    SpotsOf(eyes, yaw, beltDown, spots);
+    return SlotAt(hand, spots, filled, now);
 }
 
 // CS2's own command for it. Its slot3 takes the knife first and slot11 is the Zeus.
@@ -235,11 +249,13 @@ inline const char * SlotCommand(int slot) {
 // else a gun. kSlotNone when there is nothing to change to.
 const float kPutBackReach = 0.13f;
 
+inline bool PutsBack(int held, const float hand[3], const Spots & spots, float muzzleDownDegrees) {
+    return held >= 0 && held < kSlotCount && muzzleDownDegrees > 40.0f && Distance(hand, spots.slot[held]) < kPutBackReach;
+}
 inline bool PutsBack(int held, const float hand[3], const float eyes[3], float yaw, float beltDown, float muzzleDownDegrees) {
-    if (held < 0 || held >= kSlotCount || !(muzzleDownDegrees > 40.0f)) return false;
-    float at[3];
-    ToRoom(SlotPlace(held, beltDown), eyes, yaw, at);
-    return Distance(hand, at) < kPutBackReach;
+    Spots spots;
+    SpotsOf(eyes, yaw, beltDown, spots);
+    return PutsBack(held, hand, spots, muzzleDownDegrees);
 }
 
 inline int AfterPutBack(int held, unsigned filled) {

@@ -28,6 +28,8 @@ struct Offsets {
     ptrdiff_t reserve = 0, reloading = 0, item = 0, services = 0, carried = 0;
     ptrdiff_t bombSite = 0, owner = 0, clan = 0;
     ptrdiff_t node = 0, nodeAngles = 0;
+    ptrdiff_t flags = 0, arms = 0, model = 0;
+    bool haveFlags = false, haveArms = false, haveModel = false;
     bool haveNode = false;
     bool haveBombSite = false, haveOwner = false, haveClan = false;
     bool haveReserve = false, haveReloading = false, haveItem = false, haveCarried = false;
@@ -94,6 +96,31 @@ void FindLyingBomb(AfxVrGameFacts & facts) {
     for (int k = 0; k < 3; k++) facts.bombAt[k] = at[k];
 }
 
+// The model of the player's own character, as CS2 names it. It changes with the team and the
+// agent they have chosen, so it is looked at now and then.
+void ReadCharacter(CEntityInstance * pawn, char (&out)[160]) {
+    static char now[160] = "";
+    static ULONGLONG nextLook = 0;
+    static unsigned whose = 0;
+    const unsigned id = (unsigned)pawn->GetHandle().ToInt();
+    const ULONGLONG time = GetTickCount64();
+    if (time >= nextLook || id != whose) {
+        nextLook = time + 500;
+        whose = id;
+        now[0] = 0;
+        const unsigned char * node = nullptr;
+        const char * text = nullptr;
+        if (g_Offsets.haveModel && ReadSafely((const unsigned char *)pawn + g_Offsets.node, &node, sizeof(node)) && ReadSafely(node + g_Offsets.model, &text, sizeof(text)) && text) {
+            size_t i = 0;
+            for (; i + 1 < sizeof(now); i++) { if (!ReadSafely(text + i, &now[i], 1)) { i = 0; break; } if (!now[i]) break; if (now[i] < 32 || now[i] > 126) { i = 0; break; } }
+            now[i] = 0;
+            // Only a model of a character, by its folder.
+            if (i < 6 || 0 != strcmp(now + i - 5, ".vmdl") || (0 != strncmp(now, "characters/", 11) && 0 != strncmp(now, "agents/", 7)) || strstr(now, "..")) now[0] = 0;
+        }
+    }
+    memcpy(out, now, sizeof(now));
+}
+
 // The short tag beside the player's name. Letter by letter, since only its start is known.
 bool HasVrTag(CEntityInstance * controller) {
     static bool has = false;
@@ -120,6 +147,11 @@ void AfxVr_ReadGameOffsets() {
     g_Offsets.haveNode = getOffset(&node, "client.dll", "C_BaseEntity", "m_pGameSceneNode")
         && getOffset(&g_Offsets.nodeAngles, "client.dll", "CGameSceneNode", "m_angAbsRotation");
     g_Offsets.node = node;
+    ptrdiff_t state = 0, modelName = 0;
+    g_Offsets.haveModel = 0 != node && getOffset(&state, "client.dll", "CSkeletonInstance", "m_modelState") && getOffset(&modelName, "client.dll", "CModelState", "m_ModelName");
+    g_Offsets.model = state + modelName;
+    g_Offsets.haveFlags = getOffset(&g_Offsets.flags, "client.dll", "C_BaseEntity", "m_fFlags");
+    g_Offsets.haveArms = getOffset(&g_Offsets.arms, "client.dll", "C_CSPlayerPawn", "m_hHudModelArms");
     g_Offsets.haveBombSite = getOffset(&g_Offsets.bombSite,   "client.dll", "C_CSPlayerPawn", "m_bInBombZone");
     g_Offsets.haveOwner    = getOffset(&g_Offsets.owner,      "client.dll", "C_BaseEntity", "m_hOwnerEntity");
     g_Offsets.haveClan     = getOffset(&g_Offsets.clan,       "client.dll", "CCSPlayerController", "m_szClan");
@@ -157,6 +189,15 @@ void AfxVr_ReadGameFacts(AfxVrGameFacts & facts) {
     // The class these fields belong to is the living player's. An observer has fewer.
     if (facts.alive) {
         const unsigned char * p = (const unsigned char *)pawn;
+        float x, y;
+        pawn->GetOrigin(x, y, facts.feetZ);
+        facts.feetKnown = facts.feetZ > -1e5f && facts.feetZ < 1e5f;
+        facts.pawnId = (unsigned)pawn->GetHandle().ToInt();
+        unsigned number = 0;
+        if (g_Offsets.haveFlags && ReadSafely(p + g_Offsets.flags, &number, sizeof(number))) facts.onGround = 0 != (number & 1u);
+        number = 0;
+        if (g_Offsets.haveArms && ReadSafely(p + g_Offsets.arms, &number, sizeof(number)) && 0xffffffffu != number) facts.armsId = number;
+        ReadCharacter(pawn, facts.character);
         if (g_Offsets.haveScoped)   facts.scoped = 0 != *(p + g_Offsets.scoped);
         if (g_Offsets.haveBombSite) { facts.inBombSite = 0 != *(p + g_Offsets.bombSite); facts.bombSiteKnown = true; }
         if (g_Offsets.haveDefusing) facts.defusing = 0 != *(p + g_Offsets.defusing);

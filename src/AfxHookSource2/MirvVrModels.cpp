@@ -607,7 +607,7 @@ namespace {
 struct Field { std::string name; int index, format, offset; };
 struct Buffer { Bytes data; uint32_t count = 0, stride = 0; std::vector<Field> fields; };
 
-enum { kFloat4 = 2, kFloat3 = 6, kHalf4 = 10, kFloat2 = 16, kByte4 = 28, kHalf2 = 34, kUnorm2 = 35, kSnorm2 = 37, kUint = 42 };   // DXGI's numbers
+enum { kFloat4 = 2, kFloat3 = 6, kHalf4 = 10, kWide4 = 12, kFloat2 = 16, kByte4 = 28, kIndex4 = 30, kHalf2 = 34, kUnorm2 = 35, kSnorm2 = 37, kUint = 42 };   // DXGI's numbers
 
 bool UnpackBuffer(Buffer & b, const uint8_t * at, size_t size, bool vertices, bool zstd, bool mesh) {
     const size_t plain = (size_t)b.count * b.stride;
@@ -738,6 +738,29 @@ size_t FieldBytes(int format) {
     }
 }
 
+// The bones of each point, still by the numbers of its own mesh.
+bool AddWeights(const Buffer & b, std::vector<Weight> & out, std::string & why) {
+    const Field * bones = Wanted(b, "BLENDINDICES", 0), * shares = Wanted(b, "BLENDWEIGHT", 0);
+    if (!shares) shares = Wanted(b, "BLENDWEIGHTS", 0);
+    const size_t each = bones && kWide4 == bones->format ? 2 : 1;
+    if (!bones || (kIndex4 != bones->format && kWide4 != bones->format) || (shares && kByte4 != shares->format)
+        || bones->offset < 0 || (size_t)bones->offset + 4 * each > b.stride || (shares && (shares->offset < 0 || (size_t)shares->offset + 4 > b.stride))) { why = "its bones are written in a new way"; return false; }
+    for (uint32_t i = 0; i < b.count; i++) {
+        const uint8_t * p = b.data.data() + (size_t)i * b.stride, * q = p + bones->offset;
+        Weight w;
+        float sum = 0;
+        for (int k = 0; k < 4; k++) {
+            w.bone[k] = 2 == each ? q[2 * k] | q[2 * k + 1] << 8 : q[k];
+            w.share[k] = shares ? (float)p[shares->offset + k] / 255.0f : 0 == k ? 1.0f : 0.0f;
+            sum += w.share[k];
+        }
+        if (sum < 0.01f) { w.share[0] = sum = 1.0f; }
+        for (int k = 0; k < 4; k++) w.share[k] /= sum;
+        out.push_back(w);
+    }
+    return true;
+}
+
 bool AddVertices(const Buffer & b, std::vector<Vertex> & out, std::string & why) {
     const Field * at = Wanted(b, "POSITION", 0), * normal = Wanted(b, "NORMAL", 0), * tangent = Wanted(b, "TANGENT", 0), * uv = Wanted(b, "TEXCOORD", 0);
     if (!at || !normal || kFloat3 != at->format) { why = "its points are written in a new way"; return false; }
@@ -795,7 +818,7 @@ int MaterialNamed(Model & model, const std::string & name) {
     return (int)model.materials.size() - 1;
 }
 
-bool AddMesh(const Kv & mesh, const std::vector<Buffer> & vertices, const std::vector<Buffer> & indices, Model & out, std::string & why) {
+bool AddMesh(const Kv & mesh, const std::vector<Buffer> & vertices, const std::vector<Buffer> & indices, bool bones, Model & out, std::string & why) {
     std::map<int64_t, uint32_t> placed;                 // where each buffer went
     const Kv & objects = mesh.At("m_sceneObjects");
     for (size_t o = 0; o < objects.items.size(); o++) {
@@ -814,7 +837,7 @@ bool AddMesh(const Kv & mesh, const std::vector<Buffer> & vertices, const std::v
             if (start + count > (int64_t)ibuf.count || count % 3) { why = "a part of it runs past the end"; return false; }
             if (placed.end() == placed.find(vb)) {
                 placed[vb] = (uint32_t)out.vertices.size();
-                if (!AddVertices(vertices[(size_t)vb], out.vertices, why)) return false;
+                if (!AddVertices(vertices[(size_t)vb], out.vertices, why) || (bones && !AddWeights(vertices[(size_t)vb], out.weights, why))) return false;
             }
             const uint32_t at = placed[vb];
             const Kv & name = call.At("m_material");
@@ -828,6 +851,48 @@ bool AddMesh(const Kv & mesh, const std::vector<Buffer> & vertices, const std::v
             }
             if (count) out.pieces.push_back(piece);
         }
+    }
+    return true;
+}
+
+// From a mesh's own numbers for its bones to the model's.
+bool Renumber(const Kv & data, int64_t mesh, size_t from, Model & out) {
+    const Kv & starts = data.At("m_remappingTableStarts"), & table = data.At("m_remappingTable");
+    const size_t count = data.At("m_modelSkeleton").At("m_boneName").items.size();
+    const int64_t start = (size_t)mesh < starts.items.size() ? starts.items[(size_t)mesh].Int(-1) : -1;
+    if (start < 0) return false;
+    for (size_t i = from; i < out.weights.size(); i++) for (int k = 0; k < 4; k++) {
+        Weight & w = out.weights[i];
+        const int64_t at = start + w.bone[k], bone = at < (int64_t)table.items.size() ? table.items[(size_t)at].Int(-1) : -1;
+        if (bone >= 0 && (size_t)bone < count) w.bone[k] = (int)bone;
+        else if (w.share[k] <= 0.0f) w.bone[k] = 0;
+        else return false;
+    }
+    return true;
+}
+
+// The bones, each placed by the one it hangs from.
+bool ReadBones(const Kv & data, Model & out) {
+    const Kv & skeleton = data.At("m_modelSkeleton");
+    const Kv & names = skeleton.At("m_boneName"), & parents = skeleton.At("m_nParent"), & at = skeleton.At("m_bonePosParent"), & turned = skeleton.At("m_boneRotParent");
+    const size_t n = names.items.size();
+    if (0 == n || n > 2048 || parents.items.size() != n || at.items.size() != n || turned.items.size() != n) return false;
+    std::vector<MirvVrFigure::Turn3> turn(n);
+    for (size_t i = 0; i < n; i++) {
+        const Kv & p = at.items[i], & r = turned.items[i];
+        const int64_t parent = parents.items[i].Int(-1);
+        if (p.items.size() < 3 || r.items.size() < 4 || parent >= (int64_t)i) return false;
+        const float q[4] = { (float)r.items[0].Real(), (float)r.items[1].Real(), (float)r.items[2].Real(), (float)r.items[3].Real() };
+        MirvVrFigure::V3 here = MirvVrFigure::Vec((float)p.items[0].Real(), (float)p.items[1].Real(), (float)p.items[2].Real());
+        turn[i] = MirvVrFigure::FromQuat(q);
+        if (parent >= 0) {
+            const float * from = out.bones[(size_t)parent].at;
+            here = MirvVrFigure::Vec(from) + turn[(size_t)parent].Do(here);
+            turn[i] = turn[(size_t)parent].Do(turn[i]);
+        }
+        if (!(fabsf(here.x) < 1000.0f) || !(fabsf(here.y) < 1000.0f) || !(fabsf(here.z) < 1000.0f)) return false;
+        const Bone bone = { names.items[i].text, (int)parent, { here.x, here.y, here.z } };
+        out.bones.push_back(bone);
     }
     return true;
 }
@@ -858,7 +923,7 @@ void FindMuzzle(const Kv & mesh, Model & out) {
 
 } // namespace
 
-bool ReadModel(const ReadFile & read, const std::string & path, int detail, Model & out, std::string & why) {
+bool ReadModel(const ReadFile & read, const std::string & path, int detail, Model & out, std::string & why, bool bones) {
     out = Model();
     Bytes file;
     if (!read(path + "_c", file, 0)) { why = "it is not in the game's files"; return false; }
@@ -896,11 +961,14 @@ bool ReadModel(const ReadFile & read, const std::string & path, int detail, Mode
         }
         Kv mesh;
         if (!Tree(file, &blocks[(size_t)at], mesh)) { why = "its lists are written in a new way"; return false; }
-        if (!AddMesh(mesh, vertices, indices, out, why)) return false;
+        const size_t had = out.weights.size();
+        if (!AddMesh(mesh, vertices, indices, bones, out, why)) return false;
+        if (bones && !Renumber(data, which, had, out)) { why = "its bones are numbered in a new way"; return false; }
         if (!out.hasMuzzle) FindMuzzle(mesh, out);
         if (out.vertices.size() > 1000000 || out.indices.size() > 6000000) { why = "it is far too big"; return false; }
     }
     if (out.indices.empty()) { why = "there is nothing in it"; return false; }
+    if (bones && !ReadBones(data, out)) { why = "its bones are written in a new way"; return false; }
 
     // Only what is drawn counts for its size.
     for (int k = 0; k < 3; k++) { out.lo[k] = 1e9f; out.hi[k] = -1e9f; }
@@ -985,6 +1053,118 @@ bool Straighten(Model & model, float length, Stance stance, const float * likeFo
 }
 
 namespace {
+} // namespace
+
+bool Embody(Model & model, MirvVrFigure::Build & build, std::vector<MirvVrFigure::Skin> & skin, std::string & why) {
+    using namespace MirvVrFigure;
+    namespace Fig = MirvVrFigure;
+    // CS2's names for the joints that a figure has.
+    const auto called = [&](const std::string & name) { for (size_t i = 0; i < model.bones.size(); i++) if (model.bones[i].name == name) return (int)i; return -1; };
+    int bone[kBones];
+    for (int i = 0; i < kBones; i++) bone[i] = -1;
+    const char * const middle[kSide] = { "pelvis", "spine_1", "spine_2", "spine_3", "neck_0", "head_0" };
+    for (int i = 0; i < kSide; i++) bone[i] = called(middle[i]);
+    for (int s = 0; s < 2; s++) {
+        const std::string side = s ? "_R" : "_L";
+        bone[Of(s, kClavicle)] = called("clavicle" + side);
+        bone[Of(s, kUpperArm)] = called("arm_upper" + side);
+        for (int k = kForearm; k <= kForearmB; k++) bone[Of(s, k)] = called("arm_lower" + side);
+        bone[Of(s, kHand)] = called("hand" + side);
+        bone[Of(s, kThigh)] = called("leg_upper" + side);
+        bone[Of(s, kShin)] = called("leg_lower" + side);
+        bone[Of(s, kFoot)] = called("ankle" + side);
+        bone[Of(s, kToes)] = called("ball" + side);
+        const char * const fingers[5] = { "finger_thumb_", "finger_index_", "finger_middle_", "finger_ring_", "finger_pinky_" };
+        for (int f = 0; f < 5; f++) for (int j = 0; j < 3; j++) bone[Fig::Finger(s, f, j)] = called(fingers[f] + std::string(1, (char)('0' + j)) + side);
+    }
+    for (int i = 0; i < kBones; i++) if (bone[i] < 0) { why = "its bones have other names"; return false; }
+
+    // The game's x is ahead and its z is up.
+    const auto ours = [](const float p[3]) { return Vec(-p[1], p[2], -p[0]); };
+    memset(&build, 0, sizeof(build));
+    for (int i = 0; i < kBones; i++) build.joint[i] = ours(model.bones[(size_t)bone[i]].at);
+    for (int s = 0; s < 2; s++) {
+        for (int f = 0; f < 5; f++) { const Fig::V3 & a = build.joint[Fig::Finger(s, f, 1)], & b = build.joint[Fig::Finger(s, f, 2)]; build.tip[s][f] = b + (b - a) * 0.8f; }
+        const Fig::V3 & ankle = build.joint[Of(s, kFoot)], & ball = build.joint[Of(s, kToes)];
+        build.toe[s] = ball + Vec(ball.x - ankle.x, 0, ball.z - ankle.z) * 0.6f;
+    }
+    const int l = called("eyeball_l"), r = called("eyeball_r");
+    build.eyes = l >= 0 && r >= 0 ? Mix(ours(model.bones[(size_t)l].at), ours(model.bones[(size_t)r].at), 0.5f) : build.joint[kHead] + Vec(0, 3.2f, -3.2f);
+
+    // Somebody who stands on the ground with their arms and legs where a body has them.
+    const Fig::V3 & hips = build.joint[kPelvis], & neck = build.joint[kNeck];
+    const bool upright = build.eyes.y > 45.0f && build.eyes.y < 90.0f && neck.y < build.eyes.y && neck.y - hips.y > 8.0f && hips.y > 25.0f
+        && build.joint[Of(1, kUpperArm)].x > 3.0f && build.joint[Of(0, kUpperArm)].x < -3.0f && build.joint[Of(1, kThigh)].x > 1.0f && build.joint[Of(0, kThigh)].x < -1.0f
+        && fabsf(build.joint[Of(0, kFoot)].y) < 10.0f && build.joint[Of(0, kToes)].z < build.joint[Of(0, kFoot)].z;
+    if (!upright) { why = "it does not stand the way CS2's characters do"; return false; }
+
+    // CS2's camera sits lower than its characters' eyes. As tall as the camera has them, they
+    // stand on the ground that is seen.
+    const float scale = 1.626f / build.eyes.y;
+    Scale(build, scale);
+    for (size_t i = 0; i < model.vertices.size(); i++) {
+        Vertex & v = model.vertices[i];
+        const Fig::V3 at = ours(v.at) * scale, out = ours(v.out), along = ours(v.along);
+        v.at[0] = at.x; v.at[1] = at.y; v.at[2] = at.z;
+        v.out[0] = out.x; v.out[1] = out.y; v.out[2] = out.z;
+        v.along[0] = along.x; v.along[1] = along.y; v.along[2] = along.z;
+    }
+
+    // Every other bone goes along with the nearest one up from it that a figure has.
+    std::vector<int> as(model.bones.size(), kPelvis);
+    for (size_t i = 0; i < model.bones.size(); i++) {
+        const int parent = model.bones[i].parent;
+        if (parent >= 0) as[i] = as[(size_t)parent];
+        for (int k = 0; k < kBones; k++) if (bone[k] == (int)i && !(k >= kSide && ((k - kSide) % kPerSide == kForearmA || (k - kSide) % kPerSide == kForearmB))) as[i] = k;
+        // Of the forearm's own twisting bones, the one nearer to the hand turns more with it.
+        const std::string & name = model.bones[i].name;
+        if (0 == name.compare(0, 9, "arm_lower") && std::string::npos != name.find("TWIST")) {
+            const int s = std::string::npos != name.find("_R") ? 1 : 0;
+            const Fig::V3 at = ours(model.bones[i].at) * scale, elbow = build.joint[Of(s, kForearm)], wrist = build.joint[Of(s, kHand)];
+            as[i] = Of(s, Dot(at - elbow, wrist - elbow) > 0.5f * Dot(wrist - elbow, wrist - elbow) ? kForearmB : kForearmA);
+        }
+    }
+    if (model.weights.size() != model.vertices.size()) { why = "some of its skin has no bones"; return false; }
+    skin.resize(model.weights.size());
+    for (size_t i = 0; i < skin.size(); i++) {
+        const Weight & w = model.weights[i];
+        Skin & o = skin[i];
+        int n = 0;
+        for (int k = 0; k < 4; k++) { o.bone[k] = 0; o.share[k] = 0; }
+        for (int k = 0; k < 4; k++) {
+            if (w.share[k] <= 0.0f || w.bone[k] < 0 || (size_t)w.bone[k] >= as.size()) continue;
+            const int which = as[(size_t)w.bone[k]];
+            int at = 0;
+            while (at < n && o.bone[at] != which) at++;
+            if (at == n) o.bone[n++] = (uint8_t)which;
+            o.share[at] += w.share[k];
+        }
+        if (0 == n) o.share[0] = 1.0f;
+    }
+
+    // Without its head: nobody sees their own, and theirs would be round their eyes.
+    std::vector<uint32_t> kept;
+    std::vector<Piece> pieces;
+    const auto head = [&](uint32_t v) { float much = 0; for (int k = 0; k < 4; k++) if (kHead == skin[v].bone[k]) much += skin[v].share[k]; return much > 0.35f || (much > 0.02f && model.vertices[v].at[1] > build.joint[kHead].y); };
+    for (size_t p = 0; p < model.pieces.size(); p++) {
+        const Piece & was = model.pieces[p];
+        const uint32_t start = (uint32_t)kept.size();
+        for (uint32_t i = 0; i + 2 < was.count; i += 3) {
+            const uint32_t * t = &model.indices[was.start + i];
+            if (head(t[0]) || head(t[1]) || head(t[2])) continue;
+            kept.insert(kept.end(), t, t + 3);
+        }
+        const Piece now = { was.material, start, (uint32_t)kept.size() - start };
+        if (now.count) pieces.push_back(now);
+    }
+    if (kept.empty()) { why = "there is nothing below its head"; return false; }
+    model.indices.swap(kept);
+    model.pieces.swap(pieces);
+    return true;
+}
+
+namespace {
+
 struct Named2 { int item; const char * model; const char * magazine; };
 const Named2 kModels[] = {
     { 1, "deagle/weapon_pist_deagle", "deagle/weapon_pist_deagle_mag" }, { 2, "elite/weapon_pist_elite", "elite/weapon_pist_elite_mag" },

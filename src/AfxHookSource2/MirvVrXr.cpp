@@ -3791,6 +3791,8 @@ void MirvVrXr_Stop() {
 void MirvVrXr_EngineThread_Frame() {
     // First, before anything this function does can be counted as part of the frame.
     SampleFrameTime();
+    // CS2 keeps its own arms and legs unless the last frame had others to show for them.
+    if (g_HiddenFor > 0) g_HiddenFor--; else { g_AfxVrHidden.pawnId = 0; g_AfxVrHidden.armsId = 0; }
 
     if (!g_SettingsLoaded) {
         LoadSettingsOnce();
@@ -5362,7 +5364,7 @@ void MirvVrXr_RenderThread_SubmitEye(int eyeIndex, ID3D11DeviceContext * pContex
                 CopyOrResolve(pContext, g_SwapchainImages[eyeIndex][imageIndex], pTexture, "eye");
                 g_EyesCopied++;
                 const int view = g_SwapEyes ? (1 - eyeIndex) : eyeIndex;
-                if (g_SubmittedFrame.valid && g_ProjViewsValid && g_SubmittedFrame.scene.count > 0) {
+                if (g_SubmittedFrame.valid && g_ProjViewsValid && (g_SubmittedFrame.scene.count > 0 || g_SubmittedFrame.scene.body.thing)) {
                     MirvVrProps::Eye eye;
                     const XrPosef & pose = g_ProjViews[view].pose;
                     eye.at[0] = pose.position.x; eye.at[1] = pose.position.y; eye.at[2] = pose.position.z;
@@ -5370,7 +5372,17 @@ void MirvVrXr_RenderThread_SubmitEye(int eyeIndex, ID3D11DeviceContext * pContex
                     eye.turn[2] = pose.orientation.z; eye.turn[3] = pose.orientation.w;
                     eye.left = tanf(g_WholeFov[view].angleLeft); eye.right = tanf(g_WholeFov[view].angleRight);
                     eye.up = tanf(g_WholeFov[view].angleUp); eye.down = tanf(g_WholeFov[view].angleDown);
-                    MirvVrProps::Draw(pContext, g_SwapchainImages[eyeIndex][imageIndex], (DXGI_FORMAT)g_SwapchainFormat, eye, g_SubmittedFrame.scene);
+                    MirvVrProps::Depth depth;
+                    AfxVrGameDepth game = {};
+                    if (g_SubmittedFrame.scene.behind && AfxVr_GetGameDepth(game)) {
+                        depth.texture = game.texture;
+                        for (int k = 0; k < 4; k++) depth.at[k] = game.at[k];
+                        depth.from = game.from; depth.to = game.to;
+                        depth.nearest = game.nearest / kUnitsPerMetre; depth.furthest = game.furthest / kUnitsPerMetre;
+                        depth.handNearest = 1.0f / kUnitsPerMetre; depth.handFurthest = 100.0f / kUnitsPerMetre;
+                    }
+                    MirvVrProps::Draw(pContext, g_SwapchainImages[eyeIndex][imageIndex], (DXGI_FORMAT)g_SwapchainFormat, eye, g_SubmittedFrame.scene, depth.texture ? &depth : nullptr);
+                    if (depth.texture) depth.texture->Release();
                 }
             }
             XrSwapchainImageReleaseInfo release = { XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO };

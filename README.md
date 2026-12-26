@@ -2,8 +2,8 @@
 
 Play Counter-Strike 2 on a Valve Index through SteamVR, against bots or on a private server.
 
-**This version (0.7.0) has never been run in real CS2 or a headset by the people who made it.**
-It builds, and aiming, all 34 guns, the hand reload, the belt and the bomb pass against a stand-in for
+**This version (0.8.0) has never been run in real CS2 or a headset by the people who made it.**
+It builds, and aiming, all 34 guns, the hand reload, your body, the belt and the bomb pass against a stand-in for
 the game. Real CS2 is what your test is for.
 
 ## What it does to your PC
@@ -49,7 +49,25 @@ something in CS2's menu before the room loads, the room waits 45 seconds.
 
 ## Your body
 
-Everything hangs on you and is taken by hand. **Look down** or reach, and it shows up; a buzz
+Look down and you see yourself: chest, arms, legs and boots, dressed for your team. It goes by the
+headset and the two controllers, and the rest is worked out.
+
+- **Hands and arms:** your hands are where the controllers are, and the elbows and shoulders follow.
+  Fingers close with the grip and the trigger.
+- **Legs:** the knees bend when you crouch or sit, and the feet step when you walk or turn.
+- **CS2's own character:** the mod tries the one your player has, read from your installed game. If
+  that does not work you get the mod's own CT or T body. `console.log` says which.
+- **No head and no chin** in view, as in most VR games: they would sit on your eyes.
+- **Off, or partly off:** VR menu, Body page. My body hides it. Arms on the gun brings CS2's own
+  arms back. Walls and guns hide it stops the game's picture from covering your body, in case that
+  goes wrong.
+
+Friends on a normal screen do not see this body. They see CS2's own, and your hands if the server
+has the VR add-on.
+
+## What hangs on you
+
+Everything hangs on you and is taken by hand. **Look down** and there it is; a buzz
 and a name tell you that you are touching it. Squeeze the grip to take it.
 
 - **Right hand:** rifle at the front right, pistol on the right hip, Zeus behind it, knife at
@@ -68,8 +86,8 @@ canvas. It changes with your team.
   be CS2's, read from your installed game while it runs. Nothing is copied or changed. They show in
   their standard finish, not with your skin.
 - **The mod's own:** the belts, pouches, shells, pin, lighter, keypad and note. The mod also has its
-  own stand-in for every weapon, which you see if CS2's cannot be read. To compare, change Weapon
-  models on the VR menu's Belt page.
+  own stand-in for every weapon, which you see if CS2's cannot be read. To compare, change Body
+  and weapon models on the VR menu's Body page.
 - **Belt detail** on the Graphics page sets how fine it is, with shadows from Medium up. The presets
   set it too.
 
@@ -165,7 +183,8 @@ still, and it goes where you point.
 
 **VR menu, Belt page:** move the belt up or down, turn hand reloading, grenade pins, knife
 swings, the bomb's code or the belt off, choose how hard a knife swing has to be, or work bolts and pumps after
-every shot. Weapon models switches the belt between CS2's models and the mod's. **Play page:** stop showing your hands to others.
+every shot. **Body page:** your body, whose arms hold the gun, and whether body and weapons are CS2's
+models or the mod's. **Play page:** stop showing your hands to others.
 
 ## Test
 
@@ -177,22 +196,25 @@ Then start a bot match in Practice and stop at the first check that fails.
 1. CS2's picture reaches the headset, and both eyes agree. Turning your head turns the view.
 2. Left stick walks where you look, right stick turns.
 3. The gun sits in your hand at the right size, and shots land on the crosshair, near and far.
-4. Look down: the belt is at your waist, and right for your team. Take the knife, the pistol, the
+4. Look down: do you see your chest, arms, legs and boots? Crouch, sit, turn and walk. Do the feet
+   stay on the ground, and do the elbows look right? Is there one pair of arms on the gun, not two?
+   Stand behind a low wall: it should cover your legs.
+5. The belt is at your waist, and right for your team. Take the knife, the pistol, the
    rifle and a grenade. Are the weapons on it CS2's own? Do any point the wrong way?
-5. Reload a Glock and an AK-47 by hand, start to finish. The number on your left hip goes down by
+6. Reload a Glock and an AK-47 by hand, start to finish. The number on your left hip goes down by
    one each time and matches CS2's own. At 0 there is nothing to take.
-6. The same with a Nova, an AWP, a Negev and the R8 revolver.
-7. Pull the trigger halfway through a reload: it must not fire.
-8. Take the knife: a swing slashes once, a thrust stabs once, and walking or reaching for the
+7. The same with a Nova, an AWP, a Negev and the R8 revolver.
+8. Pull the trigger halfway through a reload: it must not fire.
+9. Take the knife: a swing slashes once, a thrust stabs once, and walking or reaching for the
    belt does nothing. Press the right trackpad to inspect it.
-9. Pull a grenade's pin and throw it. Light a molotov and throw that. Without the pin or the
+10. Pull a grenade's pin and throw it. Light a molotov and throw that. Without the pin or the
    flame, the trigger must do nothing.
-10. Equip a weapon skin and a knife you own in normal CS2. See whether both show in a bot match,
+11. Equip a weapon skin and a knife you own in normal CS2. See whether both show in a bot match,
     and then on your private server.
-11. As a terrorist in a bomb site, take the bomb. The trigger alone must not plant it, and a wrong
+12. As a terrorist in a bomb site, take the bomb. The trigger alone must not plant it, and a wrong
     code must not either. Read the note on the bomb, type the code and stand still: it plants.
-12. Drop the bomb (hold the right stick click), step back and type the code on it.
-13. On your private server, ask a friend whether your name says [VR].
+13. Drop the bomb (hold the right stick click), step back and type the code on it.
+14. On your private server, ask a friend whether your name says [VR].
 
 Then close the game and send back `game\csgo\console.log`. It has the frame timing, a line for
 each shot and a line for each step of a reload. It can also hold player names and server
@@ -212,12 +234,15 @@ addresses, so look it over first.
   server they may also depend on its login token.
 - When you hold the trigger, CS2 still plays its own animation of pulling the pin or lighting
   the rag, after yours.
-- CS2's own models on the belt have never been tried with the real game's files. If one is wrong,
-  set Weapon models to The mod's.
+- CS2's own models, on the belt and as your body, have never been tried with the real game's files.
+  If one is wrong, set Body and weapon models to The mod's.
+- With only a headset and two controllers, elbows, knees and feet are a good guess, not a measurement.
+  If you kneel on one knee, the body crouches on both.
+- Your body casts no shadow on the map, and CS2's light on it is worked out from the picture.
 - The belt cannot show your skins: CS2 paints those as it draws the weapon in your hand.
-- The belt and everything on it are drawn in front of the game's picture, also in front of a wall
-  or CS2's own hands. Their light is worked out from the picture around you, not read from CS2.
-- In the menu's room you do not see a body of your own, and CS2 may show its pause menu's extra
+- Walls, the ground and the gun should cover your body and belt where they are in front. The mod first
+  checks that it reads CS2's depth right; until it does, body and belt are drawn over everything.
+- In the menu's room you do not see a body of your own. CS2 may show its pause menu's extra
   buttons for a moment.
 - The gun hand is the right one. There is no left-handed layout yet.
 - [VR] by your name is a request to the server. A real server may ignore it.

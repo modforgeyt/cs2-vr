@@ -15,6 +15,17 @@ XrPosef g_PadPose = {}, g_FingerPose = {}, g_NotePose = {};
 float g_NoteWidth = 0.10f;
 float g_PadWidth = 0.12f;
 AfxVrBody::BodyYaw g_Body;
+AfxVrBody::Spots g_Spots = {};               // where everything on the belt is in the room
+MirvVrFigure::Body g_FigureMoves;            // the body itself; see MirvVrXrFigure.inl
+MirvVrProps::Figure g_Figure;
+bool g_FigureShown = false;
+int g_HiddenFor = 0;                         // frames for which what is hidden of the game's stays so
+void FindSpots(const float eyes[3]);
+void StopFigure();
+bool EngineThread_BuildFigure(const XrPosef & head, const float eyes[3], float dt);
+void OnFigure(int bone, const float rest[3], float out[3]);
+void AtRest(const float at[3], float out[3]);
+XrQuaternionf TurnOf(const MirvVrFigure::Turn3 & t);
 MirvVrProps::Scene g_Scene;                  // engine thread; travels with the frame's record
 unsigned g_BeltFilled = 0;                   // which slots have something in them
 int g_BeltItem[AfxVrBody::kSlotCount] = {};
@@ -155,6 +166,7 @@ void HandsOnBody(float dt, bool eject) {
     g_Body.Step(yaw, -pitch, dt);
     float eyes[3];
     BeltEyes(head, eyes);
+    FindSpots(eyes);
     static double nextEndless = 0.0;
     if (now >= nextEndless) { nextEndless = now + 1.0; g_EndlessAmmo = AfxVr_ReadNumber("sv_infinite_ammo", 0.0f, 9.0f, 0.0f) > 0.5f; }
 
@@ -176,14 +188,14 @@ void HandsOnBody(float dt, bool eject) {
     int slot = kSlotNone;
     if (g_HandValid[1] && g_BeltFilled) {
         const float at[3] = { g_HandPose[1].position.x, g_HandPose[1].position.y, g_HandPose[1].position.z };
-        slot = SlotAt(at, eyes, g_Body.yaw, g_Settings.beltDown * 0.01f, g_BeltFilled, g_HandAtSlot);
+        slot = SlotAt(at, g_Spots, g_BeltFilled, g_HandAtSlot);
     }
     int putBackTo = kSlotNone;
     if (g_HandValid[1] && g_AimValid[1] && held && BeltWorks() && kSlotNone == slot) {
         const float at[3] = { g_HandPose[1].position.x, g_HandPose[1].position.y, g_HandPose[1].position.z };
         float down, side, over;
         XrQuatToSourceAngles(g_AimPose[1].orientation, down, side, over);
-        if (PutsBack(held->slot, at, eyes, g_Body.yaw, g_Settings.beltDown * 0.01f, down)) putBackTo = AfterPutBack(held->slot, g_BeltFilled);
+        if (PutsBack(held->slot, at, g_Spots, down)) putBackTo = AfterPutBack(held->slot, g_BeltFilled);
     }
     if (kSlotNone != putBackTo && kSlotNone == g_PutBackTo && !right) Buzz(1, 0.25f, 12.0f);
     g_PutBackTo = putBackTo;
@@ -216,9 +228,7 @@ void HandsOnBody(float dt, bool eject) {
         if (thrown && in.handValid) {
             const float at[3] = { g_HandPose[0].position.x, g_HandPose[0].position.y, g_HandPose[0].position.z };
             if (IsMolotov(thrown)) {
-                float pouch[3];
-                ToRoom(PouchPlace(g_Settings.beltDown * 0.01f), eyes, g_Body.yaw, pouch);
-                in.atPouch = atPouch = Distance(at, pouch) < 0.17f;
+                in.atPouch = atPouch = Distance(at, g_Spots.pouch) < 0.17f;
             }
             const XrVector3f grip = OnGun(0.0f, 0.0f, 0.0f);
             const float from[3] = { grip.x, grip.y, grip.z };
@@ -270,9 +280,7 @@ void HandsOnBody(float dt, bool eject) {
     in.holding = left;
     if (in.handValid) {
         const float at[3] = { g_HandPose[0].position.x, g_HandPose[0].position.y, g_HandPose[0].position.z };
-        float pouch[3];
-        ToRoom(PouchPlace(g_Settings.beltDown * 0.01f), eyes, g_Body.yaw, pouch);
-        in.atPouch = Distance(at, pouch) < 0.17f;
+        in.atPouch = Distance(at, g_Spots.pouch) < 0.17f;
         const XrVector3f grip = OnGun(0.0f, 0.0f, 0.0f);
         const float from[3] = { grip.x, grip.y, grip.z };
         const XrQuaternionf q = TiltedAim(g_AimPose[1].orientation);
@@ -481,7 +489,7 @@ void EngineThread_BuildBody(const XrPosef & head, float dt) {
     g_HintText.clear();
     const double now = NowSeconds();
     const bool playing = AfxVrMath::kVrModePlay == g_Mode.mode && !g_Mode.sheet && g_Facts.valid && g_Facts.alive;
-    if (!playing) { g_Body.valid = false; for (int i = 0; i < 4; i++) g_Falling[i].on = false; return; }
+    if (!playing) { g_Body.valid = false; for (int i = 0; i < 4; i++) g_Falling[i].on = false; StopFigure(); return; }
 
     float pitch, yaw, roll;
     XrQuatToSourceAngles(head.orientation, pitch, yaw, roll);
@@ -492,6 +500,10 @@ void EngineThread_BuildBody(const XrPosef & head, float dt) {
         const Place middle = { 0.0f, -down, -MirvVrGear::kBehind };
         ToRoom(middle, eyes, g_Body.yaw, g_Scene.middle);
     }
+    g_Scene.behind = g_Settings.bodyBehind;
+    const bool body = EngineThread_BuildFigure(head, eyes, dt);
+    FindSpots(eyes);
+    if (body) { const float none[3] = {}; float rest[3]; AtRest(none, rest); OnFigure(MirvVrFigure::kPelvis, rest, g_Scene.middle); }
     const Gun * gun = GunInHand();
     const bool byHand = HandReloadWorks() && g_HandValid[0] && g_HandValid[1];
     const int step = byHand ? g_Reload.StepNow() : kReady;
@@ -499,25 +511,26 @@ void EngineThread_BuildBody(const XrPosef & head, float dt) {
     const bool wantsLighter = IsMolotov(thrown) && !g_Grenade.armed && !g_Grenade.lighter;
 
     // --- the belt ---
-    // There when it is looked at or reached for and out of the way otherwise.
+    // On a body it is always there. Without one, when it is looked at or reached for, and out of
+    // the way otherwise.
     static float shown = 0.0f;
     bool wanted = pitch > 25.0f || kSlotNone != g_HandAtSlot || kSlotNone != g_PutBackTo || g_HandAtPouch || (kEmpty == step && !g_Reload.inHand) || wantsLighter;
     if (g_HandValid[1]) {
         const float at[3] = { g_HandPose[1].position.x, g_HandPose[1].position.y, g_HandPose[1].position.z };
         for (int s = 0; s < kSlotCount && !wanted; s++) {
-            float place[3];
-            if (0 == (g_BeltFilled & (1u << s))) continue;
-            ToRoom(SlotPlace(s, down), eyes, g_Body.yaw, place);
-            wanted = Distance(at, place) < 0.24f;
+            if (0 != (g_BeltFilled & (1u << s))) wanted = Distance(at, g_Spots.slot[s]) < 0.24f;
         }
     }
     shown += (wanted ? 1.0f : -1.0f) * dt * 6.0f;
     shown = shown < 0.0f ? 0.0f : (shown > 1.0f ? 1.0f : shown);
+    if (body) shown = 1.0f;
 
     if (shown > 0.0f && (BeltWorks() || byHand || wantsLighter)) {
         MirvVrGear::Worn worn;
         worn.team = 2 == g_Facts.team ? MirvVrGear::kT : MirvVrGear::kCt;
-        worn.height = down / 0.62f;
+        worn.height = body ? 1.0f : down / 0.62f;
+        worn.body = body;
+        worn.girth = g_Figure.girth;
         for (int i = 0; i < kSlotCount; i++) if (0 != (g_BeltFilled & (1u << i))) worn.item[i] = g_BeltItem[i];
         int left = 0;
         if (byHand) {
@@ -539,15 +552,25 @@ void EngineThread_BuildBody(const XrPosef & head, float dt) {
         for (int i = 0; i < count; i++) {
             const MirvVrGear::Placed & o = placed[i];
             const XrQuaternionf turn = { o.turn[0], o.turn[1], o.turn[2], o.turn[3] };
-            MirvVrProps::Item * item = AddItem(o.thing, middle.Point(o.at[0], o.at[1], o.at[2]), QuatMul(q, turn), shown);
+            XrVector3f where = middle.Point(o.at[0], o.at[1], o.at[2]);
+            XrQuaternionf way = q;
+            if (body) {
+                // It hangs on the hips, or on the chest.
+                const int bone = MirvVrGear::kBodyRigT == o.thing || MirvVrGear::kBodyRigCt == o.thing || (o.slot >= kSlotHe && o.slot <= kSlotFire) ? MirvVrFigure::kChest : MirvVrFigure::kPelvis;
+                float rest[3], room[3];
+                AtRest(o.at, rest);
+                OnFigure(bone, rest, room);
+                where.x = room[0]; where.y = room[1]; where.z = room[2];
+                way = TurnOf(g_Scene.body.pose.frame[bone].turn);
+            }
+            MirvVrProps::Item * item = AddItem(o.thing, where, QuatMul(way, turn), shown);
             if (!item) continue;
             for (int k = 0; k < 3; k++) item->size[k] = o.size[k];
             item->worn = true;
             if (o.slot >= 0) item->lit = o.slot == g_HandAtSlot || (MirvVrGear::kAtPouch == o.slot && ammoLit) ? 1.0f : 0.0f;
         }
         if (byHand) {
-            ToRoom(PouchPlace(down), eyes, g_Body.yaw, p);
-            const Thing t = { { p[0], p[1], p[2] }, Yawed(g_Body.yaw + 88.0f), 0.95f * shown };
+            const Thing t = { { g_Spots.pouch[0], g_Spots.pouch[1], g_Spots.pouch[2] }, Yawed(g_Body.yaw + 88.0f), 0.95f * shown };
             AddSign(t, gun, left, head);
         }
     }
@@ -623,8 +646,7 @@ void EngineThread_BuildBody(const XrPosef & head, float dt) {
         g_HintText = g_HintOnce;
         at = OnGun(0.10f, 0.20f, 0.0f);
     } else if (kSlotNone != g_HandAtSlot) {
-        float p[3];
-        ToRoom(SlotPlace(g_HandAtSlot, down), eyes, g_Body.yaw, p);
+        const float * p = g_Spots.slot[g_HandAtSlot];
         at = { p[0], p[1] + 0.14f, p[2] };
         const Gun * hung = GunByIndex(g_BeltItem[g_HandAtSlot]);
         g_HintText = hung ? hung->name : "";
@@ -633,8 +655,7 @@ void EngineThread_BuildBody(const XrPosef & head, float dt) {
         at.y += 0.12f;
         g_HintText = std::string("Put it back: ") + gun->name;
     } else if (byHand && g_HandAtPouch && !g_Reload.inHand) {
-        float p[3];
-        ToRoom(PouchPlace(down), eyes, g_Body.yaw, p);
+        const float * p = g_Spots.pouch;
         at = { p[0], p[1] + 0.17f, p[2] };
         const int left = g_Reload.Left(g_Facts.reserve, gun);
         if (g_EndlessAmmo) g_HintText = "Endless ammo in this mode";

@@ -1,6 +1,7 @@
 #pragma once
 
-// Reads CS2's own weapon models out of the player's installed game, for the belt. Nothing of
+// Reads CS2's own models out of the player's installed game: weapons for the belt, and the
+// character for a body to look down at. Nothing of
 // Valve's is in this project or its downloads: the files are opened where Steam put them, only
 // read, and what comes out lives in memory for as long as the game runs.
 //
@@ -19,6 +20,7 @@
 #include <map>
 #include <string>
 #include <vector>
+#include "MirvVrFigure.h"
 
 namespace MirvVrModels {
 
@@ -104,11 +106,17 @@ struct Material {
 
 struct Piece { int material; uint32_t start, count; };
 
+// Of a character: where a bone begins while it stands with its arms out, in the model's inches.
+struct Bone { std::string name; int parent; float at[3]; };
+struct Weight { int bone[4]; float share[4]; };
+
 struct Model {
     std::vector<Vertex> vertices;
     std::vector<uint32_t> indices;
     std::vector<Piece> pieces;
     std::vector<Material> materials;
+    std::vector<Bone> bones;             // only if they were asked for,
+    std::vector<Weight> weights;         // and then one for each of the vertices
     float lo[3], hi[3];
     bool hasMuzzle = false;
     float muzzle[3];                     // where the flash is
@@ -116,7 +124,7 @@ struct Model {
 
 // `path` as in "weapons/models/ak47/weapon_rif_ak47.vmdl". The level of detail is 0 for the
 // finest. False, with the reason, if any part of it is not as expected.
-bool ReadModel(const ReadFile & read, const std::string & path, int detail, Model & out, std::string & why);
+bool ReadModel(const ReadFile & read, const std::string & path, int detail, Model & out, std::string & why, bool bones = false);
 bool ReadMaterial(const Bytes & file, Material & out);
 
 // Which way it lies. Turns and scales it to metres so that the front is along -z, up is y and
@@ -124,6 +132,11 @@ bool ReadMaterial(const Bytes & file, Material & out);
 // metres long, which means that something was misread.
 enum Stance { kAlong, kStanding, kFlat };    // like a gun; like a grenade; like the bomb, its broad face to the front
 bool Straighten(Model & model, float length, Stance stance, const float * likeForward, float usedForward[3]);
+
+// A character as a figure that can be moved: its joints and its skin in metres, standing on the
+// ground, looking along -z and as tall as CS2's camera is high. False if its bones are not the
+// ones CS2's characters have.
+bool Embody(Model & model, MirvVrFigure::Build & build, std::vector<MirvVrFigure::Skin> & skin, std::string & why);
 
 // The model of each weapon, by CS2's own item number, and of its magazine. Null if it has none.
 const char * WeaponModel(int item);

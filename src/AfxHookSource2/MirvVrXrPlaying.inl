@@ -213,6 +213,7 @@ void EngineThread_PlaceGun(const XrPosef & head, float eyeFov) {
 }
 
 #include "MirvVrXrBody.inl"
+#include "MirvVrXrFigure.inl"
 
 // --- the buttons ----------------------------------------------------------------------
 
@@ -284,9 +285,7 @@ void SwingTheKnife(bool & fire, bool & alt) {
         // On its way to the belt after all?
         float soon[3];
         for (int k = 0; k < 3; k++) soon[k] = in.blade[k] - 0.18f * in.points[k] + 0.1f * g_Swing.velocity[k];
-        float belt[3];
-        BeltEyes(head, belt);
-        if (g_BeltFilled && AfxVrBody::kSlotNone != AfxVrBody::SlotAt(soon, belt, g_Body.yaw, g_Settings.beltDown * 0.01f, g_BeltFilled)) kind = 0;
+        if (g_BeltFilled && AfxVrBody::kSlotNone != AfxVrBody::SlotAt(soon, g_Spots, g_BeltFilled)) kind = 0;
     }
     if (kind && !g_FireHeld && !g_AltFireHeld && g_KnifePace.Wait(now) < 0.35) {
         g_Strike = Strike();

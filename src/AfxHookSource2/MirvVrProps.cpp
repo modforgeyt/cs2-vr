@@ -11,6 +11,7 @@
 #include <math.h>
 #include <string.h>
 #include <algorithm>
+#include <atomic>
 #include <condition_variable>
 #include <deque>
 #include <map>
@@ -49,9 +50,14 @@ struct Made {
     float half[3];
     struct Piece { uint32_t start, count; int look; };       // look: -1 for our own stuffs
     std::vector<Piece> pieces;
-    struct Look { MirvVrModels::Picture pictures[4]; };      // colour, normal, rough and metal, open
+    struct Look { MirvVrModels::Picture pictures[4]; bool packed = false; };      // colour, normal, rough and metal, open; packed: how rough it is stands in the normal
     std::vector<Look> looks;
+    std::vector<MirvVrFigure::Skin> skin;                    // of a body
+    MirvVrFigure::Build build;
+    MirvVrGear::Girth girth;
 };
+
+bool IsFigure(int thing) { return MirvVrGear::kFigureT == thing || MirvVrGear::kFigureCt == thing; }
 
 struct Paints { std::vector<uint8_t> colour[MirvVrGear::kStuffCount], surface[MirvVrGear::kStuffCount]; };
 
@@ -64,7 +70,10 @@ struct Shop {
     std::shared_ptr<Paints> paints;
     struct Known { float half[3]; bool game; };
     std::map<int, Known> known;
-    std::string folder;
+    std::string folder, character[2];                        // T, CT
+    // What is on the card, for whoever works out how it stands.
+    Figure ready[2];
+    unsigned builds = 0;
     bool folderChanged = false, started = false, busy = false, paintsAsked = false;
 };
 // Never destroyed: its thread may outlive everything else when the game closes.
@@ -79,7 +88,7 @@ void HalfOf(Made & m) {
 std::shared_ptr<Made> MakeOwn(int thing) {
     std::shared_ptr<Made> m = std::make_shared<Made>();
     m->thing = thing;
-    if (!MirvVrGear::Build(thing, m->mesh)) return nullptr;
+    if (IsFigure(thing) ? !MirvVrGear::BuildFigure(thing, m->mesh, m->skin, m->build) : !MirvVrGear::Build(thing, m->mesh)) return nullptr;
     const Made::Piece all = { 0, (uint32_t)m->mesh.indices.size(), -1 };
     m->pieces.push_back(all);
     HalfOf(*m);
@@ -119,11 +128,14 @@ bool ReadGame(GameFiles & files, int thing, MirvVrModels::Model & model, std::st
     return true;
 }
 
-std::shared_ptr<Made> MakeFromGame(GameFiles & files, int thing, std::string & why) {
+std::shared_ptr<Made> MakeFromGame(GameFiles & files, int thing, const std::string & character, std::string & why) {
     using namespace MirvVrModels;
     Model model;
-    if (!ReadGame(files, thing, model, why)) return nullptr;
     std::shared_ptr<Made> m = std::make_shared<Made>();
+    if (IsFigure(thing)) {
+        const MirvVrModels::ReadFile read = [&files](const std::string & n, Bytes & out, size_t most) { return files.package.Read(n, out, most); };
+        if (!ReadModel(read, character, 0, model, why, true) || !Embody(model, m->build, m->skin, why)) return nullptr;
+    } else if (!ReadGame(files, thing, model, why)) return nullptr;
     m->thing = thing;
     m->game = true;
     m->mesh.vertices.resize(model.vertices.size());
@@ -153,11 +165,13 @@ std::shared_ptr<Made> MakeFromGame(GameFiles & files, int thing, std::string & w
             const Material & material = model.materials[(size_t)which];
             Made::Look look;
             // Lenses, flames and liquids are drawn in ways of their own and are left out.
-            const bool plain = std::string::npos == material.name.find("lens") && std::string::npos == material.name.find("flame") && std::string::npos == material.name.find("liquid");
+            const bool plain = std::string::npos == material.name.find("lens") && std::string::npos == material.name.find("flame") && std::string::npos == material.name.find("liquid")
+                && std::string::npos == material.name.find("glass") && std::string::npos == material.name.find("eye");
             if (plain && picture(material.colour, look.pictures[0])) {
                 picture(material.normal, look.pictures[1]);
                 picture(material.rough, look.pictures[2]);
                 picture(material.occlusion, look.pictures[3]);
+                look.packed = !look.pictures[1].mips.empty() && std::string::npos == material.shader.find("weapon") && IsFigure(thing);
                 looks[(size_t)which] = (int)m->looks.size();
                 m->looks.push_back(std::move(look));
             }
@@ -165,6 +179,7 @@ std::shared_ptr<Made> MakeFromGame(GameFiles & files, int thing, std::string & w
         if (looks[(size_t)which] < 0) continue;
         const Made::Piece piece = { model.pieces[i].start, model.pieces[i].count, looks[(size_t)which] };
         m->pieces.push_back(piece);
+        if (m->looks[(size_t)piece.look].packed) for (uint32_t k = piece.start; k < piece.start + piece.count; k++) m->mesh.vertices[m->mesh.indices[k]].kind = 1;
     }
     if (m->pieces.empty()) { why = "its pictures could not be read"; return nullptr; }
     HalfOf(*m);
@@ -177,7 +192,7 @@ void Work() {
     for (;;) {
         int thing = 0;
         bool paint = false, open = false;
-        std::string folder;
+        std::string folder, character;
         {
             std::unique_lock<std::mutex> lock(shop.mutex);
             shop.busy = false;
@@ -185,15 +200,15 @@ void Work() {
             shop.busy = true;
             if (shop.folderChanged) { shop.folderChanged = false; open = true; folder = shop.folder; }
             else if (shop.paintsAsked) { shop.paintsAsked = false; paint = true; }
-            else { thing = shop.wanted.front(); shop.wanted.pop_front(); }
+            else { thing = shop.wanted.front(); shop.wanted.pop_front(); if (IsFigure(thing)) character = shop.character[MirvVrGear::kFigureCt == thing]; }
         }
         try {
             if (open) {
                 files = GameFiles();
                 if (!folder.empty()) {
-                    files.open = files.package.Open(folder + "/pak01_dir.vpk", { "weapons/models/" }) && files.package.Count() > 0;
-                    if (files.open) advancedfx::Message("AFXVR: the belt uses CS2's own weapon models, read from the installed game (%i files).\n", (int)files.package.Count());
-                    else advancedfx::Message("AFXVR: CS2's weapon models could not be opened, so the belt uses the mod's own.\n");
+                    files.open = files.package.Open(folder + "/pak01_dir.vpk", { "weapons/models/", "characters/", "agents/" }) && files.package.Count() > 0;
+                    if (files.open) advancedfx::Message("AFXVR: the belt and the body use CS2's own models, read from the installed game (%i files).\n", (int)files.package.Count());
+                    else advancedfx::Message("AFXVR: CS2's models could not be opened, so the belt and the body are the mod's own.\n");
                 }
                 continue;
             }
@@ -205,6 +220,7 @@ void Work() {
                 continue;
             }
             const auto finish = [&shop](const std::shared_ptr<Made> & m) {
+                if (!m->skin.empty()) m->girth = MirvVrGear::GirthOf(m->mesh, m->skin, m->build);
                 std::lock_guard<std::mutex> lock(shop.mutex);
                 shop.done.push_back(m);
                 Shop::Known k;
@@ -214,10 +230,14 @@ void Work() {
             };
             // Ours first, which takes no time, and the game's in its place when that is read.
             if (const std::shared_ptr<Made> own = MakeOwn(thing)) finish(own);
-            if (files.open && thing >= MirvVrGear::kWeapon && files.failed < 12) {
+            if (files.open && files.failed < 12 && (IsFigure(thing) ? !character.empty() : thing >= MirvVrGear::kWeapon)) {
                 std::string why;
-                if (const std::shared_ptr<Made> game = MakeFromGame(files, thing, why)) finish(game);
-                else if (!why.empty()) {
+                const std::shared_ptr<Made> game = MakeFromGame(files, thing, character, why);
+                if (game) finish(game);
+                if (IsFigure(thing)) {
+                    if (game) advancedfx::Message("AFXVR: your body is CS2's own: %s, %i points.\n", character.c_str(), (int)game->mesh.vertices.size());
+                    else advancedfx::Message("AFXVR: your body is the mod's own, for CS2's %s cannot be used: %s.\n", character.c_str(), why.c_str());
+                } else if (!game && !why.empty()) {
                     files.failed++;
                     advancedfx::Message("AFXVR: CS2's model for %s %i is not used: %s.\n", thing >= MirvVrGear::kMagazine ? "the magazine of weapon" : "weapon", thing % 1000 - (thing >= MirvVrGear::kMagazine ? 0 : MirvVrGear::kWeapon), why.c_str());
                 }
@@ -248,20 +268,23 @@ void Ask(int thing) {
 // ---------------------------------------------------------------------------------
 
 struct FrameConstants {
-    float screen[16], eye[4], sun[4], sunColour[4], fromSun[16], fromSky[16], body[4], picture[4];
+    float screen[16], eye[4], sun[4], sunColour[4], fromSun[16], fromSky[16], body[4], picture[4], ahead[4];
 };
-struct ItemConstants { float world[16], tint[4], glow[4], own[4]; };
+struct ItemConstants { float world[16], tint[4], glow[4], own[4], more[4]; };
+struct BoneConstants { float bone[MirvVrFigure::kBones][12]; };
+static_assert(168 * 16 == sizeof(BoneConstants), "the bones and their shader");
 struct AroundConstants { float rows[12], window[4], how[4]; };
 
 typedef HRESULT (WINAPI * Compile_t)(LPCVOID, SIZE_T, LPCSTR, const void *, void *, LPCSTR, LPCSTR, UINT, UINT, ID3DBlob **, ID3DBlob **);
 
 struct OnCard {
-    ID3D11Buffer * vertices = nullptr, * indices = nullptr;
+    ID3D11Buffer * vertices = nullptr, * indices = nullptr, * skin = nullptr;
+    unsigned which = 0;                      // the number of a body's build
     std::vector<Made::Piece> pieces;
     struct Look { ID3D11ShaderResourceView * views[4] = {}; };
     std::vector<Look> looks;
     float half[3] = {};
-    void Free() { Drop(vertices); Drop(indices); for (size_t i = 0; i < looks.size(); i++) for (int k = 0; k < 4; k++) Drop(looks[i].views[k]); looks.clear(); pieces.clear(); }
+    void Free() { Drop(vertices); Drop(indices); Drop(skin); for (size_t i = 0; i < looks.size(); i++) for (int k = 0; k < 4; k++) Drop(looks[i].views[k]); looks.clear(); pieces.clear(); }
 };
 
 struct Canvas {
@@ -274,10 +297,11 @@ struct Canvas {
 
 struct Things {
     ID3D11Device * device = nullptr;
-    ID3D11VertexShader * vs = nullptr, * vsShadow = nullptr, * vsPicture = nullptr;
+    ID3D11VertexShader * vs = nullptr, * vsShadow = nullptr, * vsPicture = nullptr, * vsBody = nullptr, * vsBodyShadow = nullptr;
+    ID3D11PixelShader * psWorld = nullptr, * psWorldMany = nullptr;
     ID3D11PixelShader * psOwn = nullptr, * psGame = nullptr, * psJoin = nullptr, * psAround = nullptr;
-    ID3D11InputLayout * layout = nullptr;
-    ID3D11Buffer * frame = nullptr, * item = nullptr, * aroundConstants = nullptr;
+    ID3D11InputLayout * layout = nullptr, * layoutBody = nullptr;
+    ID3D11Buffer * bones = nullptr, * frame = nullptr, * item = nullptr, * aroundConstants = nullptr;
     ID3D11BlendState * blend = nullptr;
     ID3D11DepthStencilState * depth = nullptr, * noDepth = nullptr;
     ID3D11RasterizerState * raster = nullptr, * rasterShadow = nullptr;
@@ -290,7 +314,19 @@ struct Things {
     UINT width = 0, height = 0;
     DXGI_FORMAT format = DXGI_FORMAT_UNKNOWN;
     unsigned stamp = 0, looked = 0;
-    float fromSun[16], fromSky[16], sun[3];
+    float fromSun[16], fromSky[16], sun[3], shadowHalf = 0.62f;
+    // What the game drew: its own depth, copied to where a shader can read it, and that in metres.
+    ID3D11Texture2D * depthCopy = nullptr;
+    ID3D11ShaderResourceView * depthView = nullptr;
+    D3D11_TEXTURE2D_DESC depthDesc = {};
+    Canvas world;
+    // Points of it on their way back, to be held against the floor.
+    ID3D11Texture2D * back = nullptr;
+    bool backBusy = false;
+    float backDown[4] = {};                  // how far below the eye each looks, for every metre ahead
+    float backFloor = 0;                     // and how far below it the floor was
+    unsigned backCount = 0;
+    int right = 0, wrong = 0;
     std::map<int, OnCard> made;
     std::shared_ptr<Made> uploading;         // a big thing, a picture of it at a time
     OnCard upload;
@@ -298,13 +334,15 @@ struct Things {
     bool failed = false;
 } g;
 
+std::atomic<int> g_Proved(0);                // see DepthProved
+
 bool Fail(const char * what, HRESULT hr) {
     if (!g.failed) advancedfx::Warning("AFXVR: the belt and the magazines cannot be drawn: %s (0x%08x). They still work.\n", what, (unsigned)hr);
     g.failed = true;
     return false;
 }
 
-enum Shader { kVs, kVsShadow, kPsOwn, kPsGame, kVsPicture, kPsJoin, kPsAround, kShaderCount };
+enum Shader { kVs, kVsShadow, kPsOwn, kPsGame, kVsPicture, kPsJoin, kPsAround, kVsBody, kVsBodyShadow, kPsWorld, kPsWorldMany, kShaderCount };
 
 struct Codes {
     std::mutex mutex;
@@ -323,14 +361,16 @@ void CompileAll(Codes & codes) {             // with the mutex held
     HMODULE compiler = LoadLibraryExW(L"d3dcompiler_47.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
     Compile_t compile = compiler ? (Compile_t)GetProcAddress(compiler, "D3DCompile") : nullptr;
     if (!compile) { codes.hr = HRESULT_FROM_WIN32(GetLastError()); if (SUCCEEDED(codes.hr)) codes.hr = E_FAIL; codes.what = "no d3dcompiler_47.dll"; return; }
-    static const struct { const char * text, * entry, * kind; } all[kShaderCount] = {
+    static const struct { const char * text, * entry, * kind; bool many; } all[kShaderCount] = {
         { kModelShader, "vs", "vs_5_0" }, { kModelShader, "vsShadow", "vs_5_0" }, { kModelShader, "psOwn", "ps_5_0" },
         { kModelShader, "psGame", "ps_5_0" }, { kPictureShader, "vs", "vs_5_0" }, { kPictureShader, "psJoin", "ps_5_0" },
-        { kPictureShader, "psAround", "ps_5_0" },
+        { kPictureShader, "psAround", "ps_5_0" }, { kModelShader, "vsBody", "vs_5_0" }, { kModelShader, "vsBodyShadow", "vs_5_0" },
+        { kPictureShader, "psWorld", "ps_5_0" }, { kPictureShader, "psWorld", "ps_5_0", true },
     };
+    static const D3D_SHADER_MACRO many[2] = { { "MANY", "1" }, { nullptr, nullptr } };
     for (int i = 0; i < kShaderCount && SUCCEEDED(codes.hr); i++) {
         ID3DBlob * errors = nullptr;
-        codes.hr = compile(all[i].text, strlen(all[i].text), "props", nullptr, nullptr, all[i].entry, all[i].kind, 0, 0, &codes.code[i], &errors);
+        codes.hr = compile(all[i].text, strlen(all[i].text), "props", all[i].many ? many : nullptr, nullptr, all[i].entry, all[i].kind, 0, 0, &codes.code[i], &errors);
         if (FAILED(codes.hr) && errors) advancedfx::Warning("AFXVR: %s\n", (const char *)errors->GetBufferPointer());
         Drop(errors);
     }
@@ -359,17 +399,25 @@ bool Make(ID3D11Device * device) {
     pixel(kPsGame, &g.psGame);
     pixel(kPsJoin, &g.psJoin);
     pixel(kPsAround, &g.psAround);
+    vertex(kVsBody, &g.vsBody);
+    vertex(kVsBodyShadow, &g.vsBodyShadow);
+    pixel(kPsWorld, &g.psWorld);
+    pixel(kPsWorldMany, &g.psWorldMany);
     if (SUCCEEDED(hr)) {
-        const D3D11_INPUT_ELEMENT_DESC elements[6] = {
+        const D3D11_INPUT_ELEMENT_DESC elements[8] = {
             { "POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, 0, D3D11_INPUT_PER_VERTEX_DATA, 0 },
             { "NORMAL", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, 12, D3D11_INPUT_PER_VERTEX_DATA, 0 },
             { "TANGENT", 0, DXGI_FORMAT_R32G32B32A32_FLOAT, 0, 24, D3D11_INPUT_PER_VERTEX_DATA, 0 },
             { "TEXCOORD", 0, DXGI_FORMAT_R32G32_FLOAT, 0, 40, D3D11_INPUT_PER_VERTEX_DATA, 0 },
             { "COLOR", 0, DXGI_FORMAT_R8G8B8A8_UNORM, 0, 48, D3D11_INPUT_PER_VERTEX_DATA, 0 },
             { "COLOR", 1, DXGI_FORMAT_R8G8B8A8_UNORM, 0, 52, D3D11_INPUT_PER_VERTEX_DATA, 0 },
+            { "BLENDINDICES", 0, DXGI_FORMAT_R8G8B8A8_UINT, 1, 0, D3D11_INPUT_PER_VERTEX_DATA, 0 },
+            { "BLENDWEIGHT", 0, DXGI_FORMAT_R32G32B32A32_FLOAT, 1, 4, D3D11_INPUT_PER_VERTEX_DATA, 0 },
         };
+        static_assert(20 == sizeof(MirvVrFigure::Skin), "the skin and its layout");
         static_assert(56 == sizeof(Vertex), "the vertex and its layout");
         hr = device->CreateInputLayout(elements, 6, codes.code[kVs]->GetBufferPointer(), codes.code[kVs]->GetBufferSize(), &g.layout);
+        if (SUCCEEDED(hr)) hr = device->CreateInputLayout(elements, 8, codes.code[kVsBody]->GetBufferPointer(), codes.code[kVsBody]->GetBufferSize(), &g.layoutBody);
     }
     if (FAILED(hr)) return Fail("the shaders", hr);
 
@@ -381,6 +429,8 @@ bool Make(ID3D11Device * device) {
     hr = device->CreateBuffer(&buffer, nullptr, &g.frame);
     buffer.ByteWidth = sizeof(ItemConstants);
     if (SUCCEEDED(hr)) hr = device->CreateBuffer(&buffer, nullptr, &g.item);
+    buffer.ByteWidth = sizeof(BoneConstants);
+    if (SUCCEEDED(hr)) hr = device->CreateBuffer(&buffer, nullptr, &g.bones);
     buffer.ByteWidth = sizeof(AroundConstants);
     if (SUCCEEDED(hr)) hr = device->CreateBuffer(&buffer, nullptr, &g.aroundConstants);
 
@@ -626,6 +676,12 @@ size_t UploadStep(ID3D11Device * device) {
         buffer.ByteWidth = (UINT)(m.mesh.indices.size() * 4);
         data.pSysMem = m.mesh.indices.data();
         bad = bad || FAILED(device->CreateBuffer(&buffer, &data, &g.upload.indices));
+        if (!bad && !m.skin.empty()) {
+            buffer.BindFlags = D3D11_BIND_VERTEX_BUFFER;
+            buffer.ByteWidth = (UINT)(m.skin.size() * sizeof(m.skin[0]));
+            data.pSysMem = m.skin.data();
+            bad = m.skin.size() != m.mesh.vertices.size() || FAILED(device->CreateBuffer(&buffer, &data, &g.upload.skin));
+        }
         g.upload.pieces = m.pieces;
         g.upload.looks.resize(m.looks.size());
         memcpy(g.upload.half, m.half, sizeof(m.half));
@@ -638,7 +694,19 @@ size_t UploadStep(ID3D11Device * device) {
     }
     g.uploadStep++;
     if (bad || g.uploadStep > m.looks.size() * 4) {
-        if (!bad) { g.made[m.thing].Free(); g.made[m.thing] = g.upload; g.stamp = 0; }
+        if (!bad) {
+            if (IsFigure(m.thing)) {
+                std::lock_guard<std::mutex> lock(shop.mutex);
+                Figure & ready = shop.ready[MirvVrGear::kFigureCt == m.thing];
+                ready.build = m.build;
+                ready.girth = m.girth;
+                ready.game = m.game;
+                ready.which = g.upload.which = ++shop.builds;
+            }
+            g.made[m.thing].Free();
+            g.made[m.thing] = g.upload;
+            g.stamp = 0;
+        }
         else g.upload.Free();
         g.upload = OnCard();
         g.uploading.reset();
@@ -716,6 +784,56 @@ bool InSight(const Eye & eye, const float e[9], const float at[3], float r) {
         && y - z * eye.up < r * sqrtf(1 + eye.up * eye.up) && z * eye.down - y < r * sqrtf(1 + eye.down * eye.down);
 }
 
+// `looks` is which of the two shaders is set: 0 the game's, -1 ours, -2 neither.
+void DrawPieces(ID3D11DeviceContext * context, const OnCard & it, bool shadow, int & looks) {
+    for (size_t p = 0; p < it.pieces.size(); p++) {
+        const Made::Piece & piece = it.pieces[p];
+        if (!shadow) {
+            if (piece.look >= 0) {
+                ID3D11ShaderResourceView * views[4];
+                for (int k = 0; k < 4; k++) { views[k] = it.looks[(size_t)piece.look].views[k]; if (!views[k]) views[k] = g.plain[k]; }
+                context->PSSetShaderResources(5, 4, views);
+                if (0 != looks) context->PSSetShader(g.psGame, nullptr, 0);
+                looks = 0;
+            } else if (-1 != looks) {
+                context->PSSetShader(g.psOwn, nullptr, 0);
+                looks = -1;
+            }
+        }
+        context->DrawIndexed(piece.count, piece.start, 0);
+    }
+}
+
+const OnCard * BodyOf(const Scene & scene) {
+    if (!scene.body.thing || !scene.body.pose.valid) return nullptr;
+    const auto found = g.made.find(scene.body.thing);
+    return g.made.end() == found || !found->second.skin || found->second.which != scene.body.build ? nullptr : &found->second;
+}
+
+void DrawBody(ID3D11DeviceContext * context, const Scene & scene, bool shadow) {
+    const OnCard * it = BodyOf(scene);
+    if (!it) return;
+    BoneConstants b;
+    static_assert(sizeof(b.bone) == sizeof(scene.body.pose.bone), "the bones and the pose");
+    memcpy(b.bone, scene.body.pose.bone, sizeof(b.bone));
+    ItemConstants c = {};
+    for (int k = 0; k < 4; k++) { c.world[k * 5] = 1.0f; c.tint[k] = 1.0f; }
+    c.more[0] = scene.behind ? 1.0f : 0.0f;
+    c.more[1] = shadow ? 0.0f : 0.075f;
+    if (!Write(context, g.bones, b) || !Write(context, g.item, c)) return;
+    context->IASetInputLayout(g.layoutBody);
+    context->VSSetShader(shadow ? g.vsBodyShadow : g.vsBody, nullptr, 0);
+    context->VSSetConstantBuffers(2, 1, &g.bones);
+    ID3D11Buffer * const buffers[2] = { it->vertices, it->skin };
+    const UINT strides[2] = { sizeof(Vertex), sizeof(MirvVrFigure::Skin) }, offsets[2] = { 0, 0 };
+    context->IASetVertexBuffers(0, 2, buffers, strides, offsets);
+    context->IASetIndexBuffer(it->indices, DXGI_FORMAT_R32_UINT, 0);
+    int looks = -2;
+    DrawPieces(context, *it, shadow, looks);
+    context->IASetInputLayout(g.layout);
+    context->VSSetShader(shadow ? g.vsShadow : g.vs, nullptr, 0);
+}
+
 void DrawItems(ID3D11DeviceContext * context, const Scene & scene, const Eye * eye, bool shadow) {
     float e[9] = {};
     if (eye) Matrix(eye->turn, e);
@@ -749,26 +867,12 @@ void DrawItems(ID3D11DeviceContext * context, const Scene & scene, const Eye * e
         c.tint[3] = item.solid;
         c.glow[0] = 0.10f; c.glow[1] = 0.58f; c.glow[2] = 1.0f; c.glow[3] = item.lit;
         c.own[0] = item.self; c.own[1] = item.worn ? 1.0f : 0.0f; c.own[2] = MirvVrGear::kRigT == item.thing || MirvVrGear::kRigCt == item.thing ? (MirvVrGear::kChest + 0.036f) * item.size[1] : 0.0f; c.own[3] = MirvVrGear::kFlame == item.thing ? 1.0f : 0.0f;
+        c.more[0] = scene.behind && item.lit < 0.5f && item.self < 0.5f && item.solid > 0.95f ? 1.0f : 0.0f;
         if (!Write(context, g.item, c)) return;
         const UINT stride = sizeof(Vertex), offset = 0;
         context->IASetVertexBuffers(0, 1, &it.vertices, &stride, &offset);
         context->IASetIndexBuffer(it.indices, DXGI_FORMAT_R32_UINT, 0);
-        for (size_t p = 0; p < it.pieces.size(); p++) {
-            const Made::Piece & piece = it.pieces[p];
-            if (!shadow) {
-                if (piece.look >= 0) {
-                    ID3D11ShaderResourceView * views[4];
-                    for (int k = 0; k < 4; k++) { views[k] = it.looks[(size_t)piece.look].views[k]; if (!views[k]) views[k] = g.plain[k]; }
-                    context->PSSetShaderResources(5, 4, views);
-                    if (0 != looks) context->PSSetShader(g.psGame, nullptr, 0);
-                    looks = 0;
-                } else if (-1 != looks) {
-                    context->PSSetShader(g.psOwn, nullptr, 0);
-                    looks = -1;
-                }
-            }
-            context->DrawIndexed(piece.count, piece.start, 0);
-        }
+        DrawPieces(context, it, shadow, looks);
     }
 }
 
@@ -789,9 +893,11 @@ void Shadows(ID3D11DeviceContext * context, const Scene & scene) {
     g.sun[0] = right * c - ahead * s; g.sun[1] = up; g.sun[2] = -right * s - ahead * c;
     const float n = sqrtf(g.sun[0] * g.sun[0] + g.sun[1] * g.sun[1] + g.sun[2] * g.sun[2]);
     for (int k = 0; k < 3; k++) g.sun[k] /= n;
-    const float middle[3] = { scene.middle[0], scene.middle[1] + 0.05f, scene.middle[2] }, sky[3] = { 0.02f, 0.9998f, 0.0f };
-    FromLight(g.sun, middle, 0.62f, g.fromSun);
-    FromLight(sky, middle, 0.62f, g.fromSky);
+    const bool whole = nullptr != BodyOf(scene);
+    g.shadowHalf = whole ? 1.05f : 0.62f;    // with the feet, and with the arms stretched out
+    const float middle[3] = { scene.middle[0], scene.middle[1] + (whole ? -0.12f : 0.05f), scene.middle[2] }, sky[3] = { 0.02f, 0.9998f, 0.0f };
+    FromLight(g.sun, middle, g.shadowHalf, g.fromSun);
+    FromLight(sky, middle, g.shadowHalf, g.fromSky);
     if (!g.shadowSize) return;
     SetUpModels(context, g.vsShadow);
     context->PSSetShader(nullptr, nullptr, 0);
@@ -805,6 +911,7 @@ void Shadows(ID3D11DeviceContext * context, const Scene & scene) {
         if (!Write(context, g.frame, f)) return;
         context->ClearDepthStencilView(g.shadow[i].depth, D3D11_CLEAR_DEPTH, 1.0f, 0);
         context->OMSetRenderTargets(0, nullptr, g.shadow[i].depth);
+        DrawBody(context, scene, true);
         DrawItems(context, scene, nullptr, true);
     }
     context->OMSetRenderTargets(0, nullptr, nullptr);
@@ -850,6 +957,122 @@ void LookAround(ID3D11DeviceContext * context, ID3D11Texture2D * target, const E
     g.aroundFresh = false;
 }
 
+// Copies what the game drew into metres. False while it cannot be read or is not to be believed.
+//
+// The numbers in it have no meaning of their own, and an update may change what they stand for.
+// So before it hides anything it is held against something that is known: looking down, the
+// nearest thing on some lines of sight has to be the floor the player stands on. Obstacles are
+// nearer than that and holes are further, so only some of them have to fit.
+bool ReadWorld(ID3D11Device * device, ID3D11DeviceContext * context, const Depth & d, const Eye & eye, const Scene & scene) {
+    if (!d.texture || g_Proved < 0 || !(d.to > d.from) || !(d.nearest > 0) || !(d.furthest > d.nearest) || !(d.at[2] >= 16) || !(d.at[3] >= 16)) return false;
+    D3D11_TEXTURE2D_DESC desc = {};
+    d.texture->GetDesc(&desc);
+    if (d.at[0] < 0 || d.at[1] < 0 || d.at[0] + d.at[2] > (float)desc.Width + 0.5f || d.at[1] + d.at[3] > (float)desc.Height + 0.5f) return false;
+    if (!g.depthView || desc.Width != g.depthDesc.Width || desc.Height != g.depthDesc.Height || desc.Format != g.depthDesc.Format || desc.SampleDesc.Count != g.depthDesc.SampleDesc.Count || desc.SampleDesc.Quality != g.depthDesc.SampleDesc.Quality || desc.MipLevels != g.depthDesc.MipLevels || desc.ArraySize != g.depthDesc.ArraySize) {
+        Drop(g.depthCopy);
+        Drop(g.depthView);
+        g.depthDesc = desc;
+        DXGI_FORMAT read = DXGI_FORMAT_UNKNOWN, keep = desc.Format;
+        switch (desc.Format) {
+        case DXGI_FORMAT_R24G8_TYPELESS: case DXGI_FORMAT_D24_UNORM_S8_UINT: keep = DXGI_FORMAT_R24G8_TYPELESS; read = DXGI_FORMAT_R24_UNORM_X8_TYPELESS; break;
+        case DXGI_FORMAT_R32_TYPELESS: case DXGI_FORMAT_D32_FLOAT: keep = DXGI_FORMAT_R32_TYPELESS; read = DXGI_FORMAT_R32_FLOAT; break;
+        case DXGI_FORMAT_R32G8X24_TYPELESS: case DXGI_FORMAT_D32_FLOAT_S8X24_UINT: keep = DXGI_FORMAT_R32G8X24_TYPELESS; read = DXGI_FORMAT_R32_FLOAT_X8X24_TYPELESS; break;
+        case DXGI_FORMAT_R16_TYPELESS: case DXGI_FORMAT_D16_UNORM: keep = DXGI_FORMAT_R16_TYPELESS; read = DXGI_FORMAT_R16_UNORM; break;
+        default: break;
+        }
+        if (DXGI_FORMAT_UNKNOWN == read || 1 != desc.ArraySize) return false;
+        desc.Format = keep;
+        desc.Usage = D3D11_USAGE_DEFAULT;
+        desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+        desc.CPUAccessFlags = desc.MiscFlags = 0;
+        D3D11_SHADER_RESOURCE_VIEW_DESC view = {};
+        view.Format = read;
+        view.ViewDimension = desc.SampleDesc.Count > 1 ? D3D11_SRV_DIMENSION_TEXTURE2DMS : D3D11_SRV_DIMENSION_TEXTURE2D;
+        view.Texture2D.MipLevels = 1;
+        if (FAILED(device->CreateTexture2D(&desc, nullptr, &g.depthCopy)) || FAILED(device->CreateShaderResourceView(g.depthCopy, &view, &g.depthView))) { Drop(g.depthCopy); Drop(g.depthView); return false; }
+    }
+    const UINT width = (UINT)d.at[2], height = (UINT)d.at[3];
+    D3D11_TEXTURE2D_DESC have = {};
+    if (g.world.texture) g.world.texture->GetDesc(&have);
+    if (have.Width != width || have.Height != height) {
+        // Not Fail: without it everything is drawn as it was before.
+        g.world.Free();
+        const bool before = g.failed;
+        if (!MakeCanvas(device, g.world, width, height, DXGI_FORMAT_R32_FLOAT, 1, 1, true, true)) { g.world.Free(); g.failed = before; return false; }
+    }
+    context->CopyResource(g.depthCopy, d.texture);
+    AroundConstants c = {};
+    memcpy(c.rows, d.at, sizeof(d.at));
+    c.rows[4] = (float)g.depthDesc.SampleDesc.Count;
+    c.window[0] = d.from; c.window[1] = d.to; c.window[2] = d.nearest; c.window[3] = d.furthest;
+    c.how[0] = d.handNearest; c.how[1] = d.handFurthest;
+    if (!Write(context, g.aroundConstants, c)) return false;
+    const D3D11_VIEWPORT port = { 0.0f, 0.0f, (float)width, (float)height, 0.0f, 1.0f };
+    context->RSSetViewports(1, &port);
+    context->RSSetState(g.raster);
+    context->OMSetRenderTargets(1, &g.world.target, nullptr);
+    context->OMSetBlendState(nullptr, nullptr, 0xffffffff);
+    context->OMSetDepthStencilState(g.noDepth, 0);
+    context->IASetInputLayout(nullptr);
+    context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    context->VSSetShader(g.vsPicture, nullptr, 0);
+    context->PSSetShader(g.depthDesc.SampleDesc.Count > 1 ? g.psWorldMany : g.psWorld, nullptr, 0);
+    context->PSSetConstantBuffers(0, 1, &g.aroundConstants);
+    context->PSSetShaderResources(2, 1, &g.depthView);
+    context->Draw(3, 0);
+    ID3D11ShaderResourceView * none = nullptr;
+    context->PSSetShaderResources(2, 1, &none);
+    context->OMSetRenderTargets(0, nullptr, nullptr);
+
+    if (0 != g_Proved) return true;
+    if (g.backBusy) {
+        D3D11_MAPPED_SUBRESOURCE mapped;
+        const HRESULT hr = context->Map(g.back, 0, D3D11_MAP_READ, D3D11_MAP_FLAG_DO_NOT_WAIT, &mapped);
+        if (SUCCEEDED(hr)) {
+            const float * far4 = (const float *)mapped.pData;
+            int fits = 0;
+            for (int i = 0; i < 4; i++) if (fabsf(far4[i] * g.backDown[i] - g.backFloor) < 0.07f) fits++;
+            context->Unmap(g.back, 0);
+            g.backBusy = false;
+            if (fits >= 2) g.right++; else g.wrong++;
+            if (g.right >= 6) g_Proved = 1;
+            else if (g.wrong >= 60) g_Proved = -1;
+            if (0 != g_Proved) advancedfx::Message("AFXVR: CS2's depth %s, so your body and belt are %s (%i of %i looks at the floor).\n", g_Proved > 0 ? "is where the floor is" : "does not fit the floor",
+                g_Proved > 0 ? "hidden by what is in front of them" : "always drawn in front", g.right, g.right + g.wrong);
+        } else if (DXGI_ERROR_WAS_STILL_DRAWING != hr) g.backBusy = false;
+    } else if (scene.floorKnown && 0 == ++g.backCount % 5) {
+        // Four points on the left and the right of where the feet are, for one of them may be
+        // over the edge of something.
+        float e[9];
+        Matrix(eye.turn, e);
+        const float below = eye.at[1] - scene.floor;
+        const bool looksDown = -e[5] < -0.5f && below > 0.5f && below < 2.5f;
+        if (looksDown && !g.back) {
+            D3D11_TEXTURE2D_DESC b = {};
+            b.Width = 4;
+            b.Height = b.MipLevels = b.ArraySize = 1;
+            b.Format = DXGI_FORMAT_R32_FLOAT;
+            b.SampleDesc.Count = 1;
+            b.Usage = D3D11_USAGE_STAGING;
+            b.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+            if (FAILED(device->CreateTexture2D(&b, nullptr, &g.back))) g.back = nullptr;
+        }
+        if (looksDown && g.back) {
+            static const float across[4] = { 0.12f, 0.88f, 0.25f, 0.75f }, down[4] = { 0.30f, 0.30f, 0.62f, 0.62f };
+            for (int i = 0; i < 4; i++) {
+                const UINT x = (UINT)(across[i] * (float)width), y = (UINT)(down[i] * (float)height);
+                const float tx = eye.left + (eye.right - eye.left) * ((float)x + 0.5f) / (float)width, ty = eye.up + (eye.down - eye.up) * ((float)y + 0.5f) / (float)height;
+                g.backDown[i] = -(e[3] * tx + e[4] * ty - e[5]);
+                const D3D11_BOX box = { x, y, 0, x + 1, y + 1, 1 };
+                context->CopySubresourceRegion(g.back, 0, (UINT)i, 0, 0, g.world.texture, 0, &box);
+            }
+            g.backFloor = below;
+            g.backBusy = true;
+        }
+    }
+    return false;
+}
+
 } // namespace
 
 void UseGame(const std::string & folder) {
@@ -862,6 +1085,28 @@ void UseGame(const std::string & folder) {
     Start(shop);
     shop.wake.notify_one();
 }
+
+void UseCharacter(int thing, const std::string & model) {
+    if (!IsFigure(thing)) return;
+    Shop & shop = TheShop();
+    std::lock_guard<std::mutex> lock(shop.mutex);
+    std::string & now = shop.character[MirvVrGear::kFigureCt == thing];
+    if (now == model) return;
+    now = model;
+    shop.asked.erase(thing);
+}
+
+bool FigureBuild(int thing, Figure & out) {
+    if (!IsFigure(thing)) return false;
+    Shop & shop = TheShop();
+    std::lock_guard<std::mutex> lock(shop.mutex);
+    const Figure & ready = shop.ready[MirvVrGear::kFigureCt == thing];
+    if (!ready.which) return false;
+    out = ready;
+    return true;
+}
+
+int DepthProved() { return g_Proved.load(); }
 
 bool HalfSize(int thing, float out[3]) {
     Shop & shop = TheShop();
@@ -896,8 +1141,8 @@ void Prepare() {
     }).detach();
 }
 
-bool Draw(ID3D11DeviceContext * context, ID3D11Texture2D * target, DXGI_FORMAT format, const Eye & eye, const Scene & scene) {
-    if (0 >= scene.count || g.failed || !context || !target) return false;
+bool Draw(ID3D11DeviceContext * context, ID3D11Texture2D * target, DXGI_FORMAT format, const Eye & eye, const Scene & scene, const Depth * depth) {
+    if ((0 >= scene.count && !scene.body.thing) || g.failed || !context || !target) return false;
     if (D3D11_DEVICE_CONTEXT_IMMEDIATE != context->GetType()) return false;
 
     ID3D11Device * device = nullptr;
@@ -921,6 +1166,7 @@ bool Draw(ID3D11DeviceContext * context, ID3D11Texture2D * target, DXGI_FORMAT f
     }
     if (ok) {
         for (int i = 0; i < scene.count && i < kMostItems; i++) Ask(scene.items[i].thing);
+        if (scene.body.thing) Ask(scene.body.thing);
         Upload(device);
         ok = !g.failed;
     }
@@ -934,6 +1180,7 @@ bool Draw(ID3D11DeviceContext * context, ID3D11Texture2D * target, DXGI_FORMAT f
             Shadows(context, scene);
             g.stamp = scene.stamp;
         }
+        const bool behind = depth && scene.behind && ReadWorld(device, context, *depth, eye, scene);
 
         FrameConstants f = {};
         ToScreen(eye, f.screen);
@@ -947,6 +1194,9 @@ bool Draw(ID3D11DeviceContext * context, ID3D11Texture2D * target, DXGI_FORMAT f
         memcpy(f.body, scene.middle, sizeof(scene.middle));
         f.body[3] = 1.0f;
         f.picture[0] = IsSrgb(format) ? 0.0f : 1.0f;
+        f.picture[1] = 0.62f / g.shadowHalf;
+        f.picture[2] = (float)desc.Width; f.picture[3] = (float)desc.Height;
+        { float e[9]; Matrix(eye.turn, e); f.ahead[0] = -e[2]; f.ahead[1] = -e[5]; f.ahead[2] = -e[8]; f.ahead[3] = behind ? 1.0f : 0.0f; }
         const D3D11_VIEWPORT port = { 0.0f, 0.0f, (float)desc.Width, (float)desc.Height, 0.0f, 1.0f };
         ID3D11RenderTargetView * const onto = g.manyCount > 1 ? g.many.target : view;
         if (Write(context, g.frame, f)) {
@@ -960,8 +1210,10 @@ bool Draw(ID3D11DeviceContext * context, ID3D11Texture2D * target, DXGI_FORMAT f
             SetUpModels(context, g.vs);
             ID3D11ShaderResourceView * views[5] = { g.stuffs[0], g.stuffs[1], g.around[g.aroundNow].view, g.shadow[0].view, g.shadow[1].view };
             context->PSSetShaderResources(0, 5, views);
+            if (behind) context->PSSetShaderResources(9, 1, &g.world.view);
             ID3D11SamplerState * const samplers[2] = { g.again, g.edge };
             context->PSSetSamplers(0, 2, samplers);
+            DrawBody(context, scene, false);
             DrawItems(context, scene, &eye, false);
 
             if (g.manyCount > 1) {
@@ -977,8 +1229,8 @@ bool Draw(ID3D11DeviceContext * context, ID3D11Texture2D * target, DXGI_FORMAT f
             }
         }
         // Nothing of the target stays bound in our state.
-        ID3D11ShaderResourceView * none[9] = {};
-        context->PSSetShaderResources(0, 9, none);
+        ID3D11ShaderResourceView * none[10] = {};
+        context->PSSetShaderResources(0, 10, none);
         context->OMSetRenderTargets(0, nullptr, nullptr);
         ID3DDeviceContextState * ours = nullptr;
         context1->SwapDeviceContextState(theirs, &ours);
@@ -998,6 +1250,13 @@ void Release() {
     g.upload.Free();
     g.upload = OnCard();
     g.uploading.reset();
+    Drop(g.vsBody); Drop(g.vsBodyShadow); Drop(g.psWorld); Drop(g.psWorldMany); Drop(g.layoutBody); Drop(g.bones);
+    Drop(g.depthCopy); Drop(g.depthView); Drop(g.back); g.world.Free();
+    g.depthDesc = D3D11_TEXTURE2D_DESC();
+    g.backBusy = false;
+    g.right = g.wrong = 0;
+    g_Proved = 0;
+    { Shop & shop = TheShop(); std::lock_guard<std::mutex> lock(shop.mutex); shop.ready[0].which = shop.ready[1].which = 0; }
     Drop(g.vs); Drop(g.vsShadow); Drop(g.vsPicture); Drop(g.psOwn); Drop(g.psGame); Drop(g.psJoin); Drop(g.psAround);
     Drop(g.layout); Drop(g.frame); Drop(g.item); Drop(g.aroundConstants);
     Drop(g.blend); Drop(g.depth); Drop(g.noDepth); Drop(g.raster); Drop(g.rasterShadow); Drop(g.again); Drop(g.edge); Drop(g.state);

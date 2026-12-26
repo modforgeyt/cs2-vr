@@ -113,6 +113,17 @@ endif()
 
 add_test(NAME gear COMMAND test-gear)
 
+# The player's own body.
+add_executable(test-figure test-figure.cpp ../src/AfxHookSource2/MirvVrGear.cpp)
+
+if(MSVC)
+    target_compile_options(test-figure PRIVATE /W4)
+else()
+    target_compile_options(test-figure PRIVATE -Wall -Wextra)
+endif()
+
+add_test(NAME figure COMMAND test-figure)
+
 # The belt's shaders, through Windows' own compiler: a player's PC should not be the first to try them.
 if(WIN32)
     add_executable(test-shaders test-shaders.cpp)

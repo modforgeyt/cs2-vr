@@ -4,8 +4,15 @@
 // finished picture of each eye: the belts and pouches made in MirvVrGear, and on them CS2's
 // own weapon models where MirvVrModels can read them out of the installed game, or ours.
 //
-// The game's depth is not known here, so they are always in front of the world. That is right
-// for what is within reach and is why nothing else is drawn this way.
+// And the player's own body, bent by MirvVrFigure: CS2's own character where it can be read, or
+// ours.
+//
+// What the game drew nearer hides them, once its depth has proved to mean what it is taken to
+// mean: the floor has to be where the game says the player stands. Until then, and where it
+// never does, they are in front of everything.
+
+#include "MirvVrFigure.h"
+#include "MirvVrGear.h"
 
 #include <d3d11.h>
 #include <string>
@@ -29,6 +36,14 @@ struct Item {
 
 const int kMostItems = 160;
 
+// Whose body it is and how it stands. The pose is made for one build of the figure, whose
+// number goes with it: see Figure.
+struct Body {
+    int thing = 0;       // MirvVrGear::kFigureT or kFigureCt, or 0 for none
+    unsigned build = 0;
+    MirvVrFigure::Pose pose;
+};
+
 struct Scene {
     int count = 0;
     Item items[kMostItems];
@@ -36,6 +51,19 @@ struct Scene {
     float middle[3];     // of the belt
     float yaw = 0;       // of the body, in degrees
     int detail = 2;      // 0 plain, 1 smooth edges and shadows, 2 finer still
+    Body body;
+    bool behind = true;  // may be hidden by what the game drew nearer
+    bool floorKnown = false;
+    float floor = 0;     // how high the game's floor is under the player, in the room
+};
+
+// How far away the game drew everything in one eye, as it keeps it on the card.
+struct Depth {
+    ID3D11Texture2D * texture = nullptr;
+    float at[4] = {};    // the part of it with the picture: left, top, width, height
+    float from = 0, to = 1;       // the numbers for the nearest and for the furthest
+    float nearest = 0, furthest = 0;      // in metres
+    float handNearest = 0, handFurthest = 0;      // of what the game draws nearer than all that: the gun
 };
 
 // One eye: where it is, which way it looks, and the tangents of its picture's edges.
@@ -49,13 +77,30 @@ struct Eye {
 // Empty for our own models only.
 void UseGame(const std::string & folder);
 
+// Which of the installed game's characters a team's body is: "characters/models/.../x.vmdl".
+// Empty for our own.
+void UseCharacter(int thing, const std::string & model);
+
+// Where the joints of a figure are and how far round it is, once it is ready to be drawn; from
+// any thread. A Pose for it is drawn only while `which` is still the one that is on the card.
+struct Figure {
+    MirvVrFigure::Build build;
+    MirvVrGear::Girth girth;
+    unsigned which = 0;
+    bool game = false;                       // it is CS2's own
+};
+bool FigureBuild(int thing, Figure & out);
+
+// What came of checking the game's depth against the floor: 0 not known yet, 1 right, -1 wrong.
+int DepthProved();
+
 // Has Windows compile the shaders on a thread of its own. That takes a third of a second, which
 // the first frame with a belt would otherwise stand still for.
 void Prepare();
 
 // On the render thread, over what is already in `target`. Leaves the game's own drawing state
 // exactly as it was. False if it could not; it says why once and does not try again.
-bool Draw(ID3D11DeviceContext * context, ID3D11Texture2D * target, DXGI_FORMAT format, const Eye & eye, const Scene & scene);
+bool Draw(ID3D11DeviceContext * context, ID3D11Texture2D * target, DXGI_FORMAT format, const Eye & eye, const Scene & scene, const Depth * depth = nullptr);
 
 // Half the size of a thing, once it has been made; from any thread. False until then.
 bool HalfSize(int thing, float out[3]);

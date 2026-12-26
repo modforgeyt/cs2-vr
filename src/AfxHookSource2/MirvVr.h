@@ -11,6 +11,29 @@
 // are the eyes. The pass loop starts one more pass than it uses, so there is normally a
 // pass 3 with no eye assigned.
 
+#include <atomic>
+
+// Things of the game's own that the mod draws itself instead, and that are left out of what
+// the game draws: CS2's arms round the gun, and the legs it adds to its own first person view.
+// They are the local player's and nobody else's. Set on the engine thread, read by the threads
+// that draw (SceneSystem.cpp), which count what they leave out.
+struct AfxVrHidden {
+    std::atomic<unsigned> pawnId{ 0 }, armsId{ 0 };      // entity handles; 0 for nothing
+    std::atomic<unsigned> legs{ 0 }, arms{ 0 };          // how many times
+};
+extern AfxVrHidden g_AfxVrHidden;
+
+// How far away the game drew things in the pass that is being drawn, as it keeps it itself.
+// On the render thread, before that pass's UI. Defined in RenderSystemDX11Hooks.cpp.
+struct ID3D11Texture2D;
+struct AfxVrGameDepth {
+    ID3D11Texture2D * texture;       // the caller releases it
+    float at[4];                     // the part with the picture: left, top, width, height
+    float from, to;                  // the numbers for the nearest and for the furthest
+    float nearest, furthest;         // and those, in game units
+};
+bool AfxVr_GetGameDepth(AfxVrGameDepth & out);
+
 // Maintained by the render pass loop in RenderSystemDX11Hooks.cpp.
 extern int g_AfxVrFrameIndex;
 extern int g_AfxVrPassIndex;

@@ -1,0 +1,283 @@
+// The player's own body: does it stay whole and stand where it should, whatever the head and the
+// hands do? And do CS2's own characters, as far as one can be made up here, become one?
+
+#include "check.h"
+#include "../src/AfxHookSource2/MirvVrFigure.h"
+#include "../src/AfxHookSource2/MirvVrGear.h"
+
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <vector>
+
+using namespace MirvVrFigure;
+
+static float Any(float lo, float hi) { return lo + (hi - lo) * (float)rand() / (float)RAND_MAX; }
+
+static Input Standing() {
+    Input in;
+    in.eyes[1] = 1.626f;
+    in.hand[0].valid = in.hand[1].valid = true;
+    in.hand[0].at[0] = -0.25f; in.hand[0].at[1] = 1.15f; in.hand[0].at[2] = -0.35f;
+    in.hand[1].at[0] = 0.20f; in.hand[1].at[1] = 1.25f; in.hand[1].at[2] = -0.45f;
+    in.hand[1].gun = true;
+    return in;
+}
+
+// Everything is where a body can have it.
+static bool Whole(const Build & b, const Input & in, const Pose & p, const char ** what) {
+    *what = "";
+    if (!p.valid) { *what = "no pose"; return false; }
+    for (int i = 0; i < kBones; i++) {
+        for (int k = 0; k < 12; k++) if (!(fabsf(p.bone[i][k]) < 1e4f)) { *what = "not a number"; return false; }
+        const Turn3 & t = p.frame[i].turn;
+        if (fabsf(Long(t.x) - 1) > 0.01f || fabsf(Long(t.y) - 1) > 0.01f || fabsf(Long(t.z) - 1) > 0.01f || fabsf(Dot(t.x, t.y)) > 0.01f || fabsf(Dot(t.y, t.z)) > 0.01f || Dot(Cross(t.x, t.y), t.z) < 0.98f) { *what = "a bone is bent out of shape"; return false; }
+        // The movement takes the joint to where the frame says it is.
+        const V3 & j = b.joint[i];
+        const float * m = p.bone[i];
+        const V3 at = Vec(m[0] * j.x + m[1] * j.y + m[2] * j.z + m[3], m[4] * j.x + m[5] * j.y + m[6] * j.z + m[7], m[8] * j.x + m[9] * j.y + m[10] * j.z + m[11]);
+        if (Long(at - p.frame[i].at) > 0.002f) { *what = "a joint is not where its bone is"; return false; }
+    }
+    for (int s = 0; s < 2; s++) {
+        const V3 hip = p.frame[Of(s, kThigh)].at, knee = p.frame[Of(s, kShin)].at, ankle = p.frame[Of(s, kFoot)].at;
+        const float thigh = Long(b.joint[Of(s, kShin)] - b.joint[Of(s, kThigh)]), shin = Long(b.joint[Of(s, kFoot)] - b.joint[Of(s, kShin)]);
+        if (fabsf(Long(knee - hip) - thigh) > 0.01f || fabsf(Long(ankle - knee) - shin) > 0.01f) { *what = "a leg has another length"; return false; }
+        if (ankle.y < in.floor - 0.02f && in.eyes[1] - in.floor > 0.7f) { *what = "a foot is under the floor"; return false; }
+        // Knees bend forwards.
+        const V3 line = ankle - hip, off = (knee - hip) - line * (Dot(knee - hip, line) / (Dot(line, line) + 1e-6f));
+        const float a = in.yaw * 3.14159265f / 180;
+        const V3 ahead = Vec(-sinf(a), 0, -cosf(a));
+        if (Long(off) > 0.06f && Dot(off, ahead) < -0.02f) { *what = "a knee bends backwards"; return false; }
+    }
+    return true;
+}
+
+static void Standing_() {
+    const Build b = Ordinary();
+    Body body;
+    Pose p;
+    Input in = Standing();
+    const char * what;
+    for (int i = 0; i < 120; i++) body.Solve(b, in, p);
+    CHECK(Whole(b, in, p, &what));
+    CHECK(fabsf(p.frame[Of(0, kFoot)].at.y - b.joint[Of(0, kFoot)].y) < 0.02f);
+    CHECK(fabsf(p.frame[kPelvis].at.y - b.joint[kPelvis].y) < 0.02f);
+    CHECK(body.steps <= 2);                  // nobody marches on the spot
+    // The hands hold what the controllers are at.
+    for (int s = 0; s < 2; s++) {
+        const V3 palm = p.frame[Of(s, kHand)].at;
+        CHECK(Long(palm - Vec(in.hand[s].at)) < 0.12f);
+        const V3 elbow = p.frame[Of(s, kForearm)].at, shoulder = p.frame[Of(s, kUpperArm)].at;
+        CHECK(elbow.y < shoulder.y + 0.05f);                 // it hangs
+        CHECK((s ? 1.0f : -1.0f) * (elbow.x - palm.x) > -0.20f);
+    }
+    // Turned to any side it is the same body.
+    for (int yaw = -180; yaw <= 180; yaw += 45) {
+        Body other;
+        Pose q;
+        Input t = in;
+        const float a = (float)yaw * 3.14159265f / 180;
+        t.yaw = (float)yaw;
+        for (int s = 0; s < 2; s++) { const float x = in.hand[s].at[0], z = in.hand[s].at[2]; t.hand[s].at[0] = cosf(a) * x + sinf(a) * z; t.hand[s].at[2] = -sinf(a) * x + cosf(a) * z; t.hand[s].turn[1] = sinf(a / 2); t.hand[s].turn[3] = cosf(a / 2); }
+        for (int i = 0; i < 120; i++) other.Solve(b, t, q);
+        CHECK(Whole(b, t, q, &what));
+        for (int i = 0; i < kBones; i++) CHECK(fabsf(q.frame[i].at.y - p.frame[i].at.y) < 0.02f);
+    }
+}
+
+static void Low() {
+    const Build b = Ordinary();
+    Pose p;
+    const char * what;
+    float knee = 0;
+    for (float eyes = 1.75f; eyes > 0.35f; eyes -= 0.05f) {
+        Body body;
+        Input in = Standing();
+        in.eyes[1] = eyes;
+        for (int s = 0; s < 2; s++) in.hand[s].at[1] += eyes - 1.626f;
+        for (int i = 0; i < 60; i++) body.Solve(b, in, p);
+        if (!Whole(b, in, p, &what)) { printf("eyes at %.2f: %s\n", eyes, what); CHECK(false); }
+        CHECK(p.frame[kPelvis].at.y > 0.15f);
+        const float now = p.frame[Of(1, kShin)].at.z;
+        if (eyes < 1.45f && eyes > 1.0f) CHECK(now < knee + 0.05f);      // further forward the lower it gets
+        knee = now;
+    }
+}
+
+static void Walking() {
+    const Build b = Ordinary();
+    const char * what;
+    for (int way = 0; way < 4; way++) for (float speed = 0.5f; speed < 6.5f; speed += 1.5f) {
+        Body body;
+        Pose p;
+        Input in = Standing();
+        const float a = (float)way * 1.5707963f;
+        float slid = 0, longest = 0, both = 0;
+        V3 was[2] = {};
+        bool stood[2] = {};
+        const int frames = 700;
+        for (int i = 0; i < frames; i++) {
+            // As in the game: the room stays and the map goes by.
+            in.mapAt[0] += sinf(a) * speed * in.dt; in.mapAt[1] -= cosf(a) * speed * in.dt;
+            body.Solve(b, in, p);
+            if (!Whole(b, in, p, &what)) { printf("walking %d at %.1f: %s\n", way, speed, what); CHECK(false); return; }
+            for (int s = 0; s < 2; s++) {
+                const V3 toe = p.frame[Of(s, kToes)].at, map = Vec(toe.x + in.mapAt[0], toe.y, toe.z + in.mapAt[1]);
+                const bool stands = !body.foot[s].step;
+                if (stands && stood[s] && i > 60) slid += Long(Vec(map.x - was[s].x, 0, map.z - was[s].z));
+                was[s] = map; stood[s] = stands;
+                const V3 off = p.frame[Of(s, kFoot)].at - p.frame[kPelvis].at;
+                longest = fmaxf(longest, sqrtf(off.x * off.x + off.z * off.z));
+            }
+            if (body.foot[0].step && body.foot[1].step) both += 1;
+        }
+        const float gone = speed * in.dt * (float)frames;
+        if (slid > 0.05f * gone || longest > 0.95f) printf("way %d at %.1f: slid %.2f of %.1f m, furthest %.2f, %u steps, %.0f%% in the air\n", way, speed, slid, gone, longest, body.steps, 100 * both / frames);
+        CHECK(slid <= 0.05f * gone);         // a foot that stands, stands
+        CHECK(longest <= 0.95f);
+        CHECK((float)body.steps > gone / 1.6f && (float)body.steps < gone / 0.18f + 8);
+        // And stops when the walking does.
+        const unsigned then = body.steps;
+        for (int i = 0; i < 200; i++) body.Solve(b, in, p);
+        CHECK(body.steps - then <= 4);
+    }
+}
+
+static void TurningOnTheSpot() {
+    const Build b = Ordinary();
+    const char * what;
+    Body body;
+    Pose p;
+    Input in = Standing();
+    for (int i = 0; i < 1080; i++) {
+        in.yaw += 1.0f;
+        body.Solve(b, in, p);
+        if (!Whole(b, in, p, &what)) { printf("turning: %s\n", what); CHECK(false); return; }
+    }
+    CHECK(body.steps >= 12 && body.steps < 120);
+    // Turned with the stick, thirty degrees at once: the map turns and the room does not.
+    const unsigned then = body.steps;
+    in.mapTurn += 0.5236f;
+    for (int i = 0; i < 90; i++) { body.Solve(b, in, p); CHECK(Whole(b, in, p, &what)); }
+    CHECK(body.steps > then && body.steps <= then + 4);
+}
+
+static void Lost() {
+    const Build b = Ordinary();
+    const char * what;
+    Body body;
+    Pose p, q;
+    Input in = Standing();
+    for (int i = 0; i < 60; i++) body.Solve(b, in, p);
+    in.hand[0].valid = false;
+    float most = 0;
+    for (int i = 0; i < 120; i++) {
+        q = p;
+        body.Solve(b, in, p);
+        CHECK(Whole(b, in, p, &what));
+        most = fmaxf(most, Long(p.frame[Of(0, kHand)].at - q.frame[Of(0, kHand)].at));
+    }
+    CHECK(most < 0.10f);                     // it sinks and does not jump
+    CHECK(p.frame[Of(0, kHand)].at.y < 1.10f);
+    in.hand[0].valid = true;
+    for (int i = 0; i < 60; i++) { q = p; body.Solve(b, in, p); most = fmaxf(most, Long(p.frame[Of(0, kHand)].at - q.frame[Of(0, kHand)].at)); }
+    CHECK(most < 0.10f);
+    CHECK(Long(p.frame[Of(0, kHand)].at - Vec(in.hand[0].at)) < 0.12f);
+    // Off the ground and on it again.
+    in.onGround = false;
+    for (int i = 0; i < 60; i++) { in.floor -= 0.01f; body.Solve(b, in, p); CHECK(Whole(b, in, p, &what)); }
+    in.onGround = true; in.floor = 0;
+    for (int i = 0; i < 60; i++) { body.Solve(b, in, p); CHECK(Whole(b, in, p, &what)); }
+}
+
+static void Anything() {
+    const Build b = Ordinary();
+    const char * what;
+    srand(7);
+    for (int round = 0; round < 60; round++) {
+        Body body;
+        Pose p;
+        Input in = Standing();
+        for (int i = 0; i < 200; i++) {
+            in.eyes[0] += Any(-0.03f, 0.03f); in.eyes[1] = Clamp(in.eyes[1] + Any(-0.03f, 0.03f), 0.75f, 2.0f); in.eyes[2] += Any(-0.03f, 0.03f);
+            in.yaw += Any(-9, 9);
+            in.mapTurn += Any(-0.05f, 0.05f);
+            in.dt = Any(0.004f, 0.05f);
+            in.down = Any(0.40f, 0.90f);
+            in.onGround = rand() % 9 != 0;
+            for (int s = 0; s < 2; s++) {
+                Hand & h = in.hand[s];
+                h.valid = rand() % 12 != 0;
+                for (int k = 0; k < 3; k++) h.at[k] = in.eyes[k] + Any(-0.9f, 0.9f);
+                float n = 0;
+                for (int k = 0; k < 4; k++) { h.turn[k] = Any(-1, 1); n += h.turn[k] * h.turn[k]; }
+                n = sqrtf(n) + 1e-6f;
+                for (int k = 0; k < 4; k++) h.turn[k] /= n;
+                h.gun = rand() % 2; h.squeeze = Any(0, 1); h.trigger = Any(0, 1);
+            }
+            body.Solve(b, in, p);
+            if (!Whole(b, in, p, &what)) { printf("round %d, %d: %s\n", round, i, what); CHECK(false); return; }
+        }
+        // Rubbish in, nothing out, and no harm done after it.
+        Input bad = in;
+        bad.eyes[1] = NAN;
+        body.Solve(b, bad, p);
+        CHECK(!p.valid);
+        bad = in;
+        bad.hand[0].valid = true; bad.hand[0].at[0] = INFINITY;
+        body.Solve(b, bad, p);
+        CHECK(Whole(b, bad, p, &what));
+        body.Solve(b, in, p);
+        CHECK(Whole(b, in, p, &what));
+    }
+}
+
+static void OurOwn() {
+    using namespace MirvVrGear;
+    for (int thing = kFigureT; thing <= kFigureCt; thing++) {
+        Mesh m;
+        std::vector<MirvVrGear::Skin> skin;
+        MirvVrFigure::Build b;
+        CHECK(BuildFigure(thing, m, skin, b));
+        CHECK(m.vertices.size() == skin.size() && m.indices.size() > 60000 && m.indices.size() < 600000);
+        size_t bad = 0, high = 0;
+        for (size_t i = 0; i < skin.size(); i++) {
+            float sum = 0;
+            for (int k = 0; k < 4; k++) { sum += skin[i].share[k]; if (skin[i].bone[k] >= kBones || !(skin[i].share[k] >= 0)) bad++; }
+            if (fabsf(sum - 1) > 0.001f) bad++;
+            if (m.vertices[i].at[1] > 1.52f || m.vertices[i].at[1] < -0.002f) high++;
+        }
+        CHECK(0 == bad);
+        CHECK(0 == high);                    // nothing round the eyes, nothing under the floor
+        for (size_t i = 0; i < m.indices.size(); i++) if (m.indices[i] >= m.vertices.size()) bad++;
+        CHECK(0 == bad);
+        const Girth g = GirthOf(m, skin, b);
+        CHECK(g.half > 0.15f && g.half < 0.20f && g.ahead > 0.11f && g.ahead < 0.17f && g.behind > 0.11f && g.behind < 0.17f && g.chest > 0.10f && g.chest < 0.18f);
+        // What is stretched when it moves stays in one piece: no side of a triangle grows long.
+        Body body;
+        Pose p;
+        Input in = Standing();
+        in.eyes[1] = 1.15f; in.hand[0].at[1] = 0.8f; in.hand[1].at[1] = 1.3f;
+        for (int i = 0; i < 90; i++) body.Solve(b, in, p);
+        const auto moved = [&](uint32_t v) { V3 o = Vec(0, 0, 0); const float * at = m.vertices[v].at; for (int k = 0; k < 4; k++) { const float * r = p.bone[skin[v].bone[k]]; o = o + Vec(r[0] * at[0] + r[1] * at[1] + r[2] * at[2] + r[3], r[4] * at[0] + r[5] * at[1] + r[6] * at[2] + r[7], r[8] * at[0] + r[9] * at[1] + r[10] * at[2] + r[11]) * skin[v].share[k]; } return o; };
+        float worst = 0;
+        for (size_t i = 0; i + 2 < m.indices.size(); i += 3) for (int k = 0; k < 3; k++) {
+            const uint32_t x = m.indices[i + (size_t)k], y = m.indices[i + (size_t)(k + 1) % 3];
+            const float before = Long(Vec(m.vertices[x].at) - Vec(m.vertices[y].at)), after = Long(moved(x) - moved(y));
+            worst = fmaxf(worst, after - before);
+        }
+        if (worst > 0.05f) printf("thing %d is torn: %.3f\n", thing, worst);
+        CHECK(worst < 0.05f);
+    }
+}
+
+static void RunTests() {
+    Standing_();
+    Low();
+    Walking();
+    TurningOnTheSpot();
+    Lost();
+    Anything();
+    OurOwn();
+}
+CHECK_MAIN()

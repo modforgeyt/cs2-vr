@@ -9,6 +9,7 @@
 
 #include <stdint.h>
 #include <vector>
+#include "MirvVrFigure.h"
 
 namespace MirvVrGear {
 
@@ -27,6 +28,9 @@ enum Stuff {
     kBare,           // clean steel
     kPaper,
     kGlass,
+    kDenim,
+    kCloth,          // cotton twill, pale, for a tint to colour
+    kSkin,
     kStuffCount
 };
 
@@ -64,6 +68,8 @@ enum Thing {
     kBombStrapsT, kBombStrapsCt,
     kSlingT, kSlingCt,
     kPin, kLighter, kFlame, kLoader, kShell, kBox, kGlowBall,
+    kBodyRigT, kBodyRigCt,           // the strap across the chest again, cut to lie on a body
+    kFigureT, kFigureCt,             // a body to wear them, bent by its bones: see BuildFigure
     kWeapon = 100,                   // and CS2's item number
     kMagazine = 1000,                // the same
     kBlock = 1999,                   // from -1 to 1 each way
@@ -72,6 +78,10 @@ enum Thing {
 
 // False for a number that nothing has.
 bool Build(int thing, Mesh & out);
+
+// A body of our own and the bones that move each of its points, standing the way `build` says.
+typedef MirvVrFigure::Skin Skin;
+bool BuildFigure(int thing, Mesh & out, std::vector<Skin> & skin, MirvVrFigure::Build & build);
 
 // How long the real thing is about, which tells whether a model read from the game is sound.
 float WeaponLength(int item);
@@ -89,6 +99,10 @@ const float kChest = 0.279f;                 // the middle of the chest strap is
 // the knife, the Zeus, the bomb, then the five grenades.
 const int kSlots = 10;
 enum Feed { kNoFeed = 0, kShortMagazines, kLongMagazines, kShells, kBoxes, kLoaders };
+// How far a body goes to its sides, ahead and behind where the belt is, from the belt's middle,
+// and ahead at the chest strap.
+struct Girth { float half = 0.180f, ahead = 0.150f, behind = 0.140f, chest = 0.146f; };
+Girth GirthOf(const Mesh & figure, const std::vector<Skin> & skin, const MirvVrFigure::Build & build);
 struct Worn {
     int team = kCt;
     float height = 1.0f;             // of the chest strap over the belt, for somebody tall or short
@@ -97,6 +111,8 @@ struct Worn {
     int gun = 0;                     // which that is
     int places = 0, left = 0;        // how many magazines it takes with it, and how many are there
     bool lighter = false;
+    bool body = false;               // somebody is in it, and this is how far round they go
+    Girth girth;
 };
 // One thing on them, from the middle of the belt: at, and turned by x, y, z, w.
 struct Placed {

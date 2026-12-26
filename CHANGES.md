@@ -53,3 +53,10 @@ change made here.
   The weapons, grenades, bomb and magazines on it are CS2's own models, read from the installed game
   while it runs, with detailed ones made by the mod where that fails. The pin, the lighter, the
   keypad and the note are remade. Settings for the belt's detail and for whose models it uses.
+- 0.8.0: a body of your own, to be seen when you look down: chest, arms, hands, legs and boots that
+  follow the headset and the two controllers. The knees bend, the feet step and stay where they are
+  put. It is CS2's own character where that can be read from the install, and otherwise a CT and a T
+  body made here. The belt and the vest hang on it. CS2's own arms and legs are left out of the
+  picture in VR, and come back if the body is off. The body and the belt are hidden by what stands in
+  front of them. A new Body page in the VR menu turns each of these off. Everything is written from
+  scratch; nothing comes from any other body mod.

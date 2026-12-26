@@ -14,14 +14,17 @@ cbuffer Frame : register(b0) {
     row_major float4x4 fromSun;
     row_major float4x4 fromSky;
     float4 body;         // the middle of the belt; w: 1 if there is one
-    float4 picture;      // 1 if colours have to be written as the eye sees them
+    float4 picture;      // x: 1 if colours have to be written as the eye sees them, y: how fine the shadows' maps are, z, w: the picture's size
+    float4 ahead;        // the way the eye looks; w: 1 if what the game drew nearer hides things
 };
 cbuffer Item : register(b1) {
     row_major float4x4 world;
     float4 tint;         // w: how solid
     float4 glow;         // of what a hand is at; w: how much
     float4 own;          // x: glows by itself, y: hangs on the body, z: seen through above this, from close by; w: a flame
+    float4 more;         // x: can be hidden by what the game drew, y: not drawn this close to the eye
 };
+cbuffer Bones : register(b2) { float4 bones[168]; };     // three rows for each of the 56
 Texture2DArray stuffColour : register(t0);
 Texture2DArray stuffSurface : register(t1);
 Texture2D around : register(t2);
@@ -31,6 +34,7 @@ Texture2D gameColour : register(t5);
 Texture2D gameNormal : register(t6);
 Texture2D gameRough : register(t7);
 Texture2D gameOpen : register(t8);
+Texture2D world9 : register(t9);         // how far away what the game drew is, in metres
 SamplerState again : register(s0);
 SamplerState edge : register(s1);
 
@@ -50,6 +54,36 @@ Mid vs(In i) {
     return o;
 }
 float4 vsShadow(In i) : SV_Position { return mul(screen, float4(mul(world, float4(i.at, 1)).xyz, 1)); }
+
+
+// Skin, moved by up to four bones.
+struct Skinned { float3 at : POSITION; float3 n : NORMAL; float4 t : TANGENT; float2 uv : TEXCOORD0; float4 tint : COLOR0; float4 kind : COLOR1; uint4 bone : BLENDINDICES; float4 share : BLENDWEIGHT; };
+void Bent(Skinned i, out float4 a, out float4 b, out float4 c) {
+    uint4 at = i.bone * 3;
+    a = bones[at.x] * i.share.x + bones[at.y] * i.share.y + bones[at.z] * i.share.z + bones[at.w] * i.share.w;
+    b = bones[at.x + 1] * i.share.x + bones[at.y + 1] * i.share.y + bones[at.z + 1] * i.share.z + bones[at.w + 1] * i.share.w;
+    c = bones[at.x + 2] * i.share.x + bones[at.y + 2] * i.share.y + bones[at.z + 2] * i.share.z + bones[at.w + 2] * i.share.w;
+}
+Mid vsBody(Skinned i) {
+    Mid o;
+    float4 a, b, c;
+    Bent(i, a, b, c);
+    float4 p = float4(i.at, 1);
+    o.room = float3(dot(a, p), dot(b, p), dot(c, p));
+    o.at = mul(screen, float4(o.room, 1));
+    o.n = float3(dot(a.xyz, i.n), dot(b.xyz, i.n), dot(c.xyz, i.n));
+    o.t = float4(dot(a.xyz, i.t.xyz), dot(b.xyz, i.t.xyz), dot(c.xyz, i.t.xyz), i.t.w);
+    o.uv = i.uv;
+    o.tint = i.tint;
+    o.kind = i.kind * 255.0;
+    return o;
+}
+float4 vsBodyShadow(Skinned i) : SV_Position {
+    float4 a, b, c;
+    Bent(i, a, b, c);
+    float4 p = float4(i.at, 1);
+    return mul(screen, float4(dot(a, p), dot(b, p), dot(c, p), 1));
+}
 
 // All directions on one square: straight up is its middle and straight down its corners.
 float2 Direction(float3 d) {
@@ -80,6 +114,13 @@ float Open(Texture2D map, float3 p, float wide, float slack, bool fine) {
 }
 
 float4 Shade(Mid i, float3 albedo, float3 bump, float rough, float metal, float open, float shine) {
+    float solid = tint.w, near = length(eye.xyz - i.room);
+    if (ahead.w > 0.5 && more.x > 0.5) {
+        float deep = dot(i.room - eye.xyz, ahead.xyz);
+        solid *= saturate((world9.SampleLevel(edge, i.at.xy / picture.zw, 0).r + 0.012 - deep) / 0.012);
+    }
+    if (more.y > 0.0) solid *= smoothstep(more.y, more.y * 1.5, near);
+    clip(solid - 0.004);
     float3 v = normalize(eye.xyz - i.room);
     float3 g = normalize(i.n);
     float3 t = normalize(i.t.xyz - g * dot(g, i.t.xyz));
@@ -93,8 +134,8 @@ float4 Shade(Mid i, float3 albedo, float3 bump, float rough, float metal, float 
     float3 toSun = mul(fromSun, float4(i.room + g * 0.0016, 1)).xyz, toSky = mul(fromSky, float4(i.room + g * 0.004, 1)).xyz;
     float lit = 1, sky = 1;
     if (eye.w > 0.5) {
-        lit = Open(sunMap, toSun, 0.0022, 0.0012, eye.w > 1.5);
-        sky = 0.50 + 0.50 * Open(skyMap, toSky, 0.030, 0.006, eye.w > 1.5);
+        lit = Open(sunMap, toSun, 0.0022 * picture.y, 0.0012 * picture.y, eye.w > 1.5);
+        sky = 0.50 + 0.50 * Open(skyMap, toSky, 0.030 * picture.y, 0.006 * picture.y, eye.w > 1.5);
     }
     // The body itself, which is not drawn: what faces it gets little.
     float2 off = i.room.xz - body.xz;
@@ -137,9 +178,8 @@ float4 Shade(Mid i, float3 albedo, float3 bump, float rough, float metal, float 
     if (picture.x > 0.5) colour = pow(max(colour, 0.0), 1.0 / 2.2);
     // The straps over the shoulders are seen through from close by, so that they never hide the
     // hip from whoever wears them.
-    float solid = tint.w;
     if (own.w > 0.5) solid *= smoothstep(0.0, 0.55, nv);
-    if (own.z > 0.0) solid *= max(smoothstep(0.65, 0.95, length(eye.xyz - i.room)), 1.0 - smoothstep(0.0, 0.07, i.room.y - body.y - own.z));
+    if (own.z > 0.0) solid *= max(smoothstep(0.65, 0.95, near), 1.0 - smoothstep(0.0, 0.07, i.room.y - body.y - own.z));
     return float4(saturate(colour) * solid, solid);
 }
 
@@ -162,6 +202,8 @@ float4 psOwn(Mid i) : SV_Target {
     else if (stuff < 6.5) { rough = lerp(rough, 0.18, worn * 0.8); albedo = lerp(albedo, float3(0.80, 0.58, 0.26), worn * 0.5); }
     else if (stuff < 7.5) { albedo = lerp(albedo, float3(0.30, 0.17, 0.085), worn * 0.45); }
     else if (stuff > 9.5 && stuff < 10.5) { albedo = lerp(albedo, float3(0.20, 0.20, 0.20), worn); metal = lerp(metal, 0.9, worn); rough = lerp(rough, 0.35, worn); }
+    else if (stuff > 13.5 && stuff < 14.5) { albedo = lerp(albedo, albedo * 1.7 + 0.020, worn * 0.8); }
+    else if (stuff > 14.5 && stuff < 15.5) { albedo = lerp(albedo, albedo * 1.35 + 0.012, worn * 0.7); }
     float3 bump = float3(b, sqrt(saturate(1.0 - dot(b, b))));
     return Shade(i, albedo, bump, rough, metal, i.tint.a * lerp(0.55, 1.0, s.w), 1.0);
 }
@@ -169,11 +211,11 @@ float4 psOwn(Mid i) : SV_Target {
 // CS2's own models, with CS2's own pictures on them.
 float4 psGame(Mid i) : SV_Target {
     float4 c = gameColour.Sample(again, i.uv), m = gameRough.Sample(again, i.uv);
-    float2 e = gameNormal.Sample(again, i.uv).xy;
+    float3 e = gameNormal.Sample(again, i.uv).xyz;
     float2 q = float2(e.x + e.y - 1.003922, e.x - e.y);
     float3 bump = normalize(float3(q, 1.0 - abs(q.x) - abs(q.y)));
     bump.y = -bump.y;
-    return Shade(i, Seen(c.rgb) * tint.rgb, bump, clamp(m.r, 0.05, 1.0), m.g, gameOpen.Sample(again, i.uv).r, 1.0);
+    return Shade(i, Seen(c.rgb) * tint.rgb, bump, clamp(i.kind.x > 0.5 ? e.z : m.r, 0.05, 1.0), m.g, gameOpen.Sample(again, i.uv).r, 1.0);
 }
 )";
 
@@ -187,6 +229,11 @@ cbuffer Around : register(b0) {
 };
 Texture2D picture : register(t0);
 Texture2D before : register(t1);
+#ifdef MANY
+Texture2DMS<float4> before4 : register(t2);
+#else
+Texture2D before4 : register(t2);
+#endif
 SamplerState again : register(s0);
 SamplerState edge : register(s1);
 struct Mid { float4 at : SV_Position; float2 uv : TEXCOORD0; };
@@ -196,6 +243,22 @@ Mid vs(uint n : SV_VertexID) {
     o.at = float4(p, 0, 1);
     o.uv = p * float2(0.5, -0.5) + 0.5;
     return o;
+}
+float4 psWorld(Mid i) : SV_Target {
+    // window: the nearest and the furthest number, and the distances they stand for. how: the
+    // same distances for the gun, which has the numbers below the nearest to itself.
+    // rows[0]: the part of it with the picture.
+    int2 at = int2(rows[0].xy + i.uv * rows[0].zw);
+#ifdef MANY
+    float raw = 1.0;
+    for (int n = 0; n < (int)rows[1].x; n++) raw = min(raw, before4.Load(at, n).r);
+#else
+    float raw = before4.Load(int3(at, 0)).r;
+#endif
+    bool hand = raw < window.x;
+    float d = hand ? raw / window.x : saturate((raw - window.x) / (window.y - window.x));
+    float2 span = hand ? how.xy : window.zw;
+    return float4(span.x * span.y / max(1e-4, span.y - d * (span.y - span.x)), 0, 0, 1);
 }
 float4 psJoin(Mid i) : SV_Target { return picture.SampleLevel(edge, i.uv, 0); }
 float4 psAround(Mid i) : SV_Target {

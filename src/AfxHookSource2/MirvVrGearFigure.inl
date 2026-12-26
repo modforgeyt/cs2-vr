@@ -126,8 +126,8 @@ struct Tailor {
     bool ct;
     Pen cloth, trousers, glove, boot, thread;
     Tailor(const Pen & pen, const Fig::Build & build, bool c) : p(pen), b(build), ct(c),
-        cloth(c ? pen.With(kCloth, 0x5a6478) : pen.With(kCloth, 0x8a8260)), trousers(c ? pen.With(kCloth, 0x4a5264) : pen.With(kDenim, 0xffffff)),
-        glove(c ? pen.With(kCloth, 0x767a82) : pen.With(kLeather, 0xc8b8a4)), boot(c ? pen.With(kLeather, 0x4c5460) : pen.With(kLeather, 0xffe8c8)), thread(pen.With(kPaper, c ? 0x5a5c62 : kTan)) {}
+        cloth(c ? pen.With(kCloth, 0x72809a) : pen.With(kCloth, 0x8a8260)), trousers(c ? pen.With(kCloth, 0x6a7690) : pen.With(kDenim, 0xffffff)),
+        glove(c ? pen.With(kCloth, 0x767a82) : pen.With(kLeather, 0xc8b8a4)), boot(c ? pen.With(kLeather, 0x98a0ac) : pen.With(kLeather, 0xffe8c8)), thread(pen.With(kPaper, c ? 0x7a7e88 : kTan)) {}
 
     Pen On(const Pen & q, int part) const { Pen o(q); o.part = part; return o; }
     V3 J(int bone) const { return From(b.joint[bone]); }
@@ -142,7 +142,7 @@ struct Tailor {
         Tube(On(cloth, kTorso), high, 64, 1);
         // The neck of the shirt and the collar.
         const V3 r(1, 0, 0), f(0, 0, -1);
-        const Pen shirt = On(ct ? p.With(kCloth, 0x3a4252) : p.With(kCloth, 0x46423e), kTorso);
+        const Pen shirt = On(ct ? p.With(kCloth, 0x525c70) : p.With(kCloth, 0x46423e), kTorso);
         Tube(shirt, { Hoop(V3(0, 1.440f, 0.078f), r, f, 0.075f, 0.064f, 0.068f), Hoop(V3(0, 1.468f, 0.078f), r, f, 0.066f, 0.058f, 0.062f), Hoop(V3(0, 1.490f, 0.076f), r, f, 0.063f, 0.055f, 0.060f), Hoop(V3(0, 1.492f, 0.076f), r, f, 0.058f, 0.050f, 0.055f), Hoop(V3(0, 1.460f, 0.078f), r, f, 0.050f, 0.044f, 0.048f) }, 36, 5, false, true);
         const auto collar = [&](float up, float outw) { return Hoop(V3(0, 1.452f + up, 0.080f + 0.2f * up), r, V3(0, 0, -1), 0.080f + outw, 0.072f + outw, 0.074f + outw); };
         Tube(On(cloth, kTorso), Finer({ collar(0, 0.002f), collar(0.030f, 0.004f), collar(0.036f, 0.007f), collar(0.030f, 0.011f), collar(ct ? 0.012f : -0.002f, ct ? 0.012f : 0.022f), collar(ct ? 0.010f : -0.004f, ct ? 0.008f : 0.018f) }, 3), 44, 7);
@@ -187,7 +187,7 @@ struct Tailor {
 
     void Carrier(const std::vector<Ring> & on) const {
         // Plates front and back, a wide band round the sides, straps over the shoulders.
-        const Pen shell = On(p.With(kCordura, 0xc4c8d0), kTorso), band = On(p.With(kWebbing, 0xccd0d8), kTorso), sew = On(thread, kTorso);
+        const Pen shell = On(p.With(kCloth, 0x62666e), kTorso), band = On(p.With(kWebbing, 0xffffff), kTorso), sew = On(thread, kTorso);
         std::vector<Ring> vest;
         for (float y = 1.075f; y < 1.365f; y += 0.015f) {
             Ring h = At(on, y);
@@ -347,7 +347,7 @@ struct Tailor {
             std::vector<Step> seam;
             for (size_t i = 5; i + 4 < leg.size(); i++) { const V3 at = OnHoop(leg[i], (s > 0) != (inside > 0) ? 0.0f : 0.5f), out = V3((s > 0) != (inside > 0) ? 1.0f : -1.0f, 0, 0); const Step q = { at + out * (leg[i].fold * 0.25f + 0.0006f), V3(0, 0, 1), out }; seam.push_back(q); }
             On(trousers, part).Strap(seam, 0.0042f, 0.0011f, false);
-            for (int k = -1; k <= 1; k += 2) On(p.With(kPaper, ct ? 0x4a5264 : 0xc89858), part).Stitches(seam, 0.0030f * (float)k, 0.0012f);
+            for (int k = -1; k <= 1; k += 2) On(p.With(kPaper, ct ? 0x8a94aa : 0xc89858), part).Stitches(seam, 0.0030f * (float)k, 0.0012f);
         }
         if (ct) {
             // A pocket on the thigh and a pad on the knee.
@@ -359,7 +359,7 @@ struct Tailor {
             const Ring kr = RingAt(leg, 0.50f);
             std::vector<Loop> pad;
             for (int i = 0; i <= 10; i++) { const float t = (float)i / 10, a = kPi * t; pad.push_back(Pen::At(-0.085f + 0.170f * t, 0.012f + 0.050f * sqrtf(sinf(a) + 0.001f), 0.006f + 0.020f * sinf(a), 0.018f, 0, 0, 0.3f)); }
-            On(p.With(kPolymer, 0xe4e6ea), part).In(Shift(kr.at.x, knee.y + 0.004f, kr.at.z - kr.ahead - 0.002f)).Loft(pad, true, true, 5);
+            On(p.With(kPlastic, 0x4c5058), part).In(Shift(kr.at.x, knee.y + 0.004f, kr.at.z - kr.ahead - 0.002f)).Loft(pad, true, true, 5);
             for (int k = -1; k <= 1; k += 2) { const Ring at = RingAt(leg, 0.50f + 0.055f * (float)k); On(p.With(kWebbing, 0xccced2), part).Strap(Round(at, 0.0050f, 40), 0.0110f, 0.0014f, true); }
         } else {
             // Pockets of a pair of jeans, and the hem turned up.
@@ -386,7 +386,7 @@ struct Tailor {
         const auto slice = [&](float z, float half, float high, float low = 0.018f) { return Hoop(V3(x(z), low + (high - low) * 0.42f, z), r, up, half, (high - low) * 0.58f, (high - low) * 0.42f, 0, 2.6f); };
         Tube(leather, Finer({ slice(ankle.z + 0.064f, 0.018f, 0.055f), slice(ankle.z + 0.058f, 0.032f, 0.078f), slice(ankle.z + 0.030f, 0.0385f, 0.096f), slice(ankle.z - 0.030f, 0.0400f, 0.106f), slice(ankle.z - 0.080f, 0.0440f, 0.088f), slice(ball.z, 0.0485f, 0.072f), slice(ball.z - 0.045f, 0.0470f, 0.064f), slice(toe.z + 0.012f, 0.0360f, 0.054f), slice(toe.z - 0.004f, 0.0180f, 0.044f), slice(toe.z - 0.007f, 0.0060f, 0.034f) }, 4), 36, 0, true, true);
         // The sole, with a heel and a tread.
-        const Pen rubber = On(p.With(kRubber, ct ? 0xb0b0b0 : 0xe8d8c0), part);
+        const Pen rubber = On(p.With(kRubber, ct ? 0xffffff : 0xe8d8c0), part);
         const auto sole = [&](float z, float half) { return Pen::Point{ -z, half, 0.010f }; };
         (void)sole;
         std::vector<Corner> edge;
@@ -408,9 +408,9 @@ struct Tailor {
         }
         std::vector<Step> welt;
         for (int i = 0; i <= n; i++) { const V3 o = outline((float)i / n), mid(x(-0.02f), 0, -0.02f), d = Unit(o - mid); const Step q = { mid + (o - mid) * 0.955f + V3(0, 0.0272f, 0), d, V3(0, 1, 0) }; welt.push_back(q); }
-        On(p.With(kPaper, ct ? 0x505258 : 0xd8b888), part).Stitches(welt, 0, 0.0003f, 0.0042f, 0.0022f);
+        On(p.With(kPaper, ct ? 0x808288 : 0xd8b888), part).Stitches(welt, 0, 0.0003f, 0.0042f, 0.0022f);
         // Laces, crossed over the instep and up the shaft, through their eyes.
-        const Pen lace = On(p.With(kWebbing, ct ? 0xb0b0b4 : 0xffe8c0), part), eye = On(p.With(ct ? kSteel : kBrass), part);
+        const Pen lace = On(p.With(kWebbing, ct ? 0xffffff : 0xffe8c0), part), eye = On(p.With(ct ? kSteel : kBrass), part);
         const int rows = ct ? 9 : 7;
         std::vector<V3> hole[2];
         for (int i = 0; i < rows; i++) {

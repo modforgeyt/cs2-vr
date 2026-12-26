@@ -85,6 +85,32 @@ static void Standing_() {
     }
 }
 
+// A controller that points ahead lies in the fist with its handle leaning up, by 45 to 75 degrees.
+// Then the hand goes on where the forearm ends, and from the waist to the chest the wrist is bent
+// no further than a wrist is.
+static void Wrists() {
+    const Build b = Ordinary();
+    float worst = 0;
+    for (int lean = 45; lean <= 75; lean += 15) for (float up = 1.00f; up < 1.26f; up += 0.05f) for (float ahead = -0.40f; ahead > -0.62f; ahead -= 0.09f) for (float out = 0.08f; out < 0.35f; out += 0.13f) {
+        Body body;
+        Pose p;
+        Input in = Standing();
+        in.hand[1].gun = false;
+        for (int s = 0; s < 2; s++) {
+            in.hand[s].at[0] = s ? out : -out; in.hand[s].at[1] = up; in.hand[s].at[2] = ahead;
+            const float a = (float)lean * 3.14159265f / 360;
+            in.hand[s].turn[0] = sinf(a); in.hand[s].turn[3] = cosf(a);
+        }
+        for (int i = 0; i < 60; i++) body.Solve(b, in, p);
+        for (int s = 0; s < 2; s++) {
+            const float bent = acosf(Clamp(Dot(p.frame[Of(s, kForearm)].turn.y, p.frame[Of(s, kHand)].turn.y), -1.0f, 1.0f)) * 57.29578f;
+            if (bent > worst) worst = bent;
+        }
+    }
+    printf("  wrists bent by %.0f degrees at most\n", worst);
+    CHECK(worst < 72.0f);
+}
+
 static void Low() {
     const Build b = Ordinary();
     Pose p;
@@ -273,6 +299,7 @@ static void OurOwn() {
 
 static void RunTests() {
     Standing_();
+    Wrists();
     Low();
     Walking();
     TurningOnTheSpot();

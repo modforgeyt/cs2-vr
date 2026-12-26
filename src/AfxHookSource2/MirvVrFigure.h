@@ -326,6 +326,12 @@ public:
             pole = Unit(pole, Vec(0, -1, 0)) + little * (0.45f * handHere[s]);
             const V3 to = wrist - shoulder;
             const float reach = Long(to);
+            // And it goes to where the wrist is bent less: nobody holds a hand up with it cocked
+            // as far as it goes, they lift the elbow.
+            {
+                const V3 way1 = Unit(to, chest.Do(Vec(0, -1, 0))), behind = to - hand.y * fore;
+                pole = pole + (behind - way1 * Dot(behind, way1)) * (1.1f / fore * handHere[s]);
+            }
             // Longer arms than the figure's stretch it, for the hand has to be where it is.
             const float stretch = Clamp(reach / (0.985f * whole2), 1.0f, 1.6f);
             const float la = upper * stretch, lb = fore * stretch;

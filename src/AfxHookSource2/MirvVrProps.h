@@ -49,6 +49,10 @@ struct Eye {
 // Empty for our own models only.
 void UseGame(const std::string & folder);
 
+// Has Windows compile the shaders on a thread of its own. That takes a third of a second, which
+// the first frame with a belt would otherwise stand still for.
+void Prepare();
+
 // On the render thread, over what is already in `target`. Leaves the game's own drawing state
 // exactly as it was. False if it could not; it says why once and does not try again.
 bool Draw(ID3D11DeviceContext * context, ID3D11Texture2D * target, DXGI_FORMAT format, const Eye & eye, const Scene & scene);

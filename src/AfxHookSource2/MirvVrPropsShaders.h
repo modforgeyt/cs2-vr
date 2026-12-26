@@ -120,7 +120,7 @@ float4 Shade(Mid i, float3 albedo, float3 bump, float rough, float metal, float 
     float nl = saturate(dot(n, l)), nh = saturate(dot(n, h)), vh = saturate(dot(v, h));
     float a = max(0.03, rough * rough), a2 = a * a, d = nh * nh * (a2 - 1.0) + 1.0;
     float k = (rough + 1.0) * (rough + 1.0) * 0.125;
-    float3 fresnel = f0 + (1.0 - f0) * pow(1.0 - vh, 5.0);
+    float3 fresnel = f0 + (1.0 - f0) * pow(saturate(1.0 - vh), 5.0);
     float3 spark = fresnel * min(8.0, a2 / (3.14159 * d * d) * 0.25 / ((nl * (1.0 - k) + k) * (nv * (1.0 - k) + k)));
     float away2 = saturate(1.0 - 0.7 * inside);
     float3 mean = around.SampleLevel(edge, float2(0.5, 0.5), 5.0).rgb;

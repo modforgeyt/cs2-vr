@@ -18,6 +18,7 @@ void LoadSettingsOnce() {
     if (g_SettingsLoaded) return;
     g_SettingsLoaded = true;
     MirvVrText::Prepare();
+    MirvVrProps::Prepare();
 
     wchar_t path[MAX_PATH * 2];
     FILE * f = nullptr;

@@ -304,36 +304,61 @@ bool Fail(const char * what, HRESULT hr) {
     return false;
 }
 
-bool Make(ID3D11Device * device) {
-    if (g.device == device && g.state) return true;
-    if (g.failed) return false;
-    Release();
-    g.device = device;
-    device->AddRef();
+enum Shader { kVs, kVsShadow, kPsOwn, kPsGame, kVsPicture, kPsJoin, kPsAround, kShaderCount };
 
+struct Codes {
+    std::mutex mutex;
+    bool done = false;
+    HRESULT hr = S_OK;
+    const char * what = "the shaders";
+    ID3DBlob * code[kShaderCount] = {};
+};
+// Never destroyed, like the shop.
+Codes & TheCodes() { static Codes * codes = new Codes(); return *codes; }
+
+void CompileAll(Codes & codes) {             // with the mutex held
+    if (codes.done) return;
+    codes.done = true;
     // From Windows itself and nowhere else.
     HMODULE compiler = LoadLibraryExW(L"d3dcompiler_47.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
     Compile_t compile = compiler ? (Compile_t)GetProcAddress(compiler, "D3DCompile") : nullptr;
-    if (!compile) return Fail("no d3dcompiler_47.dll", HRESULT_FROM_WIN32(GetLastError()));
+    if (!compile) { codes.hr = HRESULT_FROM_WIN32(GetLastError()); if (SUCCEEDED(codes.hr)) codes.hr = E_FAIL; codes.what = "no d3dcompiler_47.dll"; return; }
+    static const struct { const char * text, * entry, * kind; } all[kShaderCount] = {
+        { kModelShader, "vs", "vs_5_0" }, { kModelShader, "vsShadow", "vs_5_0" }, { kModelShader, "psOwn", "ps_5_0" },
+        { kModelShader, "psGame", "ps_5_0" }, { kPictureShader, "vs", "vs_5_0" }, { kPictureShader, "psJoin", "ps_5_0" },
+        { kPictureShader, "psAround", "ps_5_0" },
+    };
+    for (int i = 0; i < kShaderCount && SUCCEEDED(codes.hr); i++) {
+        ID3DBlob * errors = nullptr;
+        codes.hr = compile(all[i].text, strlen(all[i].text), "props", nullptr, nullptr, all[i].entry, all[i].kind, 0, 0, &codes.code[i], &errors);
+        if (FAILED(codes.hr) && errors) advancedfx::Warning("AFXVR: %s\n", (const char *)errors->GetBufferPointer());
+        Drop(errors);
+    }
+}
+
+// False without g.failed while the shaders are still being compiled.
+bool Make(ID3D11Device * device) {
+    if (g.device == device && g.state) return true;
+    if (g.failed) return false;
+    Codes & codes = TheCodes();
+    std::unique_lock<std::mutex> ready(codes.mutex, std::try_to_lock);
+    if (!ready.owns_lock()) return false;
+    CompileAll(codes);
+    Release();
+    g.device = device;
+    device->AddRef();
+    if (FAILED(codes.hr)) return Fail(codes.what, codes.hr);
 
     HRESULT hr = S_OK;
-    ID3DBlob * layoutCode = nullptr;
-    const auto build = [&](const char * text, size_t size, const char * entry, const char * kind, ID3D11VertexShader ** vs, ID3D11PixelShader ** ps) {
-        if (FAILED(hr)) return;
-        ID3DBlob * code = nullptr, * errors = nullptr;
-        hr = compile(text, size, "props", nullptr, nullptr, entry, kind, 0, 0, &code, &errors);
-        if (FAILED(hr) && errors) advancedfx::Warning("AFXVR: %s\n", (const char *)errors->GetBufferPointer());
-        if (SUCCEEDED(hr)) hr = vs ? device->CreateVertexShader(code->GetBufferPointer(), code->GetBufferSize(), nullptr, vs) : device->CreatePixelShader(code->GetBufferPointer(), code->GetBufferSize(), nullptr, ps);
-        Drop(errors);
-        if (vs == &g.vs) layoutCode = code; else Drop(code);
-    };
-    build(kModelShader, sizeof(kModelShader) - 1, "vs", "vs_5_0", &g.vs, nullptr);
-    build(kModelShader, sizeof(kModelShader) - 1, "vsShadow", "vs_5_0", &g.vsShadow, nullptr);
-    build(kModelShader, sizeof(kModelShader) - 1, "psOwn", "ps_5_0", nullptr, &g.psOwn);
-    build(kModelShader, sizeof(kModelShader) - 1, "psGame", "ps_5_0", nullptr, &g.psGame);
-    build(kPictureShader, sizeof(kPictureShader) - 1, "vs", "vs_5_0", &g.vsPicture, nullptr);
-    build(kPictureShader, sizeof(kPictureShader) - 1, "psJoin", "ps_5_0", nullptr, &g.psJoin);
-    build(kPictureShader, sizeof(kPictureShader) - 1, "psAround", "ps_5_0", nullptr, &g.psAround);
+    const auto vertex = [&](Shader i, ID3D11VertexShader ** out) { if (SUCCEEDED(hr)) hr = device->CreateVertexShader(codes.code[i]->GetBufferPointer(), codes.code[i]->GetBufferSize(), nullptr, out); };
+    const auto pixel = [&](Shader i, ID3D11PixelShader ** out) { if (SUCCEEDED(hr)) hr = device->CreatePixelShader(codes.code[i]->GetBufferPointer(), codes.code[i]->GetBufferSize(), nullptr, out); };
+    vertex(kVs, &g.vs);
+    vertex(kVsShadow, &g.vsShadow);
+    vertex(kVsPicture, &g.vsPicture);
+    pixel(kPsOwn, &g.psOwn);
+    pixel(kPsGame, &g.psGame);
+    pixel(kPsJoin, &g.psJoin);
+    pixel(kPsAround, &g.psAround);
     if (SUCCEEDED(hr)) {
         const D3D11_INPUT_ELEMENT_DESC elements[6] = {
             { "POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, 0, D3D11_INPUT_PER_VERTEX_DATA, 0 },
@@ -344,9 +369,8 @@ bool Make(ID3D11Device * device) {
             { "COLOR", 1, DXGI_FORMAT_R8G8B8A8_UNORM, 0, 52, D3D11_INPUT_PER_VERTEX_DATA, 0 },
         };
         static_assert(56 == sizeof(Vertex), "the vertex and its layout");
-        hr = device->CreateInputLayout(elements, 6, layoutCode->GetBufferPointer(), layoutCode->GetBufferSize(), &g.layout);
+        hr = device->CreateInputLayout(elements, 6, codes.code[kVs]->GetBufferPointer(), codes.code[kVs]->GetBufferSize(), &g.layout);
     }
-    Drop(layoutCode);
     if (FAILED(hr)) return Fail("the shaders", hr);
 
     D3D11_BUFFER_DESC buffer = {};
@@ -859,6 +883,17 @@ bool Settled() {
     Shop & shop = TheShop();
     std::lock_guard<std::mutex> lock(shop.mutex);
     return !shop.busy && shop.wanted.empty() && shop.done.empty() && !shop.paintsAsked && !shop.folderChanged && !shop.paints && !g.uploading;
+}
+
+void Prepare() {
+    static bool once = false;
+    if (once) return;
+    once = true;
+    std::thread([] {
+        Codes & codes = TheCodes();
+        std::lock_guard<std::mutex> lock(codes.mutex);
+        CompileAll(codes);
+    }).detach();
 }
 
 bool Draw(ID3D11DeviceContext * context, ID3D11Texture2D * target, DXGI_FORMAT format, const Eye & eye, const Scene & scene) {

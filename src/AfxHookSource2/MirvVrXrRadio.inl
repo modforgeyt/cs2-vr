@@ -83,11 +83,10 @@ void DrawRadio(const XrPosef & head) {
     XrVector3f at = {};
     std::string says;
     if (g_Radio.held) {
-        // In the fist, its antenna past the thumb and its front to where the palm looks.
-        const XrQuaternionf inHand = { -0.5f, -0.5f, 0.5f, 0.5f };
-        const XrQuaternionf q = QuatMul(g_HandPose[0].orientation, inHand);
-        const XrVector3f up = Turned(q, 0.0f, 0.022f, 0.0f);
-        at = { g_HandPose[0].position.x + up.x, g_HandPose[0].position.y + up.y, g_HandPose[0].position.z + up.z };
+        // Its back in the palm, the thumb on the talk button and its front to where the palm looks.
+        XrQuaternionf q = g_HandPose[0].orientation;
+        at = g_HandPose[0].position;
+        InLeftHand(at, q);
         AddItem(MirvVrGear::kRadio, at, q, 1.0f);
         if (MirvVrProps::Item * item = AddItem(MirvVrGear::kRadioLight, at, q, 1.0f)) {
             RadioColour(item->tint);

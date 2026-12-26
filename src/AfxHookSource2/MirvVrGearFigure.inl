@@ -265,8 +265,9 @@ struct Tailor {
             ring(elbow - u * 0.035f, u, 0.055f, 0.011f), ring(elbow, bend, 0.056f, 0.012f), ring(elbow + l * 0.040f, l, 0.055f, 0.011f), ring(elbow + l * 0.110f, l, 0.050f, 0.006f), ring(elbow + l * 0.180f, l, 0.043f, 0.004f),
             ring(wrist - l * 0.052f, l, 0.0385f, 0.004f), ring(wrist - l * 0.030f, l, 0.0370f, 0.0015f) }, 7);
         Tube(On(cloth, part), sleeve, 44, 20 + s);
-        // The cuff, with the hem turned in, and its tab.
-        std::vector<Ring> cuff = { ring(wrist - l * 0.066f, l, 0.0385f, 0), ring(wrist - l * 0.064f, l, 0.0410f, 0), ring(wrist - l * 0.022f, l, 0.0385f, 0), ring(wrist - l * 0.020f, l, 0.0370f, 0), ring(wrist - l * 0.022f, l, 0.0345f, 0), ring(wrist - l * 0.045f, l, 0.0335f, 0) };
+        // The cuff, with the hem turned in, and its tab. It has a ring where each row of stitches
+        // is, so that a bent wrist takes both the same way.
+        std::vector<Ring> cuff = { ring(wrist - l * 0.066f, l, 0.0385f, 0), ring(wrist - l * 0.064f, l, 0.0410f, 0), ring(wrist - l * 0.060f, l, 0.04076f, 0), ring(wrist - l * 0.050f, l, 0.04017f, 0), ring(wrist - l * 0.040f, l, 0.03957f, 0), ring(wrist - l * 0.032f, l, 0.03910f, 0), ring(wrist - l * 0.026f, l, 0.03874f, 0), ring(wrist - l * 0.022f, l, 0.0385f, 0), ring(wrist - l * 0.020f, l, 0.0370f, 0), ring(wrist - l * 0.022f, l, 0.0345f, 0), ring(wrist - l * 0.045f, l, 0.0335f, 0) };
         Tube(On(cloth, part), cuff, 40, 0);
         for (int k = 0; k < 2; k++) On(thread, part).Stitches(Closed(Round(ring(wrist - l * (k ? 0.026f : 0.060f), l, k ? 0.0389f : 0.0409f, 0), 0.0002f, 40)), 0, 0);
         Hand(s, part);
@@ -284,36 +285,53 @@ struct Tailor {
         Tube(skin, Finer({ Hoop(at(-0.050f, 0.000f, 0), thumb, n, 0.0300f, 0.0235f, 0.0235f, 0), Hoop(at(-0.024f, 0.000f, 0), thumb, n, 0.0300f, 0.0220f, 0.0220f, 0), Hoop(at(0.000f, 0.001f, 0), thumb, n, 0.0310f, 0.0195f, 0.0205f, 0, 2.2f),
             Hoop(at(0.025f, 0.003f, 0), thumb, n, 0.0395f, 0.0165f, 0.0220f, 0, 2.5f), Hoop(at(0.050f, 0.001f, 0.001f), thumb, n, 0.0430f, 0.0145f, 0.0195f, 0, 2.7f), Hoop(at(0.074f, -0.002f, 0.001f), thumb, n, 0.0430f, 0.0135f, 0.0165f, 0, 2.8f),
             Hoop(at(0.092f, -0.003f, -0.001f), thumb, n, 0.0400f, 0.0105f, 0.0140f, 0, 2.6f), Hoop(at(0.100f, -0.003f, -0.003f), thumb, n, 0.0340f, 0.0050f, 0.0085f, 0, 2.4f) }, 4), 32, 0, false, true);
-        const float thick[5][4] = { { 0.0165f, 0.0135f, 0.0120f, 0.0100f }, { 0.0113f, 0.0108f, 0.0098f, 0.0085f }, { 0.0118f, 0.0112f, 0.0101f, 0.0088f }, { 0.0112f, 0.0106f, 0.0096f, 0.0083f }, { 0.0100f, 0.0095f, 0.0086f, 0.0074f } };
+        const float thick[5][4] = { { 0.0165f, 0.0130f, 0.0116f, 0.0104f }, { 0.0113f, 0.0106f, 0.0094f, 0.0083f }, { 0.0118f, 0.0110f, 0.0098f, 0.0086f }, { 0.0112f, 0.0104f, 0.0092f, 0.0081f }, { 0.0100f, 0.0093f, 0.0082f, 0.0072f } };
         const Pen bare = p.With(kSkin, 0xffffff);
         for (int f = 0; f < 5; f++) {
             const V3 a = J(Fig::Finger(s, f, 0)), c = J(Fig::Finger(s, f, 1)), d = J(Fig::Finger(s, f, 2)), e = From(b.tip[s][f]);
             const V3 pts[4] = { a, c, d, e };
-            const V3 way = Unit(e - a), fr = Unit(n - way * Dot(n, way)), si = Unit(Cross(way, fr));
+            // A thumb looks to the side with its nail.
+            const V3 way = Unit(e - a), top = 0 == f ? n * 0.45f + thumb * 0.90f : n, fr = Unit(top - way * Dot(top, way)), si = Unit(Cross(way, fr));
             const V3 root = 0 == f ? a - Unit(c - a) * 0.012f : a - Unit(c - a) * 0.016f;
             std::vector<Ring> line = { Hoop(root, si, fr, thick[f][0] * 0.98f, thick[f][0] * 0.85f, thick[f][0]) };
             for (int j = 0; j < 3; j++) {
                 const V3 to = Unit(pts[j + 1] - pts[j]);
+                const float mid = j < 2 ? thick[f][j + 1] : 0.5f * (thick[f][2] + thick[f][3]);
                 line.push_back(Hoop(pts[j] + to * 0.004f, si, fr, thick[f][j] * 1.03f, thick[f][j] * 0.98f, thick[f][j]));
-                line.push_back(Hoop(Mix(pts[j], pts[j + 1], 0.5f), si, fr, thick[f][j + 1] * 1.01f, thick[f][j + 1] * 0.92f, thick[f][j + 1] * 1.04f));
+                line.push_back(Hoop(Mix(pts[j], pts[j + 1], 0.5f), si, fr, mid * 1.01f, mid * 0.92f, mid * 1.04f));
             }
             const V3 to = Unit(e - d);
-            line.push_back(Hoop(e - to * 0.007f, si, fr, thick[f][3], thick[f][3] * 0.88f, thick[f][3]));
-            line.push_back(Hoop(e - to * 0.002f, si, fr, thick[f][3] * 0.72f, thick[f][3] * 0.62f, thick[f][3] * 0.70f));
-            line.push_back(Hoop(e, si, fr, 0.0012f, 0.0010f, 0.0012f));
+            // The end is round, and a little flat under the nail.
+            const float end = thick[f][3];
+            for (int k = 0; k <= 4; k++) { const float x = 0.98f * (float)k / 4, r = end * sqrtf(1 - x * x); line.push_back(Hoop(e - to * (end * (1 - x)), si, fr, r, r * 0.88f, r)); }
             std::vector<Ring> all = Finer(line, 3);
             const int mine = (s ? kFingersR : kFingersL) + f;
-            if (ct) { Tube(On(glove, mine), all, 16, 0); }
+            if (ct) { Tube(On(glove, mine), all, 18, 0, false, true); }
             else {
                 // Cut off past the first joint: the leather ends, and the finger goes on.
                 std::vector<Ring> cover, own;
-                for (size_t i = 0; i < all.size(); i++) { if (i <= all.size() * 45 / 100) { Ring r = all[i]; r.half += 0.0012f; r.ahead += 0.0012f; r.behind += 0.0012f; cover.push_back(r); } if (i + 3 >= all.size() * 40 / 100) own.push_back(all[i]); }
+                for (size_t i = 0; i < all.size(); i++) { if (i <= all.size() * 33 / 100) { Ring r = all[i]; r.half += 0.0012f; r.ahead += 0.0012f; r.behind += 0.0012f; cover.push_back(r); } if (i + 3 >= all.size() * 30 / 100) own.push_back(all[i]); }
                 Ring hem = cover.back(); hem.half -= 0.0018f; hem.ahead -= 0.0018f; hem.behind -= 0.0018f; cover.push_back(hem);
-                Tube(On(glove, mine), cover, 16, 0);
-                Tube(On(bare, mine), own, 16, 0);
-                // The nail.
-                Place o; o.at = e - to * 0.0085f + fr * (thick[f][3] * 0.86f); o.up = fr; o.back = to * -1.0f; o.right = Cross(o.up, o.back);
-                On(p.With(kSkin, 0xffe4dc), mine).In(o).Box(0, 0, 0, thick[f][3] * 0.62f, 0.0008f, 0.0058f, 0.0007f);
+                Tube(On(glove, mine), cover, 18, 0);
+                Tube(On(bare, mine), own, 18, 0, false, true);
+                // The nail lies round the end of the finger, its root and its corners in the skin.
+                const float r = end, from = r * 1.55f + 0.004f, till = r * 0.16f, turn = 0 == f ? 0.95f : 0.90f;
+                std::vector<Corner> nail;
+                const int over = 9, down = 9;
+                for (int i = 0; i < down; i++) for (int k = 0; k < over; k++) {
+                    const float u = 2 * (float)k / (float)(over - 1) - 1, v = 2 * (float)i / (float)(down - 1) - 1;
+                    // From a square to one with round corners.
+                    const float in = sqrtf(1 - 0.36f * v * v), rim = std::max(fabsf(u), fabsf(v));
+                    const float back = 0.5f * (from + till) - 0.5f * (from - till) * v * sqrtf(1 - 0.22f * u * u), angle = turn * u * in;
+                    const float left2 = std::max(0.0f, 1 - back / r), round = back < r ? sqrtf(std::max(0.05f, 1 - left2 * left2)) : 1.0f;
+                    const float raise = rim > 0.99f ? -0.0005f : 0.0004f;
+                    Corner c;
+                    c.at = e - to * back + (si * (sinf(angle) * r * round) + fr * (cosf(angle) * r * 0.88f * std::max(round, 0.80f))) + (si * sinf(angle) + fr * cosf(angle)) * raise;
+                    c.uv = V2(u * 0.004f, v * 0.005f);
+                    c.wear = 0;
+                    nail.push_back(c);
+                }
+                On(p.With(kPlastic, 0xe0a898), mine).Sheet(nail, over, false);
             }
         }
         // The back of the glove: hard knuckles for a CT, seams for a T, and a strap at the wrist.

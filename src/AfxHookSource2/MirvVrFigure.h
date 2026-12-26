@@ -12,56 +12,9 @@
 // Metres, in the room: x right, y up, and somebody whose yaw is 0 looks along -z. No Windows
 // and no Direct3D, so that it can be tested.
 
-#include <math.h>
-#include <stdint.h>
-#include <string.h>
+#include "MirvVrGrip.h"
 
 namespace MirvVrFigure {
-
-struct V3 { float x, y, z; };
-inline V3 Vec(float x, float y, float z) { V3 v = { x, y, z }; return v; }
-inline V3 Vec(const float p[3]) { return Vec(p[0], p[1], p[2]); }
-inline V3 operator+(const V3 & a, const V3 & b) { return Vec(a.x + b.x, a.y + b.y, a.z + b.z); }
-inline V3 operator-(const V3 & a, const V3 & b) { return Vec(a.x - b.x, a.y - b.y, a.z - b.z); }
-inline V3 operator*(const V3 & a, float s) { return Vec(a.x * s, a.y * s, a.z * s); }
-inline float Dot(const V3 & a, const V3 & b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
-inline V3 Cross(const V3 & a, const V3 & b) { return Vec(a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x); }
-inline float Long(const V3 & a) { return sqrtf(Dot(a, a)); }
-inline V3 Unit(const V3 & a, const V3 & otherwise) { const float n = Long(a); return n > 1e-6f ? a * (1.0f / n) : otherwise; }
-inline V3 Mix(const V3 & a, const V3 & b, float t) { return a + (b - a) * t; }
-inline float Clamp(float v, float lo, float hi) { return v < lo ? lo : v > hi ? hi : v; }
-inline float Smooth(float v) { v = Clamp(v, 0.0f, 1.0f); return v * v * (3.0f - 2.0f * v); }
-inline bool Sane(const V3 & a) { return a.x > -1e4f && a.x < 1e4f && a.y > -1e4f && a.y < 1e4f && a.z > -1e4f && a.z < 1e4f; }
-
-// Which way something lies: three directions at right angles, each as long as one.
-struct Turn3 {
-    V3 x, y, z;
-    V3 Do(const V3 & p) const { return x * p.x + y * p.y + z * p.z; }
-    V3 Undo(const V3 & p) const { return Vec(Dot(x, p), Dot(y, p), Dot(z, p)); }
-    Turn3 Do(const Turn3 & t) const { Turn3 o = { Do(t.x), Do(t.y), Do(t.z) }; return o; }
-    Turn3 Undo(const Turn3 & t) const { Turn3 o = { Undo(t.x), Undo(t.y), Undo(t.z) }; return o; }
-};
-inline Turn3 Straight() { Turn3 t = { { 1, 0, 0 }, { 0, 1, 0 }, { 0, 0, 1 } }; return t; }
-// Along y, with z as near to `towards` as that allows.
-inline Turn3 Along(const V3 & y, const V3 & towards) {
-    Turn3 t;
-    t.y = Unit(y, Vec(0, 1, 0));
-    V3 z = towards - t.y * Dot(towards, t.y);
-    if (Long(z) < 1e-4f) { const V3 other = fabsf(t.y.z) < 0.9f ? Vec(0, 0, 1) : Vec(1, 0, 0); z = other - t.y * Dot(other, t.y); }
-    t.z = Unit(z, Vec(0, 0, 1));
-    t.x = Cross(t.y, t.z);
-    return t;
-}
-inline Turn3 AboutX(float a) { Turn3 t = { { 1, 0, 0 }, { 0, cosf(a), sinf(a) }, { 0, -sinf(a), cosf(a) } }; return t; }
-inline Turn3 AboutY(float a) { Turn3 t = { { cosf(a), 0, -sinf(a) }, { 0, 1, 0 }, { sinf(a), 0, cosf(a) } }; return t; }
-inline Turn3 AboutZ(float a) { Turn3 t = { { cosf(a), sinf(a), 0 }, { -sinf(a), cosf(a), 0 }, { 0, 0, 1 } }; return t; }
-inline Turn3 FromQuat(const float q[4]) {
-    const float x = q[0], y = q[1], z = q[2], w = q[3];
-    Turn3 t = { { 1 - 2 * (y * y + z * z), 2 * (x * y + z * w), 2 * (x * z - y * w) },
-                { 2 * (x * y - z * w), 1 - 2 * (x * x + z * z), 2 * (y * z + x * w) },
-                { 2 * (x * z + y * w), 2 * (y * z - x * w), 1 - 2 * (x * x + y * y) } };
-    return t;
-}
 
 // ---------------------------------------------------------------------------------
 // The bones
@@ -138,6 +91,116 @@ inline void Rest(const Build & b, Frame out[kBones]) {
 }
 
 // ---------------------------------------------------------------------------------
+// Closing a hand
+// ---------------------------------------------------------------------------------
+
+inline bool HoldsGun(int what) { return kHeldRifle == what || kHeldPistol == what; }
+
+// How thick the fingers are, at each of their three parts.
+inline float Thick(int finger, int part) {
+    static const float thick[5][3] = { { 0.0140f, 0.0122f, 0.0105f }, { 0.0108f, 0.0099f, 0.0085f }, { 0.0111f, 0.0102f, 0.0088f }, { 0.0106f, 0.0097f, 0.0083f }, { 0.0094f, 0.0086f, 0.0074f } };
+    return thick[finger][part];
+}
+
+// Where the fifteen bones of the fingers are in the hand, from the wrist and by the hand's own
+// turn. Each finger bends until it touches: a part that does stops, with all before it, and what
+// is after it bends on.
+inline void CloseHand(const Build & b, const Frame * rest, int s, int what, const V3 & half, float bow, float squeeze, float trigger, Frame out[15]) {
+    const Frame & hand = rest[Of(s, kHand)];
+    const float palm = Long(b.joint[Finger(s, 2, 0)] - b.joint[Of(s, kHand)]), size = palm / kPalmLong, side = s ? -1.0f : 1.0f;
+    const Grip g = GripOf(what, half, bow, squeeze, trigger);
+    // From the hand to the hold, which is where the grips are described.
+    const auto toHold = [&](const V3 & p) { return Vec(p.x * side, p.y - 0.80f * palm, p.z + 0.30f * palm); };
+    // How far a part of a finger is from what is nearest to it: less than nothing, and it is in it.
+    const auto gap = [&](const V3 & from, const V3 & to, float thick) {
+        float least = 1.0f;
+        for (int k = 1; k <= 4; k++) {
+            const V3 p = toHold(Mix(from, to, 0.25f * (float)k - (4 == k ? 0.08f : 0.0f)));
+            for (int i = 0; i < g.solids; i++) { const float d = Outside(g.solid[i], p) - thick; if (d < least) least = d; }
+        }
+        return least;
+    };
+    const int steps = 30;
+    for (int finger = 0; finger < 5; finger++) {
+        V3 step[3];
+        Turn3 next[3];
+        for (int j = 0; j < 3; j++) {
+            const Frame & now = rest[Finger(s, finger, j)];
+            step[j] = now.turn.Undo((j < 2 ? b.joint[Finger(s, finger, j + 1)] : b.tip[s][finger]) - now.at);
+            next[j] = j < 2 ? now.turn.Undo(rest[Finger(s, finger, j + 1)].turn) : Straight();
+        }
+        const V3 root = hand.turn.Undo(b.joint[Finger(s, finger, 0)] - hand.at);
+        const Turn3 first = hand.turn.Undo(rest[Finger(s, finger, 0)].turn);
+        const int four = finger - 1;
+        const auto place = [&](const float bend[3], Frame q[3], V3 end[3]) {
+            V3 at = root;
+            Turn3 turn = first;
+            if (1 == finger && g.pulls) {
+                // Straight at the trigger, as seen on the back of the hand.
+                const V3 way = g.trigger - toHold(root);
+                const V3 flat = Unit(Vec(way.x * side, way.y > 0.02f ? way.y : 0.02f, 0), Vec(0, 1, 0));
+                turn = Along(Vec(Clamp(flat.x, -0.35f, 0.50f), flat.y, 0), Vec(0, 0, 1));
+            } else if (finger) turn = AboutZ((s ? 1.0f : -1.0f) * g.splay[four]).Do(turn);
+            for (int j = 0; j < 3; j++) {
+                if (1 == finger && g.pulls) turn = turn.Do(AboutX(-bend[j]));
+                else if (finger) turn = turn.Do(AboutX(-(g.open[four][j] + (g.shut[four][j] - g.open[four][j]) * bend[j])));
+                else {
+                    const V3 way = Mix(g.thumb[0][j], g.thumb[1][j], bend[j]);
+                    turn = Along(Vec(way.x * side, way.y, way.z), Vec(g.nail.x * side, g.nail.y, g.nail.z));
+                }
+                q[j].at = at;
+                q[j].turn = turn;
+                at = at + turn.Do(step[j]);
+                end[j] = at;
+                turn = turn.Do(next[j]);
+            }
+        };
+        float bend[3] = { 1, 1, 1 };
+        Frame q[3];
+        V3 end[3];
+        if (1 == finger && g.pulls) {
+            // Bent so that its end comes to the trigger, whatever the hand.
+            float best = 1e9f, found[3] = { 0.3f, 0.5f, 0.3f };
+            for (int i = 0; i <= 14; i++) for (int k = 0; k <= 16; k++) {
+                bend[0] = 0.08f * (float)i - 0.10f; bend[1] = 0.10f + 0.08f * (float)k; bend[2] = 0.55f * bend[1];
+                place(bend, q, end);
+                // A little rather a finger that is bent in the middle than one bent at its root.
+                const float miss = Long(toHold(end[2]) - g.trigger) + 0.002f * fabsf(bend[0]);
+                if (miss < best) { best = miss; found[0] = bend[0]; found[1] = bend[1]; found[2] = bend[2]; }
+            }
+            for (int j = 0; j < 3; j++) bend[j] = found[j];
+        } else if (finger ? g.feels[four] : g.thumbFeels) {
+            bend[0] = bend[1] = bend[2] = 0;
+            bool still[3] = { false, false, false };
+            // What already touches with the hand open may stay as deep, but goes hardly deeper: only
+            // the part next to the hand, which is soft, gives a little.
+            const float give = finger ? 0.0045f : 0.0030f;
+            float most[3];
+            place(bend, q, end);
+            for (int j = 0; j < 3; j++) { const float d = gap(q[j].at, end[j], Thick(finger, j) * size) - (j ? 0.0004f : give); most[j] = d < -0.0008f ? d : -0.0008f; }
+            for (int n = 1; n <= steps && !(still[0] && still[1] && still[2]); n++) {
+                for (int j = 0; j < 3; j++) {
+                    if (still[j]) continue;
+                    const float was = bend[j];
+                    bend[j] += 1.0f / (float)steps;
+                    place(bend, q, end);
+                    for (int k = j; k < 3; k++) {
+                        const float d = gap(q[k].at, end[k], Thick(finger, k) * size);
+                        if (d >= most[k]) { const float now = d - (k ? 0.0004f : give); if (now > most[k]) most[k] = now < -0.0008f ? now : -0.0008f; continue; }
+                        // This far and no further, and what is nearer to the hand stays too.
+                        bend[j] = was;
+                        for (int i = 0; i <= j; i++) still[i] = true;
+                        break;
+                    }
+                }
+            }
+        }
+        place(bend, q, end);
+        for (int j = 0; j < 3; j++) out[3 * finger + j] = q[j];
+    }
+}
+
+// ---------------------------------------------------------------------------------
 // What is known of the player
 // ---------------------------------------------------------------------------------
 
@@ -145,7 +208,9 @@ struct Hand {
     bool valid = false;
     float at[3] = {};            // the middle of the closed hand, as OpenXR's grip has it
     float turn[4] = { 0, 0, 0, 1 };
-    bool gun = false;            // it holds one, which points along `turn`'s -z with its grip down
+    int holds = kEmptyHand;      // what is in it: see MirvVrGrip.h
+    V3 half = { 0, 0, 0 };       // half the size of that, where it differs
+    float bow = 0.0f;
     float squeeze = 0.0f;        // 0 to 1, how far the three lower fingers are closed
     float trigger = 0.0f;        // and the first one
 };
@@ -194,6 +259,10 @@ public:
     float air = 0;                       // 0 on the ground to 1
     float handHere[2] = {};              // how much each arm follows its controller
     V3 handWas[2] = {};
+    Turn3 shape[2][15];                  // how the fingers are bent, in the hand
+    bool shaped[2] = {};
+    Frame closed[2][15];                 // how they would be if nothing had to move
+    float closedFor[2][8] = {};
     unsigned steps = 0;                  // taken so far, for the tests
 
     void Stop() { *this = Body(); }
@@ -290,11 +359,13 @@ public:
             if (here) {
                 const Turn3 g = FromQuat(h.turn);
                 V3 fingers, thumb;
-                if (h.gun) { thumb = Unit(g.y * 0.97f + g.z * -0.24f, g.y); fingers = Unit(g.z * -0.97f + g.y * -0.24f, g.z * -1.0f); }
+                if (HoldsGun(h.holds)) { thumb = Unit(g.y * 0.97f + g.z * -0.24f, g.y); fingers = Unit(g.z * -0.97f + g.y * -0.24f, g.z * -1.0f); }
                 else { fingers = g.y * -1.0f; thumb = g.z * -1.0f; }
                 const V3 outside = BackOfHand(s, fingers, thumb);
                 hand = Along(fingers, outside);
                 wrist = at - fingers * (palm * 0.80f) + outside * (palm * 0.30f);
+                const V3 shift = GripOf(h.holds, h.half, h.bow, h.squeeze, h.trigger).shift;
+                wrist = wrist + thumb * shift.x + fingers * shift.y + outside * shift.z;
                 handWas[s] = facing.Undo(wrist - neck);
             } else {
                 hand = hangs;
@@ -359,7 +430,7 @@ public:
                     put(Of(s, k ? kForearmB : kForearmA), elbow, low.Do(AboutY(wrung * share)));
                 }
             }
-            Fingers(b, rest, s, h, here, f);
+            Fingers(b, rest, s, h, here, dt, f);
         }
 
         // --- the legs ---
@@ -410,26 +481,28 @@ private:
         return 1.0f;
     }
 
-    static void Fingers(const Build & b, const Frame * rest, int s, const Hand & h, bool here, Frame * f) {
-        const Frame & hand = f[Of(s, kHand)], & was = rest[Of(s, kHand)];
-        const float close = here ? (h.gun ? 1.0f : 0.30f + 0.70f * Clamp(h.squeeze, 0.0f, 1.0f)) : 0.25f;
-        const float point = here ? (h.gun ? 0.26f + 0.22f * Clamp(h.trigger, 0.0f, 1.0f) : 0.28f + 0.72f * Clamp(h.trigger > h.squeeze * 0.8f ? h.trigger : h.squeeze * 0.8f, 0.0f, 1.0f)) : 0.2f;
-        // How far each joint bends when the hand is shut, in radians.
-        const float shut[5][3] = { { 0.20f, 0.45f, 0.55f }, { 1.05f, 1.35f, 0.80f }, { 1.20f, 1.45f, 0.85f }, { 1.25f, 1.45f, 0.85f }, { 1.30f, 1.40f, 0.80f } };
+    // The fingers close round what is held, and go from one hold to the next without a jump.
+    void Fingers(const Build & b, const Frame * rest, int s, const Hand & h, bool here, float dt, Frame * f) {
+        // Worked out only when something about it is new.
+        const float key[8] = { (float)(here ? h.holds : (int)kEmptyHand), h.half.x, h.half.y, h.half.z, h.bow, here ? floorf(Clamp(h.squeeze == h.squeeze ? h.squeeze : 0.0f, 0, 1) * 50.0f + 0.5f) / 50.0f : 0.0f,
+            here ? floorf(Clamp(h.trigger == h.trigger ? h.trigger : 0.0f, 0, 1) * 50.0f + 0.5f) / 50.0f : 0.0f, Long(b.tip[s][2] - b.joint[Of(s, kHand)]) };
+        Frame * now = closed[s];
+        if (!shaped[s] || 0 != memcmp(key, closedFor[s], sizeof(key))) {
+            memcpy(closedFor[s], key, sizeof(key));
+            CloseHand(b, rest, s, (int)key[0], h.half, h.bow, key[5], key[6], now);
+        }
+        const float go = started && shaped[s] ? 1.0f - expf(-dt * 22.0f) : 1.0f;
+        shaped[s] = true;
+        const Frame & hand = f[Of(s, kHand)];
         for (int finger = 0; finger < 5; finger++) {
-            const float much = 1 == finger ? point : 0 == finger ? (h.gun && here ? 0.9f : close) : close;
-            V3 at = hand.at + hand.turn.Do(was.turn.Undo(b.joint[Finger(s, finger, 0)] - was.at));
-            Turn3 turn = hand.turn.Do(was.turn.Undo(rest[Finger(s, finger, 0)].turn));
+            V3 at = now[3 * finger].at;
             for (int j = 0; j < 3; j++) {
-                const int i = Finger(s, finger, j);
-                turn = turn.Do(AboutX(-shut[finger][j] * much));
-                f[i].at = at;
-                f[i].turn = turn;
-                if (j < 2) {
-                    const Frame & now = rest[i], & next = rest[Finger(s, finger, j + 1)];
-                    at = at + turn.Do(now.turn.Undo(next.at - now.at));
-                    turn = turn.Do(now.turn.Undo(next.turn));
-                }
+                const int k = 3 * finger + j, i = Finger(s, finger, j);
+                Turn3 & t = shape[s][k];
+                t = go >= 1.0f ? now[k].turn : Along(Mix(t.y, now[k].turn.y, go), Mix(t.z, now[k].turn.z, go));
+                f[i].at = hand.at + hand.turn.Do(at);
+                f[i].turn = hand.turn.Do(t);
+                if (j < 2) at = at + t.Do(rest[i].turn.Undo(rest[Finger(s, finger, j + 1)].at - rest[i].at));
             }
         }
     }

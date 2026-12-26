@@ -21,6 +21,7 @@ bool LeftAtFront(float * away);
 std::string g_RadioSays;
 double g_RadioSaysUntil = 0.0;
 void DrawRadio(const XrPosef & head);
+bool InLeftHand(XrVector3f & at, XrQuaternionf & turn);
 void RadioColour(float out[3]);
 bool g_PadShown = false, g_FingerShown = false, g_NoteShown = false;
 bool g_RightAtBomb = false, g_LeftAtBomb = false;     // a hand is at the lying bomb
@@ -419,9 +420,13 @@ int FeedOf(const AfxVrBody::Gun * gun) {
 
 // What the left hand carries: a magazine, a shell, a box of belted rounds or a loader. Its
 // top is up and its rounds point ahead.
+int AmmoThing(int feed, int item) {
+    using namespace AfxVrBody;
+    return kFeedShells == feed ? (int)MirvVrGear::kShell : kFeedBelt == feed ? (int)MirvVrGear::kBox : kFeedCylinder == feed ? (int)MirvVrGear::kLoader : MirvVrGear::kMagazine + item;
+}
 void AddAmmo(const Thing & t, int feed, int item) {
     using namespace AfxVrBody;
-    const int thing = kFeedShells == feed ? (int)MirvVrGear::kShell : kFeedBelt == feed ? (int)MirvVrGear::kBox : kFeedCylinder == feed ? (int)MirvVrGear::kLoader : MirvVrGear::kMagazine + item;
+    const int thing = AmmoThing(feed, item);
     // A shell points ahead in the hand, and a loader its rounds at the cylinder.
     const bool ahead = kFeedShells == feed || kFeedCylinder == feed;
     float half[3];
@@ -629,10 +634,10 @@ void EngineThread_BuildBody(const XrPosef & head, float dt) {
     // --- the gun ---
     if (byHand) {
         if (g_Reload.inHand) {
-            const XrQuaternionf q = QuatMul(g_AimPose[0].orientation, QuatAxisAngle(1.0f, 0.0f, 0.0f, 0.35f));
-            const XrVector3f d = Turned(q, 0.0f, 0.03f, -0.03f);
-            const Thing t = { { g_HandPose[0].position.x + d.x, g_HandPose[0].position.y + d.y, g_HandPose[0].position.z + d.z }, q, 1.0f };
-            AddAmmo(t, gun->feed, gun->index);
+            XrVector3f at = g_HandPose[0].position;
+            XrQuaternionf q = g_HandPose[0].orientation;
+            InLeftHand(at, q);
+            AddItem(AmmoThing(gun->feed, gun->index), at, q, 1.0f);
         }
         const float beat = 0.5f + 0.5f * sinf((float)now * 6.0f);
         const XrQuaternionf aim = TiltedAim(g_AimPose[1].orientation);
@@ -657,9 +662,8 @@ void EngineThread_BuildBody(const XrPosef & head, float dt) {
     if (thrown) {
         const float beat = 0.5f + 0.5f * sinf((float)now * 6.0f);
         const XrQuaternionf aim = TiltedAim(g_AimPose[1].orientation);
-        const XrQuaternionf q = g_AimPose[0].orientation;
-        const XrVector3f d = Turned(q, 0.0f, 0.02f, -0.04f);
-        const Thing left = { { g_HandPose[0].position.x + d.x, g_HandPose[0].position.y + d.y, g_HandPose[0].position.z + d.z }, q, 1.0f };
+        Thing left = { g_HandPose[0].position, g_HandPose[0].orientation, 1.0f };
+        InLeftHand(left.at, left.turn);
         const Thing top = { OnGun(0.0f, FuseUp(thrown), 0.0f), aim, g_Grenade.armed ? 1.0f : 0.45f + 0.45f * beat };
         if (IsMolotov(thrown)) {
             if (g_Grenade.lighter) AddLighter(left, true);

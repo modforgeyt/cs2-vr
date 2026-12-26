@@ -20,7 +20,7 @@ static Input Standing() {
     in.hand[0].valid = in.hand[1].valid = true;
     in.hand[0].at[0] = -0.25f; in.hand[0].at[1] = 1.15f; in.hand[0].at[2] = -0.35f;
     in.hand[1].at[0] = 0.20f; in.hand[1].at[1] = 1.25f; in.hand[1].at[2] = -0.45f;
-    in.hand[1].gun = true;
+    in.hand[1].holds = kHeldRifle;
     return in;
 }
 
@@ -95,7 +95,7 @@ static void Wrists() {
         Body body;
         Pose p;
         Input in = Standing();
-        in.hand[1].gun = false;
+        in.hand[1].holds = kEmptyHand;
         for (int s = 0; s < 2; s++) {
             in.hand[s].at[0] = s ? out : -out; in.hand[s].at[1] = up; in.hand[s].at[2] = ahead;
             const float a = (float)lean * 3.14159265f / 360;
@@ -239,7 +239,7 @@ static void Anything() {
                 for (int k = 0; k < 4; k++) { h.turn[k] = Any(-1, 1); n += h.turn[k] * h.turn[k]; }
                 n = sqrtf(n) + 1e-6f;
                 for (int k = 0; k < 4; k++) h.turn[k] /= n;
-                h.gun = rand() % 2; h.squeeze = Any(0, 1); h.trigger = Any(0, 1);
+                h.holds = rand() % kHeldCount; h.squeeze = Any(0, 1); h.trigger = Any(0, 1);
             }
             body.Solve(b, in, p);
             if (!Whole(b, in, p, &what)) { printf("round %d, %d: %s\n", round, i, what); CHECK(false); return; }
@@ -297,9 +297,93 @@ static void OurOwn() {
     }
 }
 
+static void TestGrips() {
+    check::Case("the fingers close on what is held, whatever the size of the hand");
+    float worst = 0, loose = 0;
+    for (int size = 0; size < 4; size++) for (int s = 0; s < 2; s++) for (int what = 0; what < kHeldCount; what++) for (int n = 0; n < 3; n++) {
+        Build b = Ordinary();
+        Scale(b, 0.88f + 0.11f * (float)size);
+        Frame rest[kBones], now[15];
+        Rest(b, rest);
+        const V3 halves[3] = { Vec(0, 0, 0), Vec(0.013f, 0.110f, 0.031f), Vec(0.011f, 0.058f, 0.0165f) };
+        if (kHeldMagazine == what && 0 == n) continue;
+        if (kHeldMagazine != what && n && what != kEmptyHand && !HoldsGun(what)) continue;
+        const V3 half = kHeldMagazine == what ? halves[n] : halves[0];
+        const float squeeze = 0.5f * (float)n;
+        CloseHand(b, rest, s, what, half, 0, squeeze, squeeze, now);
+        const Grip g = GripOf(what, half, 0, squeeze, squeeze);
+        const float palm = Long(b.joint[Finger(s, 2, 0)] - b.joint[Of(s, kHand)]), k0 = palm / kPalmLong;
+        for (int f = 0; f < 5; f++) {
+            float nearest = 1;
+            int part = 0;
+            V3 end = Vec(0, 0, 0);
+            for (int j = 0; j < 3; j++) {
+                const Frame & q = now[3 * f + j];
+                CHECK(Sane(q.at) && fabsf(Long(q.turn.y) - 1) < 1e-3f && fabsf(Dot(q.turn.y, q.turn.z)) < 1e-3f);
+                const V3 to = j < 2 ? b.joint[Finger(s, f, j + 1)] : b.tip[s][f];
+                end = q.at + q.turn.Do(rest[Finger(s, f, j)].turn.Undo(to - rest[Finger(s, f, j)].at));
+                if (j < 2) CHECK(Long(end - now[3 * f + j + 1].at) < 1e-4f);                     // no joint comes apart
+                for (int i = 1; i <= 4; i++) {
+                    const V3 p = Mix(q.at, end, 0.24f * (float)i), h = Vec(s ? -p.x : p.x, p.y - 0.80f * palm, p.z + 0.30f * palm);
+                    // What is held, not the palm; the first part of a finger starts inside the hand.
+                    for (int o = 1; o < g.solids; o++) { const float gap = Outside(g.solid[o], h) - Thick(f, j) * k0; if (gap < nearest) { nearest = gap; part = j * 10 + i; } }
+                }
+            }
+            if (g.solids < 2 || (HoldsGun(what) && 1 == f)) continue;
+            const bool feels = f ? g.feels[f - 1] : g.thumbFeels;
+            if (!feels) continue;
+            if (-nearest > worst) worst = -nearest;
+            // The part next to the hand is soft and starts in it.
+            const float in = part < 10 ? -0.0082f : -0.0064f;
+            if (!(nearest > in)) printf("  hold %d, size %d, hand %d, finger %d, part %d: %.1f mm in\n", what, size, s, f, part, (double)nearest * -1000);
+            CHECK(nearest > in);
+            if ((kHeldRadio == what || kHeldMagazine == what || kHeldFront == what) && f < 4) { if (nearest > loose) loose = nearest; if (nearest > 0.006f) printf("  hold %d, size %d, hand %d, finger %d: %.1f mm off\n", what, size, s, f, (double)nearest * 1000); CHECK(nearest < 0.006f); }
+        }
+        if (HoldsGun(what)) {
+            // The first finger is on the trigger and goes back with it.
+            const Frame & q = now[5];
+            const V3 p = q.at + q.turn.Do(rest[Finger(s, 1, 2)].turn.Undo(b.tip[s][1] - rest[Finger(s, 1, 2)].at));
+            const V3 h = Vec(s ? -p.x : p.x, p.y - 0.80f * palm, p.z + 0.30f * palm);
+            if (!(Long(h - g.trigger) < 0.022f)) printf("  hold %d, size %d: the finger is %.1f mm off the trigger\n", what, size, (double)Long(h - g.trigger) * 1000);
+            CHECK(Long(h - g.trigger) < 0.022f);
+        }
+        if (kHeldRadio == what) {
+            // Nothing lies over the display.
+            Lying o;
+            LyingIn(what, half, o);
+            for (int f = 0; f < 5; f++) {
+                const Frame & q = now[3 * f + 2];
+                const V3 p = q.at + q.turn.Do(rest[Finger(s, f, 2)].turn.Undo(b.tip[s][f] - rest[Finger(s, f, 2)].at));
+                const V3 d = o.turn.Undo(Vec(s ? -p.x : p.x, p.y - 0.80f * palm, p.z + 0.30f * palm) - o.at);
+                CHECK(!(fabsf(d.x) < 0.018f && d.y > 0.015f && d.y < 0.033f && d.z < 0));
+            }
+        }
+    }
+    printf("  at most %.1f mm into what is held, and %.1f mm off it\n", (double)worst * 1000, (double)loose * 1000);
+
+    check::Case("from one hold to the next without a jump");
+    {
+        const Build b = Ordinary();
+        Body body;
+        Pose pose;
+        Input in = Standing();
+        for (int i = 0; i < 60; i++) body.Solve(b, in, pose);
+        float most = 0;
+        for (int n = 0; n < 60 * kHeldCount; n++) {
+            in.hand[0].holds = (n / 60) % kHeldRifle;
+            const Pose was = pose;
+            body.Solve(b, in, pose);
+            for (int f = 0; f < 5; f++) for (int j = 0; j < 3; j++) { const float moved = Long(pose.frame[Finger(0, f, j)].turn.y - was.frame[Finger(0, f, j)].turn.y); if (moved > most) most = moved; }
+        }
+        printf("  a finger turns by %.0f degrees a frame at most\n", (double)most * 57.3);
+        CHECK(most < 0.80f);
+    }
+}
+
 static void RunTests() {
     Standing_();
     Wrists();
+    TestGrips();
     Low();
     Walking();
     TurningOnTheSpot();

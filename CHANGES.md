@@ -68,3 +68,9 @@ change made here.
   the gun itself that moves, so shots go where it is seen to point; recoil is untouched and nothing
   helps the aim. A setting says how strong it is. Fixed: a grip still squeezed while a menu closed
   counted as a new squeeze.
+- 0.9.1: hands that hold what is in them. Every finger closes joint by joint until it touches the
+  thing, on hands of any size, CS2's own character's too: the radio with its display and its light in
+  view, rifles and pistols in one hand or two with the first finger on the trigger, magazines,
+  shells, the revolver's loader, the pin's ring, the lighter, the knife, grenades and the bomb. What
+  the left hand carries now lies in its palm. New fingertips, nails and skin, and the stitches on a
+  bent cuff stay on the cloth. How a gun, the belt and the radio work is unchanged.

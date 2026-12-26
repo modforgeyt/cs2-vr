@@ -648,6 +648,16 @@ bool Build(int thing, Mesh & out) {
 
 namespace MirvVrGear {
 
+bool MagazineShape(int item, float half[3], float & bow) {
+    const MagazineOf * m = MagazineFor(item);
+    if (!m) return false;
+    half[0] = 0.5f * m->thick;
+    half[1] = 0.5f * m->high;
+    half[2] = 0.5f * m->deep;
+    bow = 2 == m->kind ? -0.009f : 3 == m->kind ? -0.003f : 0.0f;
+    return true;
+}
+
 float MagazineLength(int item) {
     if (14 == item || 28 == item) return 0.15f;
     if (25 == item || 29 == item || 35 == item) return 0.065f;
@@ -798,8 +808,8 @@ Look At(int stuff, float x, float y) {
     }
     case kSkin: {
         float a, b;
-        Cells(x, y, 80, 5, a, b);
-        const float lines = Ease(0.0f, 0.22f, b - a), warm = Ease(0.35f, 0.75f, c), k = 0.90f + 0.10f * lines;
+        Cells(x, y, 170, 5, a, b);
+        const float lines = Ease(0.0f, 0.22f, b - a), warm = Ease(0.35f, 0.75f, c), k = 0.95f + 0.05f * lines;
         return Lit(k * (0.52f + 0.05f * warm), k * (0.300f - 0.020f * warm), k * (0.205f - 0.020f * warm), 0.52f + 0.10f * f, 0, 0.35f + 0.55f * lines);
     }
     default: return Lit(0.60f, 0.60f, 0.60f, 0.08f + 0.06f * c, 0, 0.5f);
@@ -811,7 +821,7 @@ Look At(int stuff, float x, float y) {
 void PaintStuff(int stuff, std::vector<uint8_t> & colour, std::vector<uint8_t> & surface) {
     const int n = kPaintSize;
     // How far the surface goes up and down, in points of the picture.
-    static const float deep[kStuffCount] = { 1.2f, 2.2f, 7.0f, 6.0f, 6.0f, 6.5f, 1.0f, 2.0f, 0.8f, 9.0f, 2.4f, 0.9f, 1.4f, 0.0f, 5.5f, 4.5f, 2.2f };
+    static const float deep[kStuffCount] = { 1.2f, 2.2f, 7.0f, 6.0f, 6.0f, 6.5f, 1.0f, 2.0f, 0.8f, 9.0f, 2.4f, 0.9f, 1.4f, 0.0f, 5.5f, 4.5f, 0.9f };
     std::vector<Look> look((size_t)n * n);
     for (int y = 0; y < n; y++) for (int x = 0; x < n; x++) look[(size_t)(y * n + x)] = At(stuff, ((float)x + 0.5f) / (float)n, ((float)y + 0.5f) / (float)n);
     colour.resize((size_t)n * n * 4);

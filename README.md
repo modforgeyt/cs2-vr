@@ -2,7 +2,7 @@
 
 Play Counter-Strike 2 on a Valve Index through SteamVR, against bots or on a private server.
 
-**This version (0.9.0) has never been run in real CS2 or a headset by the people who made it.**
+**This version (0.9.1) has never been run in real CS2 or a headset by the people who made it.**
 It builds, and aiming, all 34 guns, holding them with one or two hands, the hand reload, the
 walkie-talkie, your body, the belt and the bomb pass against a stand-in for the game. Real CS2 is what your test is for.
 
@@ -53,7 +53,8 @@ Look down and you see yourself: chest, arms, legs and boots, dressed for your te
 headset and the two controllers, and the rest is worked out.
 
 - **Hands and arms:** your hands are where the controllers are, and the elbows and shoulders follow.
-  Fingers close with the grip and the trigger.
+  Fingers close with the grip and the trigger, and round whatever you hold: a gun, a magazine, the
+  radio, a pin.
 - **Legs:** the knees bend when you crouch or sit, and the feet step when you walk or turn.
 - **CS2's own character:** the mod tries the one your player has, read from your installed game. If
   that does not work you get the mod's own CT or T body. `console.log` says which.
@@ -242,7 +243,8 @@ Then start a bot match in Practice and stop at the first check that fails.
 3. The gun sits in your hand at the right size, and shots land on the crosshair, near and far.
 4. Look down: do you see your chest, arms, legs and boots? Crouch, sit, turn and walk. Do the feet
    stay on the ground, and do the elbows look right? Is there one pair of arms on the gun, not two?
-   Stand behind a low wall: it should cover your legs.
+   Stand behind a low wall: it should cover your legs. Do your hands close on the gun, the magazine
+   and the radio, or do they stand off them or sink in?
 5. The belt is at your waist, and right for your team. Take the knife, the pistol, the
    rifle and a grenade. Are the weapons on it CS2's own? Do any point the wrong way?
 6. Reload a Glock and an AK-47 by hand, start to finish. The number on your left hip goes down by
@@ -283,6 +285,8 @@ addresses, so look it over first.
   server they may also depend on its login token.
 - When you hold the trigger, CS2 still plays its own animation of pulling the pin or lighting
   the rag, after yours.
+- How the hands close on CS2's own guns is set by the size of real grips. On some guns the fingers may
+  stand off or sink in a little; say which.
 - CS2's own models, on the belt and as your body, have never been tried with the real game's files.
   If one is wrong, set Body and weapon models to The mod's.
 - With only a headset and two controllers, elbows, knees and feet are a good guess, not a measurement.

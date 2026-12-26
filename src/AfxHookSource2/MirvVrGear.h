@@ -89,6 +89,9 @@ bool BuildFigure(int thing, Mesh & out, std::vector<Skin> & skin, MirvVrFigure::
 // How long the real thing is about, which tells whether a model read from the game is sound.
 float WeaponLength(int item);
 float MagazineLength(int item);
+// Half the size of a magazine where a hand holds it, and how far a curved one's middle is behind
+// that of its ends. The sizes are those of the real ones, so they serve for CS2's models as well.
+bool MagazineShape(int item, float half[3], float & bow);
 
 // Where on the body it is, in metres from the middle of the belt: the way the belts are made,
 // for what is hung on them. `degrees` go to the right from straight ahead.

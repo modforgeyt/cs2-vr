@@ -76,6 +76,49 @@ void StopFigure() {
     HideTheGames(false, false);
 }
 
+// What the left hand has in it now, for the fingers to close round and for whoever draws it.
+void LeftHolds(int & what, MirvVrFigure::V3 & half, float & bow) {
+    using namespace MirvVrFigure;
+    what = kEmptyHand;
+    half = Vec(0, 0, 0);
+    bow = 0.0f;
+    if (g_Radio.held) { what = kHeldRadio; return; }
+    if (g_Reload.inHand) {
+        const AfxVrBody::Gun * gun = GunInHand();
+        const int feed = gun ? gun->feed : (int)AfxVrBody::kFeedNone;
+        what = AfxVrBody::kFeedShells == feed ? kHeldShell : AfxVrBody::kFeedCylinder == feed ? kHeldLoader : kHeldMagazine;
+        float h[3] = { 0.036f, 0.062f, 0.066f };                             // a box of belted rounds
+        if (kHeldMagazine == what && AfxVrBody::kFeedBelt != feed && !MirvVrGear::MagazineShape(gun ? gun->index : 0, h, bow)) { h[0] = 0.012f; h[1] = 0.10f; h[2] = 0.028f; }
+        half = Vec(h);
+        return;
+    }
+    if (g_Reload.gripping) what = kHeldSlide;
+    else if (g_Grenade.lighter) what = kHeldLighter;
+    else if (g_Grenade.gripping || g_Grenade.ring) what = kHeldRing;
+    else if (g_FingerShown) what = kPointing;
+}
+
+// Where a thing lies in the left hand. The hand closes round it there, so whatever is drawn in it
+// goes by this too, also when there is no hand to be seen.
+bool InLeftHand(XrVector3f & at, XrQuaternionf & turn) {
+    using namespace MirvVrFigure;
+    int what = 0;
+    V3 half;
+    float bow = 0.0f;
+    Lying o;
+    LeftHolds(what, half, bow);
+    if (!LyingIn(what, half, o)) return false;
+    const XrPosef & hand = g_HandPose[0];
+    const float q[4] = { hand.orientation.x, hand.orientation.y, hand.orientation.z, hand.orientation.w };
+    const Turn3 g = FromQuat(q);
+    const Turn3 hold = { g.z * -1.0f, g.y * -1.0f, g.x * -1.0f };             // to its thumb, its fingers and its back
+    const V3 p = hold.Do(o.at);
+    const Turn3 t = hold.Do(o.turn);
+    at.x = hand.position.x + p.x; at.y = hand.position.y + p.y; at.z = hand.position.z + p.z;
+    turn = TurnOf(t);
+    return true;
+}
+
 // How the body stands this frame. False if there is none to be seen.
 bool EngineThread_BuildFigure(const XrPosef & head, const float eyes[3], float dt) {
     using namespace MirvVrFigure;
@@ -118,27 +161,34 @@ bool EngineThread_BuildFigure(const XrPosef & head, const float eyes[3], float d
         o.valid = g_HandValid[h] && (h ? g_AimValid[1] : !LeftHandGone());
         const XrVector3f & at = g_HandPose[h].position;
         o.at[0] = at.x; o.at[1] = at.y; o.at[2] = at.z;
-        o.gun = 1 == h && gun && gun->slot <= AfxVrBody::kSlotZeus && AfxVrBody::kSlotKnife != gun->slot && !grenade;
-        const XrQuaternionf q = o.gun ? TiltedAim(g_AimPose[1].orientation) : g_HandPose[h].orientation;
+        if (1 == h && gun && gun->slot <= AfxVrBody::kSlotZeus && AfxVrBody::kSlotKnife != gun->slot && !grenade) o.holds = gun->length < 0.30f || AfxVrBody::kSlotPrimary != gun->slot ? kHeldPistol : kHeldRifle;
+        const XrQuaternionf q = HoldsGun(o.holds) ? TiltedAim(g_AimPose[1].orientation) : g_HandPose[h].orientation;
         o.turn[0] = q.x; o.turn[1] = q.y; o.turn[2] = q.z; o.turn[3] = q.w;
         float v = 0.0f;
         o.squeeze = GetFloatOf(g_SqueezeAction, h, v) ? v : 0.0f;
         v = 0.0f;
         o.trigger = GetFloatOf(g_TriggerAction, h, v) ? v : 0.0f;
-        // Whatever it holds, it holds.
-        if (1 == h && gun && !o.gun) o.squeeze = o.trigger = 1.0f;
-        if (0 == h && (g_Reload.inHand || g_Reload.gripping || g_Grenade.lighter || g_Grenade.gripping || g_Grenade.ring)) o.squeeze = o.trigger = fmaxf(o.squeeze, 0.75f);
+        if (0 == h) {
+            LeftHolds(o.holds, o.half, o.bow);
+        } else if (gun && !o.holds) {
+            if (AfxVrBody::kSlotKnife == gun->slot) o.holds = kHeldKnife;
+            else if (AfxVrBody::kSlotBomb == gun->slot) o.holds = kHeldBomb;
+            else if (grenade) { o.holds = kHeldGrenade; o.half = 44 == gun->index ? Vec(0.031f, 0.040f, 0.031f) : Vec(0.026f, 0.055f, 0.026f); }
+        }
         if (0 == h && g_Hold.both) {
             // Where it holds the gun, not a finger's width beside it.
             const bool pistol = AfxVrHold::kPistol == KindInHand();
-            const XrVector3f p = pistol ? OnGun(0.005f, -0.035f, -0.030f) : OnGun(g_Hold.along, 0.005f, 0.0f);
-            const XrQuaternionf aim = TiltedAim(g_AimPose[1].orientation);
-            const XrQuaternionf t = pistol ? QuatMul(aim, QuatAxisAngle(1.0f, 0.0f, 0.0f, 1.0f)) : QuatMul(aim, QuatAxisAngle(0.0f, 0.0f, 1.0f, 1.2f));
-            o.at[0] = p.x; o.at[1] = p.y; o.at[2] = p.z;
+            const XrVector3f grip = OnGun(0.0f, 0.0f, 0.0f);
+            const XrQuaternionf a = TiltedAim(g_AimPose[1].orientation);
+            const float aim[4] = { a.x, a.y, a.z, a.w };
+            V3 at;
+            Turn3 turn;
+            LeftOnGun(pistol, Vec(grip.x, grip.y, grip.z), FromQuat(aim), g_Hold.along, at, turn);
+            const XrQuaternionf t = TurnOf(turn);
+            o.at[0] = at.x; o.at[1] = at.y; o.at[2] = at.z;
             o.turn[0] = t.x; o.turn[1] = t.y; o.turn[2] = t.z; o.turn[3] = t.w;
-            o.squeeze = pistol ? 0.8f : 0.65f; o.trigger = 0.6f;
+            o.holds = pistol ? kHeldOther : kHeldFront;
         }
-        if (0 == h && g_Radio.held) { o.squeeze = 0.62f; o.trigger = 0.55f; }      // round it, not through it
     }
     g_FigureMoves.Solve(g_Figure.build, in, g_Scene.body.pose);
     g_FigureShown = g_Scene.body.pose.valid;

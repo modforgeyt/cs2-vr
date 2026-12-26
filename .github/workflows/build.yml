@@ -129,6 +129,7 @@ jobs:
           if ($LASTEXITCODE) { throw 'cs2vr --help' }
           cmake -S tests -B build/tests -A x64
           cmake --build build/tests --config Release
+          & build/tests/Release/test-shaders.exe
           ctest --test-dir build/tests -C Release --output-on-failure
           if ($LASTEXITCODE) { throw 'tests' }
 

@@ -112,3 +112,10 @@ else()
 endif()
 
 add_test(NAME gear COMMAND test-gear)
+
+# The belt's shaders, through Windows' own compiler: a player's PC should not be the first to try them.
+if(WIN32)
+    add_executable(test-shaders test-shaders.cpp)
+    target_link_libraries(test-shaders PRIVATE d3d11)
+    add_test(NAME shaders COMMAND test-shaders)
+endif()

@@ -1,5 +1,8 @@
 #pragma once
 
+#include <string>
+#include "MirvVrScene.h"
+
 // What the game says about the player, read once a frame on the engine thread: enough to
 // know when a shot kicked, which way a grenade should go and when to buzz a controller.
 //
@@ -42,4 +45,9 @@ void AfxVr_ReadGameFacts(AfxVrGameFacts & facts);
 
 // A number setting of the game's, or `fallback` if there is none by that name or its value
 // is outside what makes sense.
+// The room behind CS2's menu: which one the player has chosen, whether its file is in their
+// install, and what is in it once it is loaded.
+std::string AfxVr_MenuRoom();
+bool AfxVr_HaveMap(const std::string & map);
+void AfxVr_FindMarks(AfxVrScene::Marks & marks);
 float AfxVr_ReadNumber(const char * name, float lowest, float highest, float fallback);

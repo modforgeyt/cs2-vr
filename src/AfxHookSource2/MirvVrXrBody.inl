@@ -620,7 +620,7 @@ void EngineThread_BuildBody(const XrPosef & head, float dt) {
         at = g_RightAtBomb ? g_HandPose[1].position : g_HandPose[0].position;
         at.y += 0.08f;
     } else if (g_PadShown && g_Settings.hints && !g_NoteInHand) {
-        g_HintText = g_HandAtNote ? "Bomb code" : "Type the code. The note is behind your left hip";
+        g_HintText = g_HandAtNote ? "Bomb code" : "Type the code (note: left hip)";
         at = g_PadPose.position;
         at.y += 0.15f;
     } else if (thrown && g_Settings.hints && g_Grenade.Advice(thrown)) {

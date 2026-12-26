@@ -27,6 +27,8 @@ struct Offsets {
     bool haveScoped = false, haveDefusing = false, haveShots = false, haveClip = false;
     ptrdiff_t reserve = 0, reloading = 0, item = 0, services = 0, carried = 0;
     ptrdiff_t bombSite = 0, owner = 0, clan = 0;
+    ptrdiff_t node = 0, nodeAngles = 0;
+    bool haveNode = false;
     bool haveBombSite = false, haveOwner = false, haveClan = false;
     bool haveReserve = false, haveReloading = false, haveItem = false, haveCarried = false;
 } g_Offsets;
@@ -114,6 +116,10 @@ bool HasVrTag(CEntityInstance * controller) {
 } // namespace
 
 void AfxVr_ReadGameOffsets() {
+    ptrdiff_t node = 0;
+    g_Offsets.haveNode = getOffset(&node, "client.dll", "C_BaseEntity", "m_pGameSceneNode")
+        && getOffset(&g_Offsets.nodeAngles, "client.dll", "CGameSceneNode", "m_angAbsRotation");
+    g_Offsets.node = node;
     g_Offsets.haveBombSite = getOffset(&g_Offsets.bombSite,   "client.dll", "C_CSPlayerPawn", "m_bInBombZone");
     g_Offsets.haveOwner    = getOffset(&g_Offsets.owner,      "client.dll", "C_BaseEntity", "m_hOwnerEntity");
     g_Offsets.haveClan     = getOffset(&g_Offsets.clan,       "client.dll", "CCSPlayerController", "m_szClan");
@@ -205,6 +211,81 @@ void AfxVr_ReadGameFacts(AfxVrGameFacts & facts) {
         if (const char * name = player->GetPlayerName()) strncpy_s(facts.name, name, _TRUNCATE);
     }
     facts.valid = true;
+}
+
+// A word in the game's memory, or nothing. Never more than `most` letters of it.
+static std::string ReadWord(const char * text, size_t most) {
+    std::string out;
+    for (size_t i = 0; text && i < most; i++) {
+        char c = 0;
+        if (!ReadSafely((const unsigned char *)text + i, &c, 1)) return std::string();
+        if (!c) return out;
+        out += c;
+    }
+    return std::string();
+}
+
+std::string AfxVr_MenuRoom() {
+    // CS2 keeps the player's choice under a name with their release's mark behind it.
+    static const char * const names[] = { "ui_mainmenu_bkgnd_movie_C2AEBB5E", "ui_mainmenu_bkgnd_movie" };
+    if (SOURCESDK::CS2::g_pCVar) for (const char * name : names) {
+        SOURCESDK::CS2::ConVarHandle handle = SOURCESDK::CS2::g_pCVar->FindConVar(name, false);
+        if (!handle.IsValid()) continue;
+        SOURCESDK::CS2::Cvar_s * cvar = SOURCESDK::CS2::g_pCVar->GetCvar(handle.Get());
+        if (!cvar || !cvar->m_pszName || 0 != _stricmp(cvar->m_pszName, name)
+            || SOURCESDK::CS2::EConVarType_String != cvar->m_eVarType) continue;
+        const char * text = nullptr;
+        if (ReadSafely((const unsigned char *)&cvar->m_Value, &text, sizeof(text))) {
+            const std::string word = ReadWord(text, 64);
+            if (!word.empty()) return AfxVrScene::MapFor(word);
+        }
+    }
+    return AfxVrScene::MapFor("");
+}
+
+bool AfxVr_HaveMap(const std::string & map) {
+    // cs2.exe is in game\\bin\\win64, and the maps are in game\\csgo\\maps.
+    wchar_t path[MAX_PATH];
+    const DWORD n = GetModuleFileNameW(nullptr, path, MAX_PATH);
+    if (0 == n || n >= MAX_PATH) return false;
+    std::wstring file(path, n);
+    for (int up = 0; up < 3; up++) {
+        const size_t at = file.find_last_of(L"\\/");
+        if (std::wstring::npos == at) return false;
+        file.resize(at);
+    }
+    file += L"\\csgo\\maps\\" + std::wstring(map.begin(), map.end()) + L".vpk";
+    return INVALID_FILE_ATTRIBUTES != GetFileAttributesW(file.c_str());
+}
+
+void AfxVr_FindMarks(AfxVrScene::Marks & marks) {
+    marks = AfxVrScene::Marks();
+    const int highest = GetHighestEntityIndex();
+    for (int i = 1; i <= highest && i < 0x7fff && g_pEntityList && *g_pEntityList && g_GetEntityFromIndex; i++) {
+        CEntityInstance * entity = (CEntityInstance*)g_GetEntityFromIndex(*g_pEntityList, i);
+        if (!entity) continue;
+        const char * name = entity->GetDebugName(), * kind = entity->GetClassName();
+        const bool character = name && 0 == strcmp(name, "vanity_character");
+        const bool named = name && 0 == strcmp(name, "cam_default");
+        const bool camera = named || (!marks.camera && kind && 0 == strcmp(kind, "point_camera"));
+        if (!character && !camera) continue;
+
+        float at[3], angles[3] = {};
+        entity->GetOrigin(at[0], at[1], at[2]);
+        const unsigned char * node = nullptr;
+        if (g_Offsets.haveNode && ReadSafely((const unsigned char *)entity + g_Offsets.node, &node, sizeof(node)) && node
+            && !ReadSafely(node + g_Offsets.nodeAngles, angles, sizeof(angles))) continue;
+        if (character) {
+            marks.character = true;
+            for (int k = 0; k < 3; k++) marks.characterAt[k] = at[k];
+            marks.characterYaw = angles[1];
+        } else {
+            marks.camera = true;
+            for (int k = 0; k < 3; k++) marks.cameraAt[k] = at[k];
+            marks.cameraPitch = angles[0];
+            marks.cameraYaw = angles[1];
+        }
+    }
 }
 
 float AfxVr_ReadNumber(const char * name, float lowest, float highest, float fallback) {

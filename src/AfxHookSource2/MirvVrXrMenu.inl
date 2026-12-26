@@ -109,6 +109,7 @@ void JoinSavedServer() {
     if (n >= sizeof(password)) password[0] = '\0';
     if (password[0] && AfxVrSettings::IsPlainPassword(password)) QueueCommand((std::string("password ") + password).c_str());
     QueueCommand(("connect " + address.Text()).c_str(), 2);
+    g_SceneWanted = false;
     g_MatchConfigWanted = false;      // the bot match's rules are not this server's
     OpenVrMenu(false);
 }
@@ -127,12 +128,22 @@ void PressVrMenu(const AfxVrSettings::MenuHit & hit) {
         OpenVrMenu(false);
         return;
     case kItemCs2Settings:
+        if (AfxVrMath::kVrModeMenu == g_Mode.mode) {
+            g_SceneWanted = true;
+            g_MenuRoom.failed = false;           // asked for by hand, so tried again
+            g_MenuRoom.quietUntil = 0.0;
+            OpenVrMenu(false);
+            return;
+        }
         g_MenuOverride = !g_MenuOverride;
         OpenVrMenu(false);
         return;
     case kItemJoin: JoinSavedServer(); return;
     case kItemLeave:
         QueueCommand("disconnect");
+        // From a match one comes out in the room, and from the room at the menu on its screen.
+        g_SceneWanted = AfxVrMath::kVrModePlay == g_Mode.mode;
+        g_MenuRoom.quietUntil = 0.0;
         OpenVrMenu(false);
         return;
     case kItemReset: {

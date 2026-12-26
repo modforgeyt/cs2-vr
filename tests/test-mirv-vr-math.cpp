@@ -1198,6 +1198,18 @@ static void TestDecideMode() {
         CHECK(r.pointer);
     }
 
+    // CS2's menu, stood in: its room in both eyes and its menu always in front, to be pointed
+    // at. It is no match, so nothing walks, fires or is told to a server.
+    {
+        ModeInputs in = Inputs(true, false, false, true, false);
+        in.scene = true;
+        ModeResult r = DecideMode(in);
+        CHECK(kVrModeScene == r.mode && r.worldInEyes && r.sheet && !r.sheetOpaque && r.pointer);
+        CHECK(!ModeTakesGameInput(r) && !NextSheetOverride(true, true, false, r.mode));
+        in.sessionRunning = false;
+        CHECK(kVrModeIdle == DecideMode(in).mode);
+    }
+
     // A demo. Fly and scrub; no sheet unless something asks for one.
     {
         ModeResult r = DecideMode(Inputs(true, true, true, false, false));

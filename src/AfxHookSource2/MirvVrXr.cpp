@@ -884,6 +884,9 @@ bool g_HudFollows = false;
 
 // The bot match's own rules, run again once its map is up. See LauncherLogic.h, MatchConfig.
 bool g_MatchConfigWanted = false;
+AfxVrScene::Scene g_MenuRoom;                  // standing in CS2's menu; see MirvVrXrScene.inl
+bool g_SceneWanted = false, g_SceneUsed = false, g_FreeLookBeforeScene = false;
+std::string g_SceneMap;
 
 XrPosef MiddleOf(const XrView views[2]);
 XrPosef InFrontOf(const XrPosef & head, float metres);
@@ -2212,7 +2215,7 @@ void MoveMouseToSheet(float u, float v, bool clickDown, bool clickUp) {
     inputs[count].mi.dy = (LONG)((point.y - screenY) * 65535.0 / (screenH - 1));
     count++;
 
-    if (clickDown) { inputs[count].type = INPUT_MOUSE; inputs[count].mi.dwFlags = MOUSEEVENTF_LEFTDOWN; count++; }
+    if (clickDown) { g_SceneUsed = true; inputs[count].type = INPUT_MOUSE; inputs[count].mi.dwFlags = MOUSEEVENTF_LEFTDOWN; count++; }
     if (clickUp)   { inputs[count].type = INPUT_MOUSE; inputs[count].mi.dwFlags = MOUSEEVENTF_LEFTUP;   count++; }
 
     SendInput(count, inputs, sizeof(INPUT));
@@ -2281,6 +2284,17 @@ void QueueMouseWheel(int notches);
 // When the last wheel notch went out, so a stick held over is a scroll rather than a fling.
 ULONGLONG g_LastScrollMs = 0;
 
+// One pull is one press. The pull that chose something in the VR menu, or fired the last
+// shot, is still held when CS2's window comes up, and must not press what is on it.
+bool g_PullSpent[2] = { false, false };
+
+void EngineThread_NotePulls(bool onScreen) {
+    for (int hand = 0; hand < 2; hand++) {
+        if (!GetPressed(1 == hand ? g_SeekForwardAction : g_SeekBackAction)) g_PullSpent[hand] = false;
+        else if (!onScreen) g_PullSpent[hand] = true;
+    }
+}
+
 void EngineThread_PointAtMenu() {
     bool wasHit;
     {
@@ -2339,7 +2353,7 @@ void EngineThread_PointAtMenu() {
     // everywhere else: click the thing under the pointer.
     bool pressed = false;
     if (bestHand >= 0) {
-        pressed = GetPressed(1 == bestHand ? g_SeekForwardAction : g_SeekBackAction);
+        pressed = !g_PullSpent[bestHand] && GetPressed(1 == bestHand ? g_SeekForwardAction : g_SeekBackAction);
     }
 
     if (bestHand < 0) {
@@ -2703,6 +2717,7 @@ void StopPlaying() {
 }
 
 #include "MirvVrXrMenu.inl"
+#include "MirvVrXrScene.inl"
 
 void ForgetOwnPictures() {
     g_MenuLayer.shown = 0;
@@ -2824,6 +2839,7 @@ void ProcessInput(const AfxVrMath::ModeResult & mode) {
 
     ReleaseHeldKeys();
     if (mode.pointer) ReleasePlayingButtons(); else ReleaseGameButtons();
+    if (AfxVrMath::kVrModeScene == mode.mode) { SceneInput(dt); return; }
 
     if (mode.pointer || AfxVrMath::kVrModePlay == mode.mode) return;   // a sheet owns the mouse
 
@@ -3776,6 +3792,7 @@ void MirvVrXr_EngineThread_Frame() {
 
     if (!g_SettingsLoaded) {
         LoadSettingsOnce();
+        LoadSceneOnce();
         ApplyLiveSettings();
         char match[8] = "";
         DWORD n = GetEnvironmentVariableA("AFXVR_MATCH", match, sizeof(match));
@@ -3962,7 +3979,10 @@ void MirvVrXr_EngineThread_Frame() {
         // "<empty>" is a literal the engine hands back when nothing is loaded, not an
         // empty string. Testing level[0] alone reads the '<' as a map name, which is how
         // VR mode once believed it had a world with nothing loaded at all.
-        in.mapLoaded = level[0] && 0 != strcmp(level, "<empty>");
+        if (0 == strcmp(level, "<empty>")) level = "";
+        in.scene = g_SessionRunning && EngineThread_Scene(level, in.demoPlaying);
+        // The room behind CS2's menu is no match, also while it is still loading.
+        in.mapLoaded = level[0] && !AfxVrScene::IsSceneMap(level);
 
         // Debounced: the buy menu flickers the cursor, and a sheet that blinks is worse
         // than one that is a sixth of a second late.
@@ -4038,7 +4058,8 @@ void MirvVrXr_EngineThread_Frame() {
                 "AFXVR: mode %s (map \"%s\", demo %i, cursor %i, button %i) - %s%s\n",
                 AfxVrMath::kVrModeMenu  == next.mode ? "MENU" :
                 AfxVrMath::kVrModeWatch == next.mode ? "WATCH" :
-                AfxVrMath::kVrModePlay  == next.mode ? "PLAY" : "idle",
+                AfxVrMath::kVrModePlay  == next.mode ? "PLAY" :
+                AfxVrMath::kVrModeScene == next.mode ? "SCENE" : "idle",
                 level, in.demoPlaying ? 1 : 0, in.cursorShowing ? 1 : 0, in.manualSheet ? 1 : 0,
                 next.worldInEyes ? "world in both eyes" : "a screen",
                 next.sheet ? (next.sheetOpaque ? "" : ", with the window over it") : "");
@@ -4182,7 +4203,9 @@ void MirvVrXr_EngineThread_Frame() {
     g_CpuSince = StageStart();
     EngineThread_PlaceMenu();
     // One hand, one menu: while ours is under the ray, the screen behind it is not clicked.
-    if (!EngineThread_PointAtVrMenu() && !g_VrMenuOpen) EngineThread_PointAtMenu();
+    const bool ownMenu = EngineThread_PointAtVrMenu() || g_VrMenuOpen;
+    EngineThread_NotePulls(!ownMenu && g_Mode.sheet && g_Mode.pointer);
+    if (!ownMenu) EngineThread_PointAtMenu();
     else PublishCursor(CursorSnapshot());
     EngineThread_DrawText();
 

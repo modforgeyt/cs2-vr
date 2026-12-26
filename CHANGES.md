@@ -35,3 +35,8 @@ change made here.
   note on the belt has the code. A lying bomb can be taken by reaching for it. The hands and the
   magazine are sent to a private server's VR add-on, if it answers. The name is only asked to say
   [VR] on a server without one.
+- 0.5.0: CS2's own main menu can be stood in: the room behind it is loaded from the install as a
+  map, with the player in the character's place and CS2's menu in front, and the menu's screen as
+  the way back when that fails. The VR menu looks like CS2's settings. Fixed: the trigger pull that
+  chose something in the VR menu also pressed whatever was behind it in CS2's menu; long hints
+  were cut off.

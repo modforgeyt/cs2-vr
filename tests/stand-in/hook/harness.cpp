@@ -48,6 +48,8 @@ static AfxVrGameFacts facts;
 void AfxVr_ReadGameFacts(AfxVrGameFacts & f) { f = facts; }
 void AfxVr_ReadGameOffsets() {}
 float AfxVr_ReadNumber(const char * n, float, float, float d) { return d; }
+static AfxVrScene::Marks marks; static bool g_noRoom; static std::string g_room="de_mirage_vanity";
+std::string AfxVr_MenuRoom() { return g_room; } bool AfxVr_HaveMap(const std::string & m) { return !g_noRoom; } void AfxVr_FindMarks(AfxVrScene::Marks & m) { m = marks; }
 static float camYaw = 40, camPitch = 0, kickPitch = 0; static std::deque<std::pair<int,int>> flight;
 static int leftDown, leftUp, rightDown, rightUp, wheel; static std::vector<std::pair<int,bool>> keys; static bool cursorShowing;
 UINT MockSendInput(UINT n, LPINPUT in, int) { int dx=0,dy=0; for (UINT i=0;i<n;i++) { if (in[i].type==INPUT_MOUSE) { DWORD f=in[i].mi.dwFlags; if ((f&MOUSEEVENTF_MOVE)&&!(f&MOUSEEVENTF_ABSOLUTE)) { dx+=in[i].mi.dx; dy+=in[i].mi.dy; } if (f&MOUSEEVENTF_LEFTDOWN) leftDown++; if (f&MOUSEEVENTF_LEFTUP) leftUp++; if (f&MOUSEEVENTF_RIGHTDOWN) rightDown++; if (f&MOUSEEVENTF_RIGHTUP) rightUp++; if (f&MOUSEEVENTF_WHEEL) wheel += (int)in[i].mi.mouseData; } else keys.push_back({in[i].ki.wVk?in[i].ki.wVk:-(int)in[i].ki.wScan, !(in[i].ki.dwFlags&KEYEVENTF_KEYUP)}); }
@@ -406,10 +408,50 @@ static void Trouble(){
   // no memory for the pictures: asked again now and then, and it comes good
   MirvVrXr_SessionStop();localized.clear();g_noPictures=true;g_asked=0;MirvVrXr_SessionStart();Wait(1200);printf("asked for pictures %d times\n",g_asked);EXPECT(g_asked<=6,"asked %d times in a second",g_asked);EXPECT(scs.empty(),"%d pictures left lying about",(int)scs.size());g_noPictures=false;Wait(2500);EXPECT(last.size()>2,"no picture once there is room");
 }
+// ---- standing in CS2's main menu
+static size_t g_did;static DWORD g_loadAt;static bool g_loads=true;static std::string g_next;
+static void Cs2(){for(;g_did<g_sent.size();g_did++){const std::string&c=g_sent[g_did];if(!strncmp(c.c_str(),"map ",4)){g_next=c.substr(4);g_loadAt=GetTickCount();marks=AfxVrScene::Marks();}if(c=="disconnect"){g_level="";marks=AfxVrScene::Marks();cursorShowing=true;facts.valid=false;}if(c=="gameui_activate")cursorShowing=true;}
+  if(g_next.size()&&g_loads){DWORD t=GetTickCount()-g_loadAt;if(t>400&&g_level!=g_next){g_level=g_next;cursorShowing=false;}if(t>1500){marks.character=marks.camera=true;marks.characterAt[0]=500;marks.characterAt[1]=-300;marks.characterAt[2]=20;marks.cameraYaw=90;marks.cameraAt[1]=-400;g_next="";}}}
+static void Menu(int ms){DWORD t=GetTickCount();while(GetTickCount()-t<(DWORD)ms){Cs2();Frame();}Cs2();Frames(3);}
+static bool InRoom(){return last.size()&&last[0].kind==0&&Sheets()==1;}
+static std::string Ini(){char b[900]="";FILE*f=fopen("set\\cs2vr.ini","r");if(f){b[fread(b,1,899,f)]=0;fclose(f);}return b;}
+static void EyesAt(const char*what,float x,float y,float z,float yaw){float at[3];for(int k=0;k<3;k++)at[k]=(applied[1][k]+applied[2][k])/2;float d=AfxVrMath::NormalizeDegrees((applied[1][4]+AfxVrMath::NormalizeDegrees(applied[2][4]-applied[1][4])/2)-yaw);printf("%s: eyes %.1f %.1f %.1f, %.1f off\n",what,at[0],at[1],at[2],d);EXPECT(fabsf(at[0]-x)<1&&fabsf(at[1]-y)<1&&fabsf(at[2]-z)<1&&fabsf(d)<1,"%s: eyes %.1f %.1f %.1f yaw off by %.1f",what,at[0],at[1],at[2],d);}
+static void SceneRun(bool crashed,bool never){
+  head={0,0,0,1.6f,0};g_level="";facts.valid=false;cursorShowing=true;leftDown=leftUp=0;keys.clear();
+  if(crashed){Menu(9000);EXPECT(Sent("map ")==0,"loads what the last start died of");EXPECT(Ini().find("menuRoom=0")!=std::string::npos,"not switched off");EXPECT(GetFileAttributesA("set\\menu-room")==INVALID_FILE_ATTRIBUTES,"note left");EXPECT(Sheets()==1&&last[0].kind==1,"CS2's menu is not on its screen");return;}
+  if(never){g_loads=false;Menu(50000);EXPECT(Sent("map ")==1&&Sent("disconnect")==0,"map %d disconnect %d",Sent("map "),Sent("disconnect"));EXPECT(Sheets()==1&&last[0].kind==1,"no screen while it loads");Menu(6000);EXPECT(Sent("disconnect")==1,"not given up");Menu(9000);EXPECT(Sent("map ")==1&&Sheets()==1&&last[0].kind==1,"CS2's menu is not back");EXPECT(GetFileAttributesA("set\\menu-room")==INVALID_FILE_ATTRIBUTES,"note stays");EXPECT(Ini().find("menuRoom=0")==std::string::npos,"switched off for a slow load");
+    Con("mirv_vr_pointer send");hand[1]={0,0,0,1.6f,0};Menu(100);leftDown=0;val[R "trigger/value"]=1;Menu(60);val[R "trigger/value"]=0;Menu(60);EXPECT(leftDown==1,"cannot press CS2's menu");return;}
+  Menu(3500);EXPECT(Sent("map ")==0&&Sheets()==1,"too early");Menu(2500);EXPECT(Sent("map de_mirage_vanity")==1,"room not loaded");EXPECT(GetFileAttributesA("set\\menu-room")!=INVALID_FILE_ATTRIBUTES,"no note while it loads");EXPECT(!InRoom(),"world before it is there");
+  Menu(4500);EXPECT(InRoom(),"not in the room");EXPECT(GetFileAttributesA("set\\menu-room")==INVALID_FILE_ATTRIBUTES,"note stays");EXPECT(Sent("gameui_activate")==1&&Sent("mirv_panorama")==5,"menu %d dressed %d",Sent("gameui_activate"),Sent("mirv_panorama"));EyesAt("standing",500,-300,84,90);EXPECT(Sent("cs2vr_")==0&&Sent("setinfo")==0&&Sent("exec cs2vr/match")==0,"taken for a match");for(auto&l:last)EXPECT(l.kind!=1||(l.sw!=640&&(l.sw!=32||fabsf(l.pose.position.z)<5)),"crosshair or advice in the menu");
+  // point and press: CS2's menu gets it, and nothing else does
+  Con("mirv_vr_pointer send");{const Lay*sh=0;for(auto&l:last)if(l.kind==1&&l.r.extent.height==560)sh=&l;EXPECT(sh,"no menu");if(sh){printf("menu at %.2f %.2f %.2f\n",sh->pose.position.x,sh->pose.position.y,sh->pose.position.z);hand[1]={0,0,0,1.6f,0};Menu(100);leftDown=leftUp=0;val[R "trigger/value"]=1;Menu(60);val[R "trigger/value"]=0;Menu(60);EXPECT(leftDown==1&&leftUp==1,"press %d %d",leftDown,leftUp);}}
+  // the sticks move the place, turning is about where one stands, and it is kept
+  val2[L "thumbstick"]={0,1};Menu(500);val2[L "thumbstick"]={0,0};Menu(50);float y=(applied[1][1]+applied[2][1])/2;printf("walked to %.1f\n",y);EXPECT(y>-290&&y<-200,"walked to %.1f",y);EXPECT(keys.empty(),"%d keys pressed",(int)keys.size());
+  val2[R "thumbstick"]={1,0};Menu(60);val2[R "thumbstick"]={0,0};Menu(60);EyesAt("turned",500,y,84,60);EXPECT(InRoom(),"menu gone after a turn");Menu(2400);EXPECT(Ini().find("menuSpot=de_mirage_vanity 500.0 ")!=std::string::npos,"place not kept: %s",Ini().c_str());
+  // a lean and a step in the room
+  head.x=.5f;Menu(60);{float dx=(applied[1][0]+applied[2][0])/2-500,dy=(applied[1][1]+applied[2][1])/2-y;EXPECT(fabsf(sqrtf(dx*dx+dy*dy)-19.7f)<1.5f,"a step of half a metre moves %.1f",sqrtf(dx*dx+dy*dy));}head.x=0;Menu(60);
+  // Escape put the menu away: it comes back
+  int up=Sent("gameui_activate");cursorShowing=false;Menu(2800);EXPECT(Sent("gameui_activate")==up+1&&cursorShowing,"menu stays away");
+  // a match out of CS2's own menu
+  g_sent.clear();g_did=0;g_level="";cursorShowing=true;Menu(800);EXPECT(Sent("map ")==0&&Sheets()==1,"loading shows no screen");g_level="de_inferno";cursorShowing=false;facts.valid=facts.alive=true;facts.team=3;facts.health=100;facts.clip=30;facts.item=7;facts.weaponId=6000;strcpy(facts.weapon,"weapon_ak47");Menu(1200);
+  EXPECT(Sent("mirv_panorama")==5,"menu left dressed up");EXPECT(last[0].kind==0&&Sheets()==0,"no match");EXPECT(fabsf((applied[1][0]+applied[2][0])/2-100)<3&&fabsf((applied[1][2]+applied[2][2])/2-64)<3,"still standing in the menu's place");leftDown=0;val[R "trigger/value"]=1;Menu(60);val[R "trigger/value"]=0;Menu(60);EXPECT(leftDown==1,"cannot fire");
+  // the server changes its map, and that takes a while: its player stays with it
+  g_sent.clear();g_did=0;g_level="";cursorShowing=true;Menu(9000);EXPECT(Sent("map ")==0,"lost between two maps");g_level="de_nuke";cursorShowing=false;Menu(1000);
+  // leaving it leads back, to the place that was kept
+  auto Press=[&](int item){val[L "trackpad/force"]=1;Menu(60);val[L "trackpad/force"]=0;Menu(100);EXPECT(ByW(1024),"no VR menu");for(int go=0;go<2;go++)for(int page=0,hit=0;page<4&&!hit;page++)for(float v=.02f;v<1&&!hit;v+=.02f)for(float u=.05f;u<1&&!hit;u+=.1f){auto h=AfxVrSettings::HitMenu(page,u,v);if(go?(page==AfxVrSettings::kPagePlay&&h.item==item):(h.tab==AfxVrSettings::kPagePlay)){hit=1;const Lay*m=ByW(1024);if(!m)break;float x=(u-.5f)*m->w,yy=(.5f-v)*m->h,d[3];AfxVrMath::QuatRotate(m->pose.orientation.x,m->pose.orientation.y,m->pose.orientation.z,m->pose.orientation.w,x,yy,0,d[0],d[1],d[2]);float tx=m->pose.position.x+d[0]-hand[1].x,ty=m->pose.position.y+d[1]-hand[1].y,tz=m->pose.position.z+d[2]-hand[1].z;hand[1].yaw=atan2f(-tx,-tz)*180/M_PI;hand[1].pitch=atan2f(ty,hypotf(tx,tz))*180/M_PI;Menu(60);val[R "trigger/value"]=1;Menu(60);val[R "trigger/value"]=0;Menu(60);}}};
+  g_sent.clear();g_did=0;Press(AfxVrSettings::kItemLeave);EXPECT(Sent("disconnect")==1,"does not leave");Menu(11500);EXPECT(Sent("map de_mirage_vanity")==1&&InRoom(),"does not come out in the room");EyesAt("back",500,y,84,60);
+  // and leaving the room leads to the menu on its screen, which can be stepped out of again
+  g_sent.clear();g_did=0;Press(AfxVrSettings::kItemLeave);Menu(8000);EXPECT(Sent("disconnect")==1&&Sent("map ")==0&&Sheets()==1&&last[0].kind==1,"room does not let go");Press(AfxVrSettings::kItemCs2Settings);Menu(11500);EXPECT(Sent("map ")==1&&InRoom(),"no way back in");
+  // SteamVR gone and back while in it
+  states.push_back(XR_SESSION_STATE_STOPPING);states.push_back(XR_SESSION_STATE_IDLE);Menu(300);EXPECT(!MirvVrXr_WantsPasses(),"draws for no headset");states.push_back(XR_SESSION_STATE_READY);Menu(1500);EXPECT(InRoom(),"no room after a nap");
+  // the switch
+  g_sent.clear();g_did=0;Press(AfxVrSettings::kItemMenuRoom);val[L "trackpad/force"]=1;Menu(60);val[L "trackpad/force"]=0;Menu(9000);EXPECT(Sent("disconnect")==1&&Sent("map ")==0&&last[0].kind==1,"switch does nothing");
+  // a room that is not in the install
+  g_noRoom=true;g_sent.clear();g_did=0;Press(AfxVrSettings::kItemMenuRoom);val[L "trackpad/force"]=1;Menu(60);val[L "trackpad/force"]=0;Menu(8000);EXPECT(Sent("map ")==0&&Sheets()==1,"loads a map that is not there");}
 int main(int argc,char**argv){bool hands=argc>1;bool trouble=argc>1&&!strcmp(argv[1],"trouble"),knife=argc>1&&!strncmp(argv[1],"knife",5);g_plain=argc>1&&strstr(argv[1],"plain");
   setvbuf(stdout,0,_IONBF,0);
-  char me[MAX_PATH];GetModuleFileNameA(0,me,MAX_PATH);SetEnvironmentVariableA("AFXVR_OPENXR_LOADER",me);SetEnvironmentVariableA("AFXVR_MATCH","1");
-  CreateDirectoryA("set",0);FILE*mk=fopen("set\\starting","w");fclose(mk);SetEnvironmentVariableA("AFXVR_SETTINGS","set");remove("set\\cs2vr.ini");if(!hands||g_plain){FILE*f=fopen("set\\cs2vr.ini","w");fputs(g_plain?"grenadeByHand=0\nknifeSwing=0\n":"belt=0\nhandReload=0\n",f);fclose(f);}
+  char me[MAX_PATH];GetModuleFileNameA(0,me,MAX_PATH);SetEnvironmentVariableA("AFXVR_OPENXR_LOADER",me);bool scene=argc>1&&!strncmp(argv[1],"scene",5);SetEnvironmentVariableA("AFXVR_MATCH",scene?"0":"1");SetEnvironmentVariableA("AFXVR_MENU_ROOM",scene?"1":"0");
+  CreateDirectoryA("set",0);FILE*mk=fopen("set\\starting","w");fclose(mk);SetEnvironmentVariableA("AFXVR_SETTINGS","set");remove("set\\cs2vr.ini");remove("set\\menu-room");if(scene&&strstr(argv[1],"crash")){FILE*f=fopen("set\\menu-room","w");fclose(f);}if(!hands||g_plain){FILE*f=fopen("set\\cs2vr.ini","w");fputs(g_plain?"grenadeByHand=0\nknifeSwing=0\n":"belt=0\nhandReload=0\n",f);fclose(f);}
   WNDCLASSA wc={};wc.lpfnWndProc=DefWindowProcA;wc.lpszClassName="x";RegisterClassA(&wc);wnd=CreateWindowA("x","x",WS_POPUP|WS_VISIBLE,0,0,504,560,0,0,0,0);
   DXGI_SWAP_CHAIN_DESC sd={};sd.BufferCount=2;sd.BufferDesc.Width=504;sd.BufferDesc.Height=560;sd.BufferDesc.Format=DXGI_FORMAT_R8G8B8A8_UNORM;sd.BufferUsage=DXGI_USAGE_RENDER_TARGET_OUTPUT;sd.OutputWindow=wnd;sd.SampleDesc.Count=1;sd.Windowed=TRUE;D3D_FEATURE_LEVEL fl;
   HRESULT h=D3D11CreateDeviceAndSwapChain(0,D3D_DRIVER_TYPE_HARDWARE,0,0,0,0,D3D11_SDK_VERSION,&sd,&g_pSwapChain,&g_pDevice,&fl,&ctx);if(FAILED(h)){printf("no d3d %lx\n",h);return 2;}
@@ -418,6 +460,7 @@ int main(int argc,char**argv){bool hands=argc>1;bool trouble=argc>1&&!strcmp(arg
   Frames(3);
   printf("== start\n");Con("mirv_vr_xr start");Frames(60);
   EXPECT(ends>40,"menu frames %d",ends);EXPECT(last.size()>=1,"menu quad");EXPECT(GetFileAttributesA("set\\starting")==INVALID_FILE_ATTRIBUTES,"marker left");
+  if(scene){SceneRun(strstr(argv[1],"crash"),strstr(argv[1],"never"));printf("DONE fails=%d\n",g_fail);return g_fail?1:0;}
   printf("== map, team menu\n");g_level="de_dust2";facts.valid=true;facts.team=0;cursorShowing=true;Wait(400);
   EXPECT(last.size()&&last[0].kind==0,"no world");for(auto&l:last)printf("  layer %d sw %d\n",l.kind,l.sw);
   val[L "b/click"]=1;Frames(3);val[L "b/click"]=0;Frames(5);bool j=false;for(auto&s:g_sent)j|=s=="jointeam 3";EXPECT(j,"jointeam");

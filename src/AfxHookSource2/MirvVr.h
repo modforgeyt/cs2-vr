@@ -141,6 +141,9 @@ float AfxVr_BaseYawDegrees();
 // Where the engine last put the camera. A big jump between frames means the viewer is
 // somewhere else entirely - respawned, switched to another player, teleported.
 void AfxVr_GetBaseOrigin(float out[3]);
+void AfxVr_GetMove(float out[3]);          // what the sticks have added
+// Stand here, whatever the game's own camera does: for a map with nobody in it.
+void AfxVr_SetStand(bool on, const float at[3], float yaw);
 void AfxVr_GetEyeOffset(float out[3]);
 
 // Whether the weapon model is projected with the same frustum as the world.

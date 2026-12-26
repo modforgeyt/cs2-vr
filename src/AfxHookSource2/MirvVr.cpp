@@ -170,6 +170,8 @@ float g_LastHeadYaw = 0.0f; // whatever the headset last reported, for Recenter
 
 // Where the viewer has moved to, relative to the demo camera. World space, units.
 float g_MoveOffset[3] = { 0.0f, 0.0f, 0.0f };
+
+struct { bool on = false; float at[3] = {}; float yaw = 0.0f; } g_Stand;   // see AfxVr_SetStand
 // The yaw the last frame was actually composed with, so a stick move goes where the
 // viewer is looking rather than where the map's X axis points.
 float g_LastViewYaw = 0.0f;
@@ -458,6 +460,11 @@ bool AfxVr_AfterViewSetup(void * pViewStruct, float & tx, float & ty, float & tz
     g_BaseOrigin[0] = tx; g_BaseOrigin[1] = ty; g_BaseOrigin[2] = tz;
     g_BaseAngles[0] = rx; g_BaseAngles[1] = ry; g_BaseAngles[2] = rz;
     g_BaseFov = fov;
+    // Only over a view that reads like one: this replaces the camera, not the check on it.
+    if (g_Stand.on && AfxVrMath::CheckView(g_BaseOrigin, g_BaseAngles, g_BaseFov).ok) {
+        for (int i = 0; i < 3; i++) g_BaseOrigin[i] = g_Stand.at[i];
+        g_BaseAngles[0] = 0.0f; g_BaseAngles[1] = g_Stand.yaw; g_BaseAngles[2] = 0.0f;
+    }
 
     // Cheap, and the first frame is the right moment: the game is fully up by the time a
     // view is being set up, and the answer is wanted before anything is written.
@@ -791,6 +798,15 @@ float AfxVr_ViewYawDegrees() { return g_LastViewYaw; }
 float AfxVr_ViewPitchDegrees() { return g_LastViewPitch; }
 
 float AfxVr_BaseYawDegrees() { return g_BaseAngles[1]; }
+
+void AfxVr_GetMove(float out[3]) { for (int i = 0; i < 3; i++) out[i] = g_MoveOffset[i]; }
+
+void AfxVr_SetStand(bool on, const float at[3], float yaw) {
+    g_Stand.on = on;
+    if (!on) return;
+    for (int i = 0; i < 3; i++) g_Stand.at[i] = at[i];
+    g_Stand.yaw = yaw;
+}
 
 // How far the viewer's own eyes are from the game's, in the map.
 void AfxVr_GetEyeOffset(float out[3]) {

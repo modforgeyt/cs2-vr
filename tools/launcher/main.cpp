@@ -991,6 +991,8 @@ int wmain(int argc, wchar_t ** argv) {
     env[L"USRLOCALCSGO"] = Widen(settingsDir);
     env[L"AFXVR_SETTINGS"] = Widen(settingsDir);
     env[L"AFXVR_MATCH"] = match ? L"1" : L"0";
+    // Not for a match, a server or a demo: those have a map of their own on the way.
+    env[L"AFXVR_MENU_ROOM"] = "menu" == args.command ? L"1" : L"0";
     // For the menu's own "Join my server", so nobody types a password with a headset on.
     env[L"AFXVR_SERVER_PASSWORD"] = Widen(args.options.password);
     // The hook's own DLLs (OpenEXR, the C++ runtime, the OpenXR loader) sit beside it, and

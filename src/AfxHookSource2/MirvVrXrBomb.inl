@@ -115,7 +115,7 @@ void BombWithHands(bool walking) {
         g_FingerPose.position = tip;
         g_FingerPose.orientation = g_PadPose.orientation;
         if (kPadKey == in.pad) Buzz(0, 0.5f, 15.0f);
-        if (kPadWrong == in.pad) { Buzz(0, 1.0f, 150.0f); SayOnce("Wrong code. The note is behind your left hip", 2.5); }
+        if (kPadWrong == in.pad) { Buzz(0, 1.0f, 150.0f); SayOnce("Wrong code (note: left hip)", 2.5); }
         if (kPadRight == in.pad) { Buzz(0, 1.0f, 60.0f); Buzz(1, 0.6f, 60.0f); advancedfx::Message("AFXVR: bomb code typed%s.\n", in.lying ? " on the ground" : ""); }
         if (g_Pad.right && kPadRight != in.pad) g_Pad.Reset();
     } else if (g_Pad.right) {

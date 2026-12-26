@@ -2,7 +2,7 @@
 
 Play Counter-Strike 2 on a Valve Index through SteamVR, against bots or on a private server.
 
-**This version (0.4.0) has never been run in real CS2 or a headset by the people who made it.**
+**This version (0.5.0) has never been run in real CS2 or a headset by the people who made it.**
 It builds, and aiming, all 34 guns, the hand reload, the belt and the bomb pass against a stand-in for
 the game. Real CS2 is what your test is for.
 
@@ -26,6 +26,26 @@ the game. Real CS2 is what your test is for.
 4. Put the headset on once the window says it is sending frames.
 
 `cs2vr.exe check` looks for problems without starting the game.
+
+## CS2's main menu, from the inside
+
+Run `cs2vr.exe` and press 3. CS2's menu comes up on a screen first. After a few seconds the mod
+loads the room behind that menu, and you stand where the character stands, with CS2's own menu
+in front of you. Point with the right hand and pull the trigger. The room, the menu and
+its pictures all come from your installed CS2.
+
+- **Move:** the left stick walks you around the room and the right stick turns you. Your place is
+  remembered.
+- **Start a match:** use CS2's own Play page for bots and practice. Your private server is in the
+  VR menu: Play page, Join my server.
+- **Matchmaking does not work**, because CS2 runs with `-insecure`. CS2 says so itself when you try.
+- **After a match:** VR menu, Play page, Leave this match brings you back to the room. If you leave
+  another way you get the screen, and CS2's own menu in the VR menu takes you to the room.
+- **Turn it off:** VR menu, Play page, Main menu, Screen.
+
+Nobody has seen CS2 load that room as a map yet. If it does not come up within a minute, or CS2
+closed while loading it last time, you keep CS2's real menu on the screen. If you press
+something in CS2's menu before the room loads, the room waits 45 seconds.
 
 ## Your body
 
@@ -122,7 +142,10 @@ every shot. **Play page:** stop showing your hands to others.
 
 ## Test
 
-Start a bot match in Practice and stop at the first check that fails.
+First press 3 and wait a minute: do you end up standing in the menu's room, and can you press Play?
+Either answer helps.
+
+Then start a bot match in Practice and stop at the first check that fails.
 
 1. CS2's picture reaches the headset, and both eyes agree. Turning your head turns the view.
 2. Left stick walks where you look, right stick turns.
@@ -161,6 +184,8 @@ addresses, so look it over first.
 - When you hold the trigger, CS2 still plays its own animation of pulling the pin or lighting
   the rag, after yours.
 - The belt, the magazines, the pins, the lighter and the note on your belt are simple shapes, always drawn in front of the game's picture.
+- In the menu's room you do not see a body of your own, and CS2 may show its pause menu's extra
+  buttons for a moment.
 - The gun hand is the right one. There is no left-handed layout yet.
 - [VR] by your name is a request to the server. A real server may ignore it.
 - Players on a normal screen see CS2's own body and reload, not your real arms. The server add-on

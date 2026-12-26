@@ -47,9 +47,9 @@ struct Canvas {
         if (brush) { FillRect(dc, &r, brush); DeleteObject(brush); }
     }
 
-    void Text(const std::string & text, int x, int y, int w, int h, int size, UINT align, COLORREF colour, bool bold = false) {
+    void Text(const std::string & text, int x, int y, int w, int h, int size, UINT align, COLORREF colour, bool bold = false, const wchar_t * face = L"Segoe UI") {
         HFONT font = CreateFontW(-size, 0, 0, 0, bold ? FW_BOLD : FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
-            OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, DEFAULT_PITCH | FF_SWISS, L"Segoe UI");
+            OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, DEFAULT_PITCH | FF_SWISS, face);
         if (!font) return;
         HGDIOBJ old = SelectObject(dc, font);
         SetTextColor(dc, colour);
@@ -59,6 +59,20 @@ struct Canvas {
         DrawTextW(dc, wide, -1, &r, align | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
         SelectObject(dc, old);
         DeleteObject(font);
+    }
+
+    int Wide(const std::string & text, int size) {
+        HFONT font = CreateFontW(-size, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
+            OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, DEFAULT_PITCH | FF_SWISS, L"Segoe UI");
+        if (!font) return 0;
+        HGDIOBJ old = SelectObject(dc, font);
+        wchar_t wide[256] = L"";
+        MultiByteToWideChar(CP_UTF8, 0, text.c_str(), -1, wide, 255);
+        SIZE extent = {};
+        GetTextExtentPoint32W(dc, wide, (int)wcslen(wide), &extent);
+        SelectObject(dc, old);
+        DeleteObject(font);
+        return (int)extent.cx;
     }
 
     // GDI writes blue, green, red and no alpha; the headset wants the other order and one.
@@ -78,6 +92,10 @@ struct Canvas {
 
 const COLORREF kBack = RGB(24, 28, 34), kRow = RGB(36, 42, 51), kHot = RGB(66, 92, 130);
 const COLORREF kText = RGB(236, 239, 243), kQuiet = RGB(160, 170, 182), kAccent = RGB(240, 176, 60);
+// The VR menu, in the manner of CS2's own settings: dark blue, thin lines, light blue for
+// what is chosen. CS2's typeface is in a sealed file, and Bahnschrift is Windows' nearest.
+const COLORREF kSheet = RGB(20, 28, 39), kLine = RGB(48, 58, 72), kButton = RGB(40, 52, 68), kOver = RGB(58, 88, 116);
+const COLORREF kChosen = RGB(130, 216, 255), kPlain = RGB(204, 204, 204);
 
 } // namespace
 
@@ -85,15 +103,20 @@ bool DrawMenu(const MenuState & s, Picture & out) {
     using namespace AfxVrSettings;
     Canvas c(kMenuWidth, kMenuHeight);
     if (!c.bits) return false;
+    const wchar_t * const face = L"Bahnschrift";
 
-    c.Fill(0, 0, kMenuWidth, kMenuHeight, kBack);
-    c.Text("VR settings", kMenuMargin, 12, 600, 70, 46, DT_LEFT, kText, true);
+    c.Fill(0, 0, kMenuWidth, kMenuHeight, kSheet);
+    c.Text("VR SETTINGS", kMenuMargin, 12, 600, 70, 44, DT_LEFT, kPlain, true, face);
 
     const int inner = kMenuWidth - 2 * kMenuMargin;
+    c.Fill(kMenuMargin, kMenuTabTop + kMenuTabHeight - 2, inner, 2, kLine);
     for (int p = 0; p < kPageCount; p++) {
         int x = kMenuMargin + inner * p / kPageCount, next = kMenuMargin + inner * (p + 1) / kPageCount;
-        c.Fill(x + 2, kMenuTabTop, next - x - 4, kMenuTabHeight, p == s.page || p == s.hover.tab ? kHot : kRow);
-        c.Text(PageName(p), x, kMenuTabTop, next - x, kMenuTabHeight, 36, DT_CENTER, p == s.page ? kAccent : kText, p == s.page);
+        if (p == s.hover.tab && p != s.page) c.Fill(x, kMenuTabTop, next - x, kMenuTabHeight - 2, kButton);
+        if (p == s.page) c.Fill(x, kMenuTabTop + kMenuTabHeight - 6, next - x, 6, kChosen);
+        std::string title = PageName(p);
+        for (size_t i = 0; i < title.size(); i++) if (title[i] >= 'a' && title[i] <= 'z') title[i] -= 32;
+        c.Text(title, x, kMenuTabTop, next - x, kMenuTabHeight - 6, 34, DT_CENTER, p == s.page ? kChosen : kPlain, true, face);
     }
 
     int index = 0;
@@ -106,21 +129,21 @@ bool DrawMenu(const MenuState & s, Picture & out) {
         const int h = kMenuRowHeight - 6;
         const bool hot = s.hover.item == row.item;
         if (!row.adjustable) {
-            c.Fill(kMenuMargin, y, inner, h, hot ? kHot : kRow);
-            c.Text(row.label, kMenuMargin, y, inner, h, 36, DT_CENTER, kText);
+            c.Fill(kMenuMargin, y, inner, h, hot ? kOver : kButton);
+            c.Text(row.label, kMenuMargin, y, inner, h, 34, DT_CENTER, hot ? kText : kPlain, false, face);
             continue;
         }
-        c.Fill(kMenuMargin, y, inner, h, kRow);
-        c.Text(row.label, kMenuMargin + 16, y, right - 4 * kMenuButton - kMenuMargin - 24, h, 34, DT_LEFT, kText);
-        c.Fill(right - 4 * kMenuButton, y, kMenuButton, h, hot && s.hover.direction < 0 ? kHot : RGB(52, 60, 72));
-        c.Text("-", right - 4 * kMenuButton, y, kMenuButton, h, 44, DT_CENTER, kText, true);
-        c.Text(ValueText(s.settings, row.item, s.currentRate), right - 3 * kMenuButton, y, 2 * kMenuButton, h, 30, DT_CENTER, kAccent);
-        c.Fill(right - kMenuButton, y, kMenuButton, h, hot && s.hover.direction > 0 ? kHot : RGB(52, 60, 72));
-        c.Text("+", right - kMenuButton, y, kMenuButton, h, 44, DT_CENTER, kText, true);
+        c.Fill(kMenuMargin, y + h + 2, inner, 1, kLine);
+        c.Text(row.label, kMenuMargin + 16, y, right - 4 * kMenuButton - kMenuMargin - 24, h, 34, DT_LEFT, kPlain, false, face);
+        c.Fill(right - 4 * kMenuButton, y, kMenuButton, h, hot && s.hover.direction < 0 ? kOver : kButton);
+        c.Text("-", right - 4 * kMenuButton, y, kMenuButton, h, 44, DT_CENTER, kText, true, face);
+        c.Text(ValueText(s.settings, row.item, s.currentRate), right - 3 * kMenuButton, y, 2 * kMenuButton, h, 30, DT_CENTER, kChosen, false, face);
+        c.Fill(right - kMenuButton, y, kMenuButton, h, hot && s.hover.direction > 0 ? kOver : kButton);
+        c.Text("+", right - kMenuButton, y, kMenuButton, h, 44, DT_CENTER, kText, true, face);
     }
 
-    if (s.needsRestart) c.Text("Some changes start with the next launch.", kMenuMargin, 912, inner, 44, 30, DT_LEFT, kAccent);
-    c.Text(s.status, kMenuMargin, 960, inner, 48, 28, DT_LEFT, kQuiet);
+    if (s.needsRestart) c.Text("Some changes start with the next launch.", kMenuMargin, 912, inner, 44, 30, DT_LEFT, kChosen, false, face);
+    c.Text(s.status, kMenuMargin, 960, inner, 48, 28, DT_LEFT, kQuiet, false, face);
     c.Take(out, 255);
     return true;
 }
@@ -157,7 +180,10 @@ bool DrawLine(const std::string & text, int width, int height, Picture & out) {
     Canvas c(width, height);
     if (!c.bits) return false;
     c.Fill(0, 0, width, height, RGB(12, 14, 18));
-    c.Text(text, 0, 0, width, height, height * 6 / 10, DT_CENTER, kText);
+    // Smaller where it would not fit: a line without its end says nothing.
+    int size = height * 6 / 10;
+    while (size > height * 3 / 10 && c.Wide(text, size) > width - 24) size--;
+    c.Text(text, 0, 0, width, height, size, DT_CENTER, kText);
     c.Take(out, 200);
     return true;
 }

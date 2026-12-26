@@ -76,3 +76,14 @@ else()
 endif()
 
 add_test(NAME bomb COMMAND test-bomb)
+
+# Standing in CS2's main menu.
+add_executable(test-scene test-scene.cpp)
+
+if(MSVC)
+    target_compile_options(test-scene PRIVATE /W4)
+else()
+    target_compile_options(test-scene PRIVATE -Wall -Wextra)
+endif()
+
+add_test(NAME scene COMMAND test-scene)

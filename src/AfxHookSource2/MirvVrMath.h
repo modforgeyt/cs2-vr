@@ -612,7 +612,8 @@ enum VrMode {
     kVrModeIdle  = 0,   // no session; nothing is being shown
     kVrModeMenu  = 1,   // no map: the game's own window, on a screen
     kVrModeWatch = 2,   // a demo: fly the camera, scrub, change who you watch
-    kVrModePlay  = 3    // a map being played: walk, aim, fire
+    kVrModePlay  = 3,   // a map being played: walk, aim, fire
+    kVrModeScene = 4    // CS2's main menu, stood in: its room in the eyes, its menu in front
 };
 
 struct ModeInputs {
@@ -626,6 +627,7 @@ struct ModeInputs {
     // line prints it and a wrong signal is worth being able to see.
     bool cursorShowing;
     bool manualSheet;   // the menu button, held over whatever is loaded
+    bool scene = false; // the room behind CS2's menu is loaded, and there is a place to stand
 };
 
 struct ModeResult {
@@ -650,6 +652,15 @@ inline ModeResult DecideMode(const ModeInputs & in) {
     out.pointer = false;
 
     if (!in.sessionRunning) return out;
+
+    if (in.scene) {
+        // The menu is what one is there for, so it is always up, and nothing is played.
+        out.mode = kVrModeScene;
+        out.worldInEyes = true;
+        out.sheet = true;
+        out.pointer = true;
+        return out;
+    }
 
     if (!in.mapLoaded) {
         // Nothing behind the screen to see, so it is the picture rather than an overlay.
@@ -720,7 +731,7 @@ inline bool NextSheetOverride(bool current, bool cursorNow, bool cursorWas, int 
     // Back in CS2's own menu, or with no headset at all, the switch goes back to where a map
     // starts with it. Left up from the last map - by Escape, and "leave the match" - it would
     // lie over the next one and keep the controllers from the game, with no edge to lower it.
-    if (kVrModeMenu == mode || kVrModeIdle == mode) return false;
+    if (kVrModeMenu == mode || kVrModeIdle == mode || kVrModeScene == mode) return false;
     if (kVrModePlay != mode) return current;
     if (cursorNow && !cursorWas) return true;    // a modal just opened
     if (!cursorNow && cursorWas) return false;   // and now it has gone

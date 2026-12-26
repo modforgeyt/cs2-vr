@@ -62,6 +62,10 @@ struct Settings {
     bool vrTag = true;          // ask the server to show VR beside the name
     bool showHands = true;      // and, where its add-on can, the hands to the others
 
+    // --- CS2's main menu ---
+    bool menuRoom = true;       // stand in the room behind it; off: the menu on its screen alone
+    std::string menuSpot;       // where in it, once the player has moved
+
     // --- the private server last joined, never its password ---
     std::string server;
 };
@@ -141,10 +145,11 @@ inline std::string Serialize(const Settings & s) {
         (double)s.gunForward, (double)s.gunRight, (double)s.gunUp, (double)s.aimTilt,
         s.snapTurn, s.vibration ? 1 : 0, s.crosshair ? 1 : 0, (double)s.hudSpread);
     std::string out = text;
-    snprintf(text, sizeof(text), "belt=%d\nhandReload=%d\nboltEveryShot=%d\nbeltDown=%d\nhints=%d\nvrTag=%d\ngrenadeByHand=%d\nknifeSwing=%d\nbombByHand=%d\nshowHands=%d\n",
+    snprintf(text, sizeof(text), "belt=%d\nhandReload=%d\nboltEveryShot=%d\nbeltDown=%d\nhints=%d\nvrTag=%d\ngrenadeByHand=%d\nknifeSwing=%d\nbombByHand=%d\nshowHands=%d\nmenuRoom=%d\n",
         s.belt ? 1 : 0, s.handReload ? 1 : 0, s.boltEveryShot ? 1 : 0, s.beltDown, s.hints ? 1 : 0, s.vrTag ? 1 : 0,
-        s.grenadeByHand ? 1 : 0, s.knifeSwing, s.bombByHand ? 1 : 0, s.showHands ? 1 : 0);
+        s.grenadeByHand ? 1 : 0, s.knifeSwing, s.bombByHand ? 1 : 0, s.showHands ? 1 : 0, s.menuRoom ? 1 : 0);
     out += text;
+    if (!s.menuSpot.empty()) out += "menuSpot=" + s.menuSpot + "\n";
     if (!s.server.empty()) out += "server=" + s.server + "\n";
     return out;
 }
@@ -195,6 +200,8 @@ inline Settings Parse(const std::string & text) {
         else if ("beltDown" == key) s.beltDown = n;
         else if ("hints" == key) s.hints = 0 != n;
         else if ("vrTag" == key) s.vrTag = 0 != n;
+        else if ("menuRoom" == key) s.menuRoom = 0 != n;
+        else if ("menuSpot" == key) s.menuSpot = value.substr(0, 120);
         else if ("server" == key) s.server = value.substr(0, 260);
     }
     Clamp(s);
@@ -346,7 +353,7 @@ enum Item {
     kItemSnapTurn, kItemVibration, kItemHudSpread, kItemRecenter,
     kItemJoin, kItemLeave, kItemReset,
     kItemBelt, kItemHandReload, kItemBolts, kItemBeltDown, kItemHints, kItemVrTag,
-    kItemGrenades, kItemKnife, kItemBomb, kItemShowHands, kItemCount
+    kItemGrenades, kItemKnife, kItemBomb, kItemShowHands, kItemMenuRoom, kItemCount
 };
 
 enum Page { kPageGraphics, kPageGun, kPageBelt, kPagePlay, kPageCount };
@@ -392,6 +399,7 @@ inline const std::vector<MenuRow> & MenuRows() {
         { kItemHudSpread,   kPagePlay, "HUD spread",            true },
         { kItemVrTag,       kPagePlay, "VR by my name",         true },
         { kItemShowHands,   kPagePlay, "Show my hands to others", true },
+        { kItemMenuRoom,    kPagePlay, "Main menu",             true },
         { kItemRecenter,    kPagePlay, "Recenter",              false },
         { kItemCs2Settings, kPagePlay, "CS2's own menu",        false },
         { kItemJoin,        kPagePlay, "Join my server",        false },
@@ -471,6 +479,7 @@ inline void Adjust(Settings & s, int item, int direction, const std::vector<int>
     case kItemBeltDown:   s.beltDown -= 2 * d; break;
     case kItemHints:      s.hints = !s.hints; break;
     case kItemVrTag:      s.vrTag = !s.vrTag; break;
+    case kItemMenuRoom:   s.menuRoom = !s.menuRoom; break;
     default: break;
     }
     Clamp(s);
@@ -514,6 +523,7 @@ inline std::string ValueText(const Settings & s, int item, int currentRate) {
     case kItemBeltDown:   snprintf(t, sizeof(t), "%d in", (int)((float)s.beltDown / 2.54f + 0.5f)); return t;
     case kItemHints:      return s.hints ? "On" : "Off";
     case kItemVrTag:      return s.vrTag ? "On" : "Off";
+    case kItemMenuRoom:   return s.menuRoom ? "Stand in it" : "Screen";
     default: return std::string();
     }
 }

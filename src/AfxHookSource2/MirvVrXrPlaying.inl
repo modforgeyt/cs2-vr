@@ -261,7 +261,7 @@ void SwingTheKnife(bool & fire, bool & alt) {
     // A hand at the belt, or squeezing for something, is not fighting; nor is one that has
     // only just drawn the knife.
     in.valid = 0 != g_Settings.knifeSwing && kAimHand == g_AimMethod && g_HandValid[1] && g_AimValid[1] && g_RightTracked
-        && !g_SoftSqueeze[1].down && AfxVrBody::kSlotNone == g_HandAtSlot && now - drawnAt > 0.3;
+        && !g_SoftSqueeze[1].down && AfxVrBody::kSlotNone == g_HandAtSlot && AfxVrBody::kSlotNone == g_PutBackTo && now - drawnAt > 0.3;
     XrPosef head = {};
     if (in.valid) {
         std::lock_guard<std::mutex> lock(g_ViewMutex);
@@ -284,7 +284,9 @@ void SwingTheKnife(bool & fire, bool & alt) {
         // On its way to the belt after all?
         float soon[3];
         for (int k = 0; k < 3; k++) soon[k] = in.blade[k] - 0.18f * in.points[k] + 0.1f * g_Swing.velocity[k];
-        if (g_BeltFilled && AfxVrBody::kSlotNone != AfxVrBody::SlotAt(soon, eyes, g_Body.yaw, g_Settings.beltDown * 0.01f, g_BeltFilled)) kind = 0;
+        float belt[3];
+        BeltEyes(head, belt);
+        if (g_BeltFilled && AfxVrBody::kSlotNone != AfxVrBody::SlotAt(soon, belt, g_Body.yaw, g_Settings.beltDown * 0.01f, g_BeltFilled)) kind = 0;
     }
     if (kind && !g_FireHeld && !g_AltFireHeld && g_KnifePace.Wait(now) < 0.35) {
         g_Strike = Strike();

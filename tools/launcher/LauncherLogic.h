@@ -333,7 +333,7 @@ inline const GameMode * FindGameMode(const std::string & name) {
 inline std::string MatchConfig(const GameMode & mode, int players) {
     if (players < 0) players = 0;
     if (players > 20) players = 20;
-    std::string c = "// Written by cs2vr.exe for this match. Nothing here needs cheats.\n"
+    std::string c = "// Written by cs2vr.exe for this match.\n"
                     "sv_cheats 0\n"
                     "// Random spread off, for every player in the match: a shot goes where the gun\n"
                     "// points. The gun still climbs; CS2 has no setting for that.\n"
@@ -342,6 +342,10 @@ inline std::string MatchConfig(const GameMode & mode, int players) {
                     "bot_quota " + std::to_string(players) + "\n";
     // The game's own file ends a deathmatch after two minutes.
     if (std::string("deathmatch") == mode.name) c += "mp_timelimit 10\n";
+    // Deathmatch and Arms Race come with magazines that never run out. CS2 keeps that setting
+    // behind its cheat switch, which is on for as long as it takes to turn it off.
+    if (std::string("deathmatch") == mode.name || std::string("armsrace") == mode.name)
+        c += "sv_cheats 1\nsv_infinite_ammo 0\nsv_cheats 0\n";
     if (std::string("practice") == mode.name) {
         c += "bot_difficulty 0\n"
              "mp_autoteambalance 0\n"

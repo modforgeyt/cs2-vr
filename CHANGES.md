@@ -41,3 +41,10 @@ change made here.
   chose something in the VR menu also pressed whatever was behind it in CS2's menu; long hints
   were cut off.
 - 0.5.1: the code is on a sticky note on the bomb itself, held or lying, and not on the belt.
+- 0.6.0: the belt shows the magazines, shells, boxes or loaders CS2 says are left, with the number,
+  and an empty one is empty. A full gun, or one with nothing left, keeps its magazine. A fresh one
+  that is let go of is back on the belt. If CS2 breaks its reload off after the hand has finished,
+  it is asked again. Bot matches in Deathmatch and Arms Race no longer have endless ammo. The belt:
+  weapons can be put back; it stays in place when you look down, and follows a small turn of the
+  body; a hand between two places does not flutter; the second fire grenade is not hidden by the
+  first; words over the belt are the right way up for somebody looking down.

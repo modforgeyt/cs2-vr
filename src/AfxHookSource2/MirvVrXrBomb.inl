@@ -108,7 +108,7 @@ void BombWithHands(bool walking) {
         g_NoteShown = away > 0.2f;
         g_NoteWidth = 0.12f * away > 0.10f ? 0.12f * away : 0.10f;
         g_NotePose.position = { head.position.x + way.x * away, head.position.y + way.y * away + 0.08f, head.position.z + way.z * away };
-        FaceTheEyes(g_NotePose, head.position);
+        g_NotePose.orientation = Facing(g_NotePose.position, head);
         g_NotePose.orientation = QuatMul(g_NotePose.orientation, QuatAxisAngle(0.0f, 0.0f, 1.0f, -0.06f));
     }
 

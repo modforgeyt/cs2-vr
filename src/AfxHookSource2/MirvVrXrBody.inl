@@ -17,6 +17,8 @@ MirvVrProps::Scene g_Scene;                  // engine thread; travels with the 
 unsigned g_BeltFilled = 0;                   // which slots have something in them
 int g_BeltItem[AfxVrBody::kSlotCount] = {};
 int g_HandAtSlot = AfxVrBody::kSlotNone;     // what the right hand is reaching for
+int g_PutBackTo = AfxVrBody::kSlotNone;      // it is at the empty place of what it holds: what comes out instead
+bool g_EndlessAmmo = false;                  // the mode has it: CS2 never counts down
 bool g_HandAtPouch = false;                  // and whether the left one is at the magazines
 bool g_RightTaken = false, g_LeftTaken = false;     // this squeeze was for the belt or the gun
 bool g_PrevRightSqueeze = false, g_PrevLeftSqueeze = false;
@@ -117,8 +119,15 @@ void StopBody() {
     g_TriggerBack.locked = g_OtherFireBack.locked = true;
     g_Reload.LetGo();
     g_Grenade.LetGo();
-    g_HandAtSlot = AfxVrBody::kSlotNone;
+    g_HandAtSlot = g_PutBackTo = AfxVrBody::kSlotNone;
     g_HandAtPouch = false;
+}
+
+// What the belt hangs from. See AfxVrBody::BodyEyes.
+void BeltEyes(const XrPosef & head, float out[3]) {
+    const float eyes[3] = { head.position.x, head.position.y, head.position.z };
+    const float turn[4] = { head.orientation.x, head.orientation.y, head.orientation.z, head.orientation.w };
+    AfxVrBody::BodyEyes(eyes, turn, g_Body.yaw, out);
 }
 
 // Once a frame while playing, before the buttons: what each hand is at, and what its squeeze
@@ -142,16 +151,19 @@ void HandsOnBody(float dt, bool eject) {
     float pitch, yaw, roll;
     XrQuatToSourceAngles(head.orientation, pitch, yaw, roll);
     g_Body.Step(yaw, -pitch, dt);
-    const float eyes[3] = { head.position.x, head.position.y, head.position.z };
+    float eyes[3];
+    BeltEyes(head, eyes);
+    static double nextEndless = 0.0;
+    if (now >= nextEndless) { nextEndless = now + 1.0; g_EndlessAmmo = AfxVr_ReadNumber("sv_infinite_ammo", 0.0f, 9.0f, 0.0f) > 0.5f; }
 
     // --- what hangs where ---
     g_BeltFilled = 0;
+    const Gun * held = GunInHand();
     if (BeltWorks()) {
         for (int i = 0; i < g_Facts.carriedCount; i++) {
             const Gun * gun = GunByIndex(g_Facts.carried[i]);
             if (!gun || kSlotNone == gun->slot) continue;
-            const Gun * held = GunInHand();
-            if (held && held->slot == gun->slot && held->slot != kSlotNone) continue;       // it is in the hand
+            if (held && held->index == gun->index) continue;       // it is in the hand
             g_BeltFilled |= 1u << gun->slot;
             g_BeltItem[gun->slot] = gun->index;
         }
@@ -162,14 +174,24 @@ void HandsOnBody(float dt, bool eject) {
     int slot = kSlotNone;
     if (g_HandValid[1] && g_BeltFilled) {
         const float at[3] = { g_HandPose[1].position.x, g_HandPose[1].position.y, g_HandPose[1].position.z };
-        slot = SlotAt(at, eyes, g_Body.yaw, g_Settings.beltDown * 0.01f, g_BeltFilled);
+        slot = SlotAt(at, eyes, g_Body.yaw, g_Settings.beltDown * 0.01f, g_BeltFilled, g_HandAtSlot);
     }
+    int putBackTo = kSlotNone;
+    if (g_HandValid[1] && g_AimValid[1] && held && BeltWorks() && kSlotNone == slot) {
+        const float at[3] = { g_HandPose[1].position.x, g_HandPose[1].position.y, g_HandPose[1].position.z };
+        float down, side, over;
+        XrQuatToSourceAngles(g_AimPose[1].orientation, down, side, over);
+        if (PutsBack(held->slot, at, eyes, g_Body.yaw, g_Settings.beltDown * 0.01f, down)) putBackTo = AfterPutBack(held->slot, g_BeltFilled);
+    }
+    if (kSlotNone != putBackTo && kSlotNone == g_PutBackTo && !right) Buzz(1, 0.25f, 12.0f);
+    g_PutBackTo = putBackTo;
     if (slot != g_HandAtSlot && kSlotNone != slot && !right) Buzz(1, 0.25f, 12.0f);
     g_HandAtSlot = slot;
     if (right && !g_PrevRightSqueeze) {
-        g_RightTaken = kSlotNone != slot;
+        const int take = kSlotNone != slot ? slot : putBackTo;
+        g_RightTaken = kSlotNone != take;
         if (g_RightTaken) {
-            QueueCommand(SlotCommand(slot));
+            QueueCommand(SlotCommand(take));
             Buzz(1, 0.7f, 45.0f);
         }
     }
@@ -219,7 +241,7 @@ void HandsOnBody(float dt, bool eject) {
         g_PrevLeftSqueeze = left;
         g_HandAtPouch = atPouch;
         const bool over = !g_Settings.handReload || LeftHandGone();
-        if (over ? g_Reload.GiveUp() : g_Reload.LetGo()) LetFall(g_HandPose[0].position, g_HandPose[0].orientation, nullptr);
+        if (over) g_Reload.GiveUp(); else g_Reload.LetGo();      // what it held is back on the belt
         static bool toldGone = false;
         const bool gone = g_Settings.handReload && LeftHandGone() && GunInHand() && kFeedNone != GunInHand()->feed;
         if (gone && !toldGone) SayOnce("No left controller: click the right stick to reload", 4.0);
@@ -274,13 +296,14 @@ void HandsOnBody(float dt, bool eject) {
     if (events & kEventLoad) { Buzz(0, 1.0f, 40.0f); Buzz(1, 0.5f, 30.0f); }
     if (events & kEventGrip) Buzz(0, 0.4f, 15.0f);
     if (events & kEventCock) { Buzz(0, 1.0f, 50.0f); Buzz(1, 0.7f, 40.0f); }
-    if (events & kEventDrop) LetFall(g_HandPose[0].position, g_HandPose[0].orientation, gun);
-    if (events & kEventRefused) { Buzz(0, 0.3f, 60.0f); SayOnce(0 == g_Facts.reserve ? "No ammo left" : "It is already full"); }
+    // A fresh one is never thrown away: CS2 has not counted it, so it is on the belt again.
+    if (events & kEventDrop) { Buzz(0, 0.4f, 20.0f); if (g_Settings.hints && !in.atPouch && in.grab) SayOnce("Back on your belt", 1.0); }
+    if (events & kEventRefused) { Buzz(0, 0.3f, 60.0f); SayOnce(g_Reload.full ? "It is already full" : "No ammo left for it"); }
     if (events) {
-        advancedfx::Message("AFXVR: hands on %s:%s%s%s%s%s%s%s  clip %i, reserve %i, CS2 %s\n", gun->name,
+        advancedfx::Message("AFXVR: hands on %s:%s%s%s%s%s%s%s  clip %i, reserve %i%s, belt %i, CS2 %s\n", gun->name,
             events & kEventEject ? " magazine out" : "", events & kEventTake ? " ammo taken" : "", events & kEventLoad ? " loaded" : "",
-            events & kEventCock ? " cocked" : "", events & kEventRefused ? " refused" : "", events & kEventDrop ? " dropped" : "",
-            events & kEventAskReload ? " asked CS2" : "", g_Facts.clip, g_Facts.reserve,
+            events & kEventCock ? " cocked" : "", events & kEventRefused ? " refused" : "", events & kEventDrop ? " put back" : "",
+            events & kEventAskReload ? " asked CS2" : "", g_Facts.clip, g_Facts.reserve, g_EndlessAmmo ? " (endless)" : "", g_Reload.Left(g_Facts.reserve, gun),
             !g_Facts.reloadingKnown ? "not known" : g_Facts.reloading ? "reloading" : "not reloading");
     }
 }
@@ -344,7 +367,7 @@ void AddAmmo(const Thing & t, int feed, float gunLength, int item, unsigned body
         break;
     case kFeedCylinder:
         t.Tube(0, 0, 0.018f, 0.018f, 0.004f, kDark);
-        for (int i = 0; i < 6; i++) { float a = 1.0471976f * (float)i; t.Tube(0.012f * cosf(a), 0.012f * sinf(a), 0, 0.0045f, 0.018f, kBrass); }
+        for (int i = 0; i < 8; i++) { float a = 0.7853982f * (float)i; t.Tube(0.013f * cosf(a), 0.013f * sinf(a), 0, 0.0042f, 0.018f, kBrass); }
         break;
     default:
         if (gunLength < 0.30f) {
@@ -430,6 +453,91 @@ void AddLighter(const Thing & t, bool burning, unsigned body) {
     AddFlame(top, 1.0f, (float)NowSeconds());
 }
 
+XrQuaternionf Facing(const XrVector3f & at, const XrPosef & head) {
+    const float p[3] = { at.x, at.y, at.z }, eyes[3] = { head.position.x, head.position.y, head.position.z };
+    const XrVector3f u = Turned(head.orientation, 0.0f, 1.0f, 0.0f);
+    const float up[3] = { u.x, u.y, u.z };
+    float q[4];
+    AfxVrMath::FaceEyesQuat(p, eyes, up, q);
+    const XrQuaternionf out = { q[0], q[1], q[2], q[3] };
+    return out;
+}
+
+// A number in bars like a clock's, for the pouch. `t` faces the eyes. Below nought is a dash,
+// and `endless` the sign for that.
+void AddNumber(const Thing & t, int number, bool endless, unsigned rgb) {
+    const float w = 0.011f, h = 0.011f, thick = 0.0028f;
+    if (endless) {
+        for (int side = -1; side <= 1; side += 2) for (int i = 0; i < 8; i++) {
+            const float a = 0.7853982f * (float)i;
+            t.Box(0.014f * (float)side + 0.014f * cosf(a), 0.012f * sinf(a), 0, 0.0042f, 0.0042f, 0.0015f, rgb);
+        }
+        return;
+    }
+    if (number < 0) { t.Box(0, 0, 0, w, thick, 0.0015f, rgb); return; }
+    // Bars: top, upper right, lower right, bottom, lower left, upper left, middle.
+    static const unsigned char bars[10] = { 0x3f, 0x06, 0x5b, 0x4f, 0x66, 0x6d, 0x7d, 0x07, 0x7f, 0x6f };
+    if (number > 99) number = 99;
+    const int digits = number > 9 ? 2 : 1;
+    for (int d = 0; d < digits; d++) {
+        const unsigned char on = bars[0 == d ? number % 10 : number / 10];
+        const float x = 0.5f * 0.034f * (float)(digits - 1) - 0.034f * (float)d;
+        if (on & 0x01) t.Box(x, 2.0f * h, 0, w, thick, 0.0015f, rgb);
+        if (on & 0x02) t.Box(x + w, h, 0, thick, h, 0.0015f, rgb);
+        if (on & 0x04) t.Box(x + w, -h, 0, thick, h, 0.0015f, rgb);
+        if (on & 0x08) t.Box(x, -2.0f * h, 0, w, thick, 0.0015f, rgb);
+        if (on & 0x10) t.Box(x - w, -h, 0, thick, h, 0.0015f, rgb);
+        if (on & 0x20) t.Box(x - w, h, 0, thick, h, 0.0015f, rgb);
+        if (on & 0x40) t.Box(x, 0, 0, w, thick, 0.0015f, rgb);
+    }
+}
+
+const char * AmmoWord(int feed, bool one) {
+    switch (feed) {
+    case AfxVrBody::kFeedShells:   return one ? "shell" : "shells";
+    case AfxVrBody::kFeedBelt:     return one ? "box" : "boxes";
+    case AfxVrBody::kFeedCylinder: return one ? "loader" : "loaders";
+    default:                       return one ? "magazine" : "magazines";
+    }
+}
+
+// What is left for the gun in hand: as many as there are, the empty places of the others, and
+// the number over them.
+void AddPouch(const Thing & t, const AfxVrBody::Gun * gun, int left, bool lit, const XrPosef & head) {
+    using namespace AfxVrBody;
+    const int most = AmmoFor(gun).spare;
+    const unsigned body = lit ? kLit : kSteel;
+    float top;
+    if (kFeedShells == gun->feed) {
+        // Two rows of six at most. The number says how many more there are.
+        const int seen = left < 0 ? 1 : (left > 12 ? 12 : left);
+        t.Box(0, -0.020f, -0.012f, 0.085f, 0.045f, 0.004f, 0x2b2e26);
+        for (int i = 0; i < seen; i++) {
+            const XrVector3f d = Turned(t.turn, -0.065f + 0.026f * (float)(i % 6), i < 6 ? 0.0f : -0.045f, 0.0f);
+            const Thing one = { { t.at.x + d.x, t.at.y + d.y, t.at.z + d.z }, QuatMul(t.turn, QuatAxisAngle(1.0f, 0.0f, 0.0f, 1.5707963f)), t.solid };
+            one.Tube(0, 0, 0, 0.011f, 0.018f, lit ? kLit : 0xb5332c);
+            one.Tube(0, 0, 0.014f, 0.0118f, 0.005f, kBrass);
+        }
+        top = 0.065f;
+    } else {
+        const float apart = kFeedBelt == gun->feed ? 0.090f : (kFeedCylinder == gun->feed ? 0.055f : 0.045f);
+        const int have = left < 0 ? 1 : (left > 5 ? 5 : left), places = most > have ? most : have;
+        for (int i = 0; i < places; i++) {
+            const XrVector3f d = Turned(t.turn, apart * ((float)i - 0.5f * (float)(places - 1)), 0.02f, 0.0f);
+            const Thing one = { { t.at.x + d.x, t.at.y + d.y, t.at.z + d.z }, t.turn, t.solid };
+            if (i < have) AddAmmo(one, gun->feed, gun->length, gun->index, body);
+            else one.Box(0, -0.055f, 0, kFeedBelt == gun->feed ? 0.040f : 0.018f, 0.032f, 0.008f, 0x2b2e26);
+        }
+        top = 0.085f;
+    }
+    // Above and outside, so that it covers none of them for somebody who looks down.
+    const XrVector3f d = Turned(t.turn, 0.0f, top, 0.095f);
+    const XrVector3f up = { t.at.x + d.x, t.at.y + d.y, t.at.z + d.z };
+    const Thing sign = { up, Facing(up, head), t.solid };
+    sign.Box(0, 0, -0.004f, left > 9 || g_EndlessAmmo ? 0.042f : 0.025f, 0.034f, 0.0015f, 0x14181d);
+    AddNumber(sign, left, g_EndlessAmmo, g_EndlessAmmo || left < 0 ? 0xeceff3 : (0 == left ? 0xff5040 : (1 == left && kFeedShells != gun->feed ? 0xf0b03c : 0xeceff3)));
+}
+
 XrQuaternionf Yawed(float degrees) { return QuatAxisAngle(0.0f, 1.0f, 0.0f, degrees * (float)(M_PI / 180.0)); }
 
 // Everything that is on the body and in the left hand this frame, and the words that go
@@ -444,7 +552,8 @@ void EngineThread_BuildBody(const XrPosef & head, float dt) {
 
     float pitch, yaw, roll;
     XrQuatToSourceAngles(head.orientation, pitch, yaw, roll);
-    const float eyes[3] = { head.position.x, head.position.y, head.position.z };
+    float eyes[3];                   // what the belt hangs from
+    BeltEyes(head, eyes);
     const float down = g_Settings.beltDown * 0.01f;
     const Gun * gun = GunInHand();
     const bool byHand = HandReloadWorks() && g_HandValid[0] && g_HandValid[1];
@@ -455,7 +564,7 @@ void EngineThread_BuildBody(const XrPosef & head, float dt) {
     // --- the belt ---
     // There when it is looked at or reached for and out of the way otherwise.
     static float shown = 0.0f;
-    bool wanted = pitch > 25.0f || kSlotNone != g_HandAtSlot || g_HandAtPouch || (kEmpty == step && !g_Reload.inHand) || wantsLighter;
+    bool wanted = pitch > 25.0f || kSlotNone != g_HandAtSlot || kSlotNone != g_PutBackTo || g_HandAtPouch || (kEmpty == step && !g_Reload.inHand) || wantsLighter;
     if (g_HandValid[1]) {
         const float at[3] = { g_HandPose[1].position.x, g_HandPose[1].position.y, g_HandPose[1].position.z };
         for (int s = 0; s < kSlotCount && !wanted; s++) {
@@ -495,16 +604,12 @@ void EngineThread_BuildBody(const XrPosef & head, float dt) {
             const Thing t = { { p[0], p[1], p[2] }, Yawed(g_Body.yaw + 88.0f), 0.95f * shown };
             AddLighter(t, false, wantsLighter ? kLit : kSteel);
         }
-        if (byHand && 0 != g_Facts.reserve) {
+        if (byHand) {
             float p[3];
             ToRoom(PouchPlace(down), eyes, g_Body.yaw, p);
             const Thing t = { { p[0], p[1], p[2] }, Yawed(g_Body.yaw + 88.0f), 0.95f * shown };
             const bool lit = g_HandAtPouch || (kEmpty == step && !g_Reload.inHand);
-            for (int i = -1; i <= 1; i++) {
-                const XrVector3f d = Turned(t.turn, 0.045f * (float)i, 0.02f, 0.0f);
-                const Thing one = { { p[0] + d.x, p[1] + d.y, p[2] + d.z }, t.turn, t.solid };
-                AddAmmo(one, gun->feed, gun->length, gun->index, lit ? kLit : kSteel);
-            }
+            AddPouch(t, gun, g_Reload.Left(g_Facts.reserve, gun), lit, head);
         }
     }
 
@@ -582,6 +687,18 @@ void EngineThread_BuildBody(const XrPosef & head, float dt) {
         at = { p[0], p[1] + 0.14f, p[2] };
         const Gun * hung = GunByIndex(g_BeltItem[g_HandAtSlot]);
         g_HintText = hung ? hung->name : "";
+    } else if (kSlotNone != g_PutBackTo && gun) {
+        at = g_HandPose[1].position;
+        at.y += 0.12f;
+        g_HintText = std::string("Put it back: ") + gun->name;
+    } else if (byHand && g_HandAtPouch && !g_Reload.inHand) {
+        float p[3];
+        ToRoom(PouchPlace(down), eyes, g_Body.yaw, p);
+        at = { p[0], p[1] + 0.17f, p[2] };
+        const int left = g_Reload.Left(g_Facts.reserve, gun);
+        if (g_EndlessAmmo) g_HintText = "Endless ammo in this mode";
+        else if (left < 0) g_HintText = gun->name;
+        else g_HintText = (0 == left ? std::string("No") : std::to_string(left)) + " " + AmmoWord(gun->feed, 1 == left) + " left";
     } else if ((g_RightAtBomb || g_LeftAtBomb) && g_Settings.hints) {
         g_HintText = "Pull the trigger to pick it up";
         at = g_RightAtBomb ? g_HandPose[1].position : g_HandPose[0].position;
@@ -599,11 +716,8 @@ void EngineThread_BuildBody(const XrPosef & head, float dt) {
     }
     if (!g_HintText.empty()) {
         // Turned to the eyes, wherever it is.
-        const float dx = eyes[0] - at.x, dy = eyes[1] - at.y, dz = eyes[2] - at.z;
-        const float flat = sqrtf(dx * dx + dz * dz);
         g_HintPose.position = at;
-        AfxVrMath::YawThenPitchQuat(atan2f(dx, dz), -atan2f(dy, flat),
-            g_HintPose.orientation.x, g_HintPose.orientation.y, g_HintPose.orientation.z, g_HintPose.orientation.w);
+        g_HintPose.orientation = Facing(at, head);
     }
 }
 

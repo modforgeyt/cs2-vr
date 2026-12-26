@@ -237,7 +237,10 @@ static void TestMatchConfig() {
     CHECK(nullptr != FindGameMode("Competitive") && nullptr == FindGameMode("competitive;quit"));
     for (size_t i = 0; i < GameModes().size(); i++) {
         std::string c = MatchConfig(GameModes()[i], GameModes()[i].players);
-        CHECK(std::string::npos != c.find("sv_cheats 0\n"));
+        CHECK(std::string::npos != c.find("sv_cheats 0\n") && c.rfind("sv_cheats 0\n") == c.rfind("sv_cheats "));
+        // The two modes that never run out are told to.
+        const bool endless = std::string("deathmatch") == GameModes()[i].name || std::string("armsrace") == GameModes()[i].name;
+        CHECK(endless == (std::string::npos != c.find("sv_cheats 1\nsv_infinite_ammo 0\nsv_cheats 0\n")));
         CHECK(std::string::npos != c.find("weapon_accuracy_nospread 1\n"));
         std::vector<std::string> maps = MapsOf(GameModes()[i]);
         CHECK(maps.size() >= 4);

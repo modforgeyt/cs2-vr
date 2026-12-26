@@ -452,6 +452,26 @@ static void TestAimServo();
 static void TestAimTracker();
 static void TestFieldOfView();
 
+static void TestFaceEyes() {
+    check::Case("words face the eyes, the right way up for the head that looks at them");
+    for (float yaw = -170.0f; yaw < 180.0f; yaw += 34.0f) for (float pitch = -85.0f; pitch < 86.0f; pitch += 17.0f) {
+        float q[4], up[3], ahead[3], w[3];
+        YawThenPitchQuat(yaw * 0.0174533f, pitch * 0.0174533f, q[0], q[1], q[2], q[3]);
+        QuatRotate(q[0], q[1], q[2], q[3], 0, 1, 0, up[0], up[1], up[2]);
+        QuatRotate(q[0], q[1], q[2], q[3], 0, 0, -1, ahead[0], ahead[1], ahead[2]);
+        const float eyes[3] = { 0.2f, 1.6f, -0.4f }, at[3] = { eyes[0] + ahead[0] * 0.7f, eyes[1] + ahead[1] * 0.7f, eyes[2] + ahead[2] * 0.7f };
+        float f[4];
+        FaceEyesQuat(at, eyes, up, f);
+        QuatRotate(f[0], f[1], f[2], f[3], 0, 0, 1, w[0], w[1], w[2]);
+        CHECK(w[0] * ahead[0] + w[1] * ahead[1] + w[2] * ahead[2] < -0.9999f);
+        QuatRotate(f[0], f[1], f[2], f[3], 0, 1, 0, w[0], w[1], w[2]);
+        CHECK(w[0] * up[0] + w[1] * up[1] + w[2] * up[2] > 0.9999f);
+        CHECK(fabsf(f[0] * f[0] + f[1] * f[1] + f[2] * f[2] + f[3] * f[3] - 1.0f) < 1e-3f);
+    }
+    float f[4]; const float same[3] = { 1, 1, 1 }, up[3] = { 0, 1, 0 };
+    FaceEyesQuat(same, same, up, f); CHECK(1.0f == f[3]);
+}
+
 static void RunTests() {
     TestAngleVectors();
     TestEyeSeparation();
@@ -471,6 +491,7 @@ static void RunTests() {
     TestRoomOffsetToWorld();
     TestRegionPlacementRoundTrip();
     TestRayQuadHit();
+    TestFaceEyes();
     TestDecideMode();
     TestNextSheetOverride();
     TestBodyTurnStep();

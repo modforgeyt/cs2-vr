@@ -99,6 +99,25 @@ inline const Gun * GunByIndex(int index) {
     return nullptr;
 }
 
+// What fits in a gun, and how many whole magazines CS2 lets a player carry for it; shells for
+// the ones loaded shell by shell. As in CS2's own weapon list, build 2000955. Since March 2026
+// its reserve counts magazines and not rounds, and what is left in one that comes out is lost.
+struct Ammo { int index, rounds, spare; };
+
+inline Ammo AmmoFor(const Gun * gun) {
+    static const Ammo all[] = {
+        {  1,   7,  3 }, {  2,  30,  2 }, {  3,  20,  2 }, {  4,  20,  3 }, {  7,  30,  3 }, {  8,  30,  3 },
+        {  9,   5,  2 }, { 10,  25,  4 }, { 11,  20,  2 }, { 13,  35,  4 }, { 14, 100,  2 }, { 16,  30,  4 },
+        { 17,  30,  3 }, { 19,  50,  2 }, { 23,  30,  3 }, { 24,  25,  3 }, { 25,   7, 32 }, { 26,  64,  2 },
+        { 27,   5,  3 }, { 28, 150,  2 }, { 29,   7, 32 }, { 30,  18,  3 }, { 32,  13,  4 }, { 33,  30,  3 },
+        { 34,  30,  2 }, { 35,   8, 32 }, { 36,  13,  3 }, { 38,  20,  2 }, { 39,  30,  3 }, { 40,  10,  2 },
+        { 60,  20,  3 }, { 61,  12,  2 }, { 63,  12,  2 }, { 64,   8,  2 },
+    };
+    for (size_t i = 0; gun && i < sizeof(all) / sizeof(all[0]); i++) if (all[i].index == gun->index) return all[i];
+    const Ammo none = { 0, 0, 0 };
+    return none;
+}
+
 // For when the game does not say which item it is. Its class name is shared by some pairs of
 // guns (both M4s are "weapon_m4a1"), which work the same way in the hands.
 inline int IndexByClass(const char * name) {
@@ -178,7 +197,8 @@ inline float Distance(const float a[3], const float b[3]) {
 }
 
 // The slot a hand is reaching for: the nearest one that has something in it, if near enough.
-inline int SlotAt(const float hand[3], const float eyes[3], float yaw, float beltDown, unsigned filled) {
+// `now` is the one it was at: a hand half way between two stays with that, and does not flutter.
+inline int SlotAt(const float hand[3], const float eyes[3], float yaw, float beltDown, unsigned filled, int now = kSlotNone) {
     int best = kSlotNone;
     float bestAway = 0.15f;
     for (int i = 0; i < kSlotCount; i++) {
@@ -187,6 +207,7 @@ inline int SlotAt(const float hand[3], const float eyes[3], float yaw, float bel
         ToRoom(SlotPlace(i, beltDown), eyes, yaw, at);
         float away = Distance(hand, at);
         if (i >= kSlotHe) away *= 1.3f;       // the chest row is tight and near a raised gun
+        if (i == now) away -= 0.025f;
         if (away < bestAway) { bestAway = away; best = i; }
     }
     return best;
@@ -209,6 +230,40 @@ inline const char * SlotCommand(int slot) {
     }
 }
 
+// Putting back what is in the hand: the slot it came from, reached with the muzzle down. CS2
+// wants something in the hand all the same. After a gun that is the knife, and after anything
+// else a gun. kSlotNone when there is nothing to change to.
+const float kPutBackReach = 0.13f;
+
+inline bool PutsBack(int held, const float hand[3], const float eyes[3], float yaw, float beltDown, float muzzleDownDegrees) {
+    if (held < 0 || held >= kSlotCount || !(muzzleDownDegrees > 40.0f)) return false;
+    float at[3];
+    ToRoom(SlotPlace(held, beltDown), eyes, yaw, at);
+    return Distance(hand, at) < kPutBackReach;
+}
+
+inline int AfterPutBack(int held, unsigned filled) {
+    const int gun[] = { kSlotKnife, kSlotPistol, kSlotPrimary }, other[] = { kSlotPrimary, kSlotPistol, kSlotKnife };
+    const int * order = kSlotPrimary == held || kSlotPistol == held || kSlotZeus == held ? gun : other;
+    for (int i = 0; i < 3; i++) if (order[i] != held && 0 != (filled & (1u << order[i]))) return order[i];
+    return kSlotNone;
+}
+
+// Where the belt is measured from: the eyes, as they would be with the head held up and turned
+// the way the body is. Eyes sit in front of the neck, so looking down at a belt that hung from
+// the eyes themselves would push it down and away.
+inline void BodyEyes(const float eyes[3], const float head[4], float bodyYaw, float out[3]) {
+    const float up = 0.09f, ahead = 0.09f;             // from the neck to the eyes, in metres
+    const float x = head[0], y = head[1], z = head[2], w = head[3];
+    // The head's own up and back, turned with it.
+    const float u[3] = { 2.0f * (x * y - w * z), 1.0f - 2.0f * (x * x + z * z), 2.0f * (y * z + w * x) };
+    const float b[3] = { 2.0f * (x * z + w * y), 2.0f * (y * z - w * x), 1.0f - 2.0f * (x * x + y * y) };
+    const float a = bodyYaw * 3.14159265f / 180.0f;
+    out[0] = eyes[0] - (u[0] * up - b[0] * ahead) - sinf(a) * ahead;
+    out[1] = eyes[1] - (u[1] * up - b[1] * ahead) + up;
+    out[2] = eyes[2] - (u[2] * up - b[2] * ahead) - cosf(a) * ahead;
+}
+
 // Which way the body faces. A head turns without it and a gaze down at the belt says little
 // about it, so it follows late, and hardly at all while looking down.
 struct BodyYaw {
@@ -225,6 +280,9 @@ struct BodyYaw {
         if (following) {
             float share = dt * 6.0f;
             yaw = Wrap(yaw + away * (share > 1.0f ? 1.0f : share));
+        } else if (!down && size > 12.0f) {
+            // Turned by less than that and staying there: that is the body too, by and by.
+            yaw = Wrap(yaw + away * (dt * 0.3f > 1.0f ? 1.0f : dt * 0.3f));
         }
         return yaw;
     }
@@ -353,7 +411,7 @@ enum Event {
     kEventGrip = 8,         // the hand has the slide
     kEventCock = 16,        // and has pulled it
     kEventRefused = 32,     // CS2 would not reload: full, or nothing left
-    kEventDrop = 64,        // the left hand let go of what it had
+    kEventDrop = 64,        // the left hand let go of what it had, and that is back on the belt
     kEventAskReload = 128,  // tell CS2 to reload
 };
 
@@ -385,6 +443,15 @@ struct HandReload {
         bool saw = false;           // and was seen doing it
         int clipBefore = 0;
         double askedAt = 0.0;
+        // For counting. CS2 takes a magazine off its reserve when its own reload ends, which is
+        // not when the hand takes one off the belt.
+        bool loaded = false;        // the hand has put one in that CS2 has not
+        bool spent = false;         // CS2 has taken this reload's off its reserve
+        int reserveAt = -1;         // its reserve when this reload began
+        int reserveSeen = -1;
+        int tries = 0;              // to get CS2 to finish what the hand has done
+        double nextAsk = 0.0;
+        int most = 0;               // the most rounds ever seen in it
         double used = 0.0;
     };
     static const int kGuns = 8;
@@ -396,6 +463,40 @@ struct HandReload {
     float gripFrom = 0.0f, gripBack = 0.0f;
     bool pulling = false;           // a squeeze that began at the magazine still in the gun
     bool wasReloading = false;
+    bool full = false;              // the last refusal was for a gun that is full
+    bool toldFull = false;
+
+    // How many are on the belt for the gun in hand: what CS2 says, less what the hand has taken
+    // and CS2 has not counted yet, and with what CS2 has counted and the hand has yet to take.
+    // -1 when CS2 does not say.
+    int Left(int reserve, const Gun * gun) const {
+        if (reserve < 0 || !gun) return -1;
+        const State * s = nullptr;
+        for (int i = 0; i < kGuns; i++) if (0 != current && states[i].weapon == current) s = &states[i];
+        int n = reserve - (inHand ? 1 : 0);
+        if (s && kEmpty == s->step && s->spent) n++;
+        if (s && s->loaded && !s->spent) n--;
+        const int most = AmmoFor(gun).spare;
+        if (most > 0 && n > most && reserve <= most) n = most;
+        return n < 0 ? 0 : n;
+    }
+
+    static bool IsFull(const State & s, const ReloadInput & in) {
+        const int rounds = AmmoFor(in.gun).rounds;
+        return rounds > 0 && in.clip >= rounds && in.clip >= s.most;
+    }
+
+    static void Ask(State & s, const ReloadInput & in) {
+        s.asked = true;
+        s.saw = in.reloading;
+        s.gameDone = s.spent = false;
+        s.clipBefore = in.clip;
+        s.reserveAt = in.reserve;
+        s.askedAt = in.now;
+    }
+
+    // Both the hand and CS2 are done with it.
+    static void Finish(State & s) { s.asked = s.saw = s.gameDone = s.loaded = s.spent = false; s.tries = 0; s.reserveAt = -1; }
 
     void Reset() { *this = HandReload(); }
 
@@ -457,11 +558,24 @@ struct HandReload {
             // What the left hand holds belongs to the gun before.
             if (inHand) { inHand = false; events |= kEventDrop; }
             current = in.weapon;
-            gripping = pulling = false;
+            gripping = pulling = toldFull = false;
             wasReloading = in.reloading;
+            State & back = Of(in.weapon, in.now);
+            back.tries = 0;
+            back.nextAsk = in.now + 0.6;         // CS2 is still drawing it
         }
         State & s = Of(in.weapon, in.now);
         const bool shells = kFeedShells == in.gun->feed;
+        if (in.clip > s.most) s.most = in.clip;
+
+        // A new round, or bought: CS2 has filled everything up, and nothing is half done.
+        if (in.reserve >= 0 && s.reserveSeen >= 0 && in.reserve > s.reserveSeen) {
+            if (inHand) { inHand = false; events |= kEventDrop; }
+            Finish(s);
+            s.step = kReady;
+            gripping = pulling = false;
+        }
+        s.reserveSeen = in.reserve;
 
         // --- what CS2 is doing ---
         const bool began = in.reloading && !wasReloading;
@@ -472,20 +586,40 @@ struct HandReload {
         // A tube is loaded shell by shell and may say so each time, so only an empty one counts.
         if (began && !s.asked && kReady == s.step && (!shells || 0 == in.clip)) {
             s.step = shells ? kUncocked : kEmpty;
-            s.asked = true; s.gameDone = false; s.clipBefore = in.clip; s.askedAt = in.now;
+            Ask(s, in);
+            s.loaded = false;
             events |= kEventEject;
         }
+        if ((s.asked || s.loaded) && in.reserve >= 0 && in.reserve < s.reserveAt) s.spent = true;
         if (s.asked && !s.gameDone) {
-            if (in.clip > s.clipBefore) s.gameDone = true;
+            if (in.clip > s.clipBefore) { s.gameDone = true; s.loaded = false; }
             else if (ended) { s.asked = false; }              // broken off: a weapon change, say
             else if (kEmpty == s.step && !s.saw && in.now - s.askedAt > (in.reloadingKnown ? 0.7 : 4.0)) {
                 // It never started. The gun is as it was.
-                s.asked = false;
+                Finish(s);
                 s.step = kReady;
+                full = true;
                 if (inHand) { inHand = false; events |= kEventDrop; }
                 events |= kEventRefused;
             }
         }
+        // The hand has put one in and CS2 broke its own reload off, for a weapon change, say. It
+        // is asked again, so that what was put in is what is in there; and after a few times in
+        // vain the magazine counts as never having left the belt.
+        if (s.loaded && !in.reloading && in.now >= s.nextAsk) {
+            if (shells) {
+                // CS2 stops by itself when the tube is full.
+                s.loaded = false;
+            } else if (0 != in.reserve && s.tries < 4) {
+                s.tries++;
+                s.nextAsk = in.now + (in.reloadingKnown ? 1.0 : 4.0);
+                Ask(s, in);
+                events |= kEventAskReload;
+            } else {
+                Finish(s);
+            }
+        }
+        if (kReady == s.step && s.gameDone) Finish(s);
 
         // --- the old magazine ---
         bool eject = in.ejectButton;
@@ -499,12 +633,15 @@ struct HandReload {
         if (pulling && (!in.holding || !in.handValid)) pulling = false;
         if (pulling && Away(in, in.gun->loadForward, in.gun->loadUp, 0.0f) > 0.10f + kPullOut) { pulling = false; eject = true; }
         if (eject && !shells && kReady == s.step) {
-            if (0 == in.reserve) {
+            // CS2 would say no to both, and throwing a magazine away for nothing would be a lie.
+            full = IsFull(s, in);
+            if (full || 0 == Left(in.reserve, in.gun) + (inHand ? 1 : 0)) {
                 events |= kEventRefused;
             } else {
                 s.step = kEmpty;
-                s.asked = true; s.saw = in.reloading; s.gameDone = false;
-                s.clipBefore = in.clip; s.askedAt = in.now;
+                Ask(s, in);
+                s.loaded = false;
+                s.tries = 0;
                 events |= kEventEject | kEventAskReload;
             }
         }
@@ -513,9 +650,10 @@ struct HandReload {
         if (in.handValid && in.grab) {
             if (in.atPouch) {
                 consumed = true;
-                if (!inHand && 0 != in.reserve) { inHand = true; events |= kEventTake; }
-                else if (!inHand && kEmpty == s.step) { inHand = true; events |= kEventTake; }   // CS2 has just used up the last of it
-                else if (!inHand) events |= kEventRefused;
+                toldFull = false;
+                if (inHand) { inHand = false; events |= kEventDrop; }                 // put back
+                else if (0 != Left(in.reserve, in.gun)) { inHand = true; events |= kEventTake; }
+                else { full = false; events |= kEventRefused; }
             } else if (inHand && Away(in, in.gun->loadForward, in.gun->loadUp, 0.0f) > 0.30f) {
                 // A second squeeze lets it go.
                 consumed = true;
@@ -523,24 +661,34 @@ struct HandReload {
                 events |= kEventDrop;
             }
         }
-        if (inHand && in.handValid && !in.atPouch
-            && Away(in, in.gun->loadForward, in.gun->loadUp, 0.0f) < kLoadReach && (shells || kEmpty == s.step)) {
+        const bool atWell = inHand && in.handValid && !in.atPouch && Away(in, in.gun->loadForward, in.gun->loadUp, 0.0f) < kLoadReach;
+        if (atWell && shells && IsFull(s, in)) {
+            // No room in the tube. It stays in the hand.
+            if (!toldFull) { toldFull = full = true; events |= kEventRefused; }
+        } else if (atWell && (shells || kEmpty == s.step)) {
             inHand = false;
             events |= kEventLoad;
             if (shells) {
                 // CS2 goes on feeding shells by itself until the tube is full or it is
                 // stopped by a shot; the hand starts it and the pump ends it.
-                if (!in.reloading) { events |= kEventAskReload; s.asked = true; s.saw = false; s.gameDone = false; s.clipBefore = in.clip; s.askedAt = in.now; }
-            } else if (!s.gameDone && !in.reloading) {
-                events |= kEventAskReload;
-                s.asked = true; s.saw = false; s.clipBefore = in.clip; s.askedAt = in.now;
+                if (!in.reloading) events |= kEventAskReload;
+                Ask(s, in);
+                s.loaded = true;
+                s.nextAsk = in.now + 0.8;
+            } else if (!s.gameDone) {
+                s.loaded = true;
+                s.nextAsk = in.now + (in.reloadingKnown ? 1.0 : 4.0);
+                s.tries = 0;
+                if (!in.reloading) { events |= kEventAskReload; Ask(s, in); }
+            } else {
+                Finish(s);
             }
             s.step = kUncocked;
             consumed = true;
         }
 
         // --- the slide, the bolt, the pump ---
-        if (in.shot && in.boltEveryShot && in.gun->everyShot && kReady == s.step) { s.step = kUncocked; s.asked = false; }
+        if (in.shot && in.boltEveryShot && in.gun->everyShot && kReady == s.step) s.step = kUncocked;
         if (in.handValid && in.grab && kUncocked == s.step && !inHand
             && Away(in, in.gun->cockForward, in.gun->cockUp, in.gun->cockRight) < kCockReach) {
             gripping = true;
@@ -558,7 +706,7 @@ struct HandReload {
             } else if (gripBack >= kCockPull) {
                 gripping = false;
                 s.step = kReady;
-                s.asked = false;
+                if (!s.loaded) Finish(s);
                 events |= kEventCock;
             }
         }

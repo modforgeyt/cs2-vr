@@ -2,7 +2,7 @@
 
 Play Counter-Strike 2 on a Valve Index through SteamVR, against bots or on a private server.
 
-**This version (0.5.1) has never been run in real CS2 or a headset by the people who made it.**
+**This version (0.6.0) has never been run in real CS2 or a headset by the people who made it.**
 It builds, and aiming, all 34 guns, the hand reload, the belt and the bomb pass against a stand-in for
 the game. Real CS2 is what your test is for.
 
@@ -56,6 +56,20 @@ and a name tell you that you are touching it. Squeeze the grip to take it.
   the front left, bomb in the middle. Grenades hang in a row on your chest: decoy, HE, flash,
   smoke, fire.
 - **Left hand:** ammo on the left hip, and a lighter there while you hold a molotov.
+- **Put it back:** hold what you have at its own empty place, muzzle down, and squeeze. A gun
+  leaves you with the knife, anything else with a gun, because CS2 never leaves a hand empty.
+
+### Ammo
+
+The left hip shows what CS2 says you have left for the gun in your hand, with the number beside
+it. An empty place is a magazine you have used. The number turns yellow at the last one and red at none.
+
+- CS2 counts whole magazines since March 2026: 2 to 4 for each gun, 32 shells for a shotgun with a
+  tube. Rounds left in a magazine you take out are lost.
+- A fresh magazine you let go of, or put back on your hip with another squeeze, is on the belt again.
+- A full gun keeps its magazine, and so does one with none left on the belt.
+- Deathmatch and Arms Race have endless ammo in CS2. Bot matches started here turn that off. On a
+  server that has it, the belt shows the endless sign.
 
 ### Reloading
 
@@ -150,7 +164,8 @@ Then start a bot match in Practice and stop at the first check that fails.
 2. Left stick walks where you look, right stick turns.
 3. The gun sits in your hand at the right size, and shots land on the crosshair, near and far.
 4. Look down: the belt is at your waist. Take the knife, the pistol, the rifle and a grenade.
-5. Reload a Glock and an AK-47 by hand, start to finish.
+5. Reload a Glock and an AK-47 by hand, start to finish. The number on your left hip goes down by
+   one each time and matches CS2's own. At 0 there is nothing to take.
 6. The same with a Nova, an AWP, a Negev and the R8 revolver.
 7. Pull the trigger halfway through a reload: it must not fire.
 8. Take the knife: a swing slashes once, a thrust stabs once, and walking or reaching for the

@@ -21,7 +21,7 @@ struct Part {
     float colour[4];     // as seen, and how solid
 };
 
-const int kMostParts = 96;
+const int kMostParts = 128;
 
 struct Scene {
     int count = 0;

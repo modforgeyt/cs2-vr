@@ -6,22 +6,26 @@
 
 using namespace AfxVrBody;
 
-// CS2's half: it reloads when told to, takes its time, and counts the rounds.
+// CS2's half since March 2026: it reloads when told to, takes its time, throws away what was
+// left in the magazine and takes a whole one off its reserve.
 struct Server {
-    int clip = 12, size = 30, reserve = 90;
-    bool reloading = false, shells = false;
+    int clip = 5, size = 30, reserve = 3;
+    bool reloading = false, shells = false, endless = false;
     double since = 0.0;
     void Reload(double now) { if (!reloading && clip < size && reserve > 0) { reloading = true; since = now; } }
     void Tick(double now) {
         if (!reloading) return;
         if (shells) {
-            if (now - since >= 0.5) { since = now; clip++; reserve--; if (clip >= size || 0 == reserve) reloading = false; }
+            if (now - since >= 0.5) { since = now; clip++; if (!endless) reserve--; if (clip >= size || 0 == reserve) reloading = false; }
         } else if (now - since >= 2.4) {
-            int n = size - clip < reserve ? size - clip : reserve;
-            clip += n; reserve -= n; reloading = false;
+            clip = size; if (!endless) reserve--; reloading = false;
         }
     }
     void Switch() { reloading = false; }
+    void Fill(int index) {
+        const Ammo a = AmmoFor(GunByIndex(index));
+        size = a.rounds; reserve = a.spare; clip = size / 2; shells = kFeedShells == GunByIndex(index)->feed; reloading = false;
+    }
 };
 
 struct Rig {
@@ -34,7 +38,8 @@ struct Rig {
     bool squeeze = false, was = false, pouch = false, known = true, bolts = false, shot = false;
     int all = 0;
 
-    explicit Rig(int index) : gun(GunByIndex(index)) {}
+    explicit Rig(int index) : gun(GunByIndex(index)) { server.Fill(index); }
+    int Left() const { return hand.Left(server.reserve, gun); }
     int Frame(bool eject = false) {
         now += 1.0 / 90.0;
         server.Tick(now);
@@ -69,6 +74,7 @@ static void TestGuns() {
     for (int i : all) {
         const Gun * g = GunByIndex(i);
         CHECK(g && kFeedNone != g->feed && (kSlotPrimary == g->slot || kSlotPistol == g->slot));
+        CHECK(AmmoFor(g).rounds > 0 && AmmoFor(g).spare >= 2);
     }
     CHECK(GunByIndex(507) && kSlotKnife == GunByIndex(507)->slot);
     CHECK(GunByIndex(31) && kFeedNone == GunByIndex(31)->feed);
@@ -122,7 +128,8 @@ static void TestReload() {
         CHECK((e & kEventGrip) && (e & kEventCock));
         CHECK(r.hand.CanFire());
         r.Frames(400);
-        CHECK(30 == r.server.clip && r.hand.CanFire());
+        CHECK(r.server.size == r.server.clip && r.hand.CanFire());
+        CHECK(AmmoFor(r.gun).spare - 1 == r.server.reserve && r.server.reserve == r.Left());
         // Never sooner than the game.
         CHECK(!(r.all & kEventRefused));
     }
@@ -151,6 +158,8 @@ static void TestSlowHand() {
     CHECK(p.all & kEventLoad);
     p.Cock();
     CHECK(p.hand.CanFire());
+    p.Frames(300);
+    CHECK(2 == p.server.reserve && 2 == p.Left());
 
     check::Case("pulling the old magazine out by hand");
     Rig h(16);
@@ -164,27 +173,35 @@ static void TestSlowHand() {
 }
 
 static void TestRefused() {
-    check::Case("a full gun is not taken apart for long");
+    check::Case("a full gun is not taken apart");
     Rig r(7);
     r.server.clip = 30;
-    r.Frame(true);
-    int e = r.Frames(90);
-    CHECK((e & kEventRefused) && r.hand.CanFire());
+    int e = r.Frame(true);
+    CHECK((e & kEventRefused) && !(e & kEventEject) && r.hand.full && r.hand.CanFire() && 3 == r.Left());
+    // CS2 says no for a reason of its own
+    Rig w(7);
+    w.server.size = 15; w.server.clip = 15;
+    CHECK(w.Frame(true) & kEventEject);
+    w.Take();
+    CHECK(2 == w.Left());
+    e = w.Frames(90);
+    CHECK((e & kEventRefused) && w.hand.CanFire() && !w.hand.inHand && 3 == w.Left());
 
     check::Case("nothing left to load");
     Rig n(7);
     n.server.reserve = 0;
     CHECK(n.Frame(true) & kEventRefused);
     CHECK(n.hand.CanFire());
-    CHECK(!(n.Take() & kEventTake));
+    CHECK(!(n.Take() & kEventTake) && !n.hand.full && 0 == n.Left());
 
     check::Case("the last magazine: CS2 has already counted it when the hand gets there");
     Rig l(7);
-    l.server.clip = 5; l.server.reserve = 10;
+    l.server.reserve = 1;
     l.Frame(true);
     l.Frames(400);
-    CHECK(0 == l.server.reserve && 15 == l.server.clip);
+    CHECK(0 == l.server.reserve && 30 == l.server.clip && 1 == l.Left());
     CHECK(l.Take() & kEventTake);
+    CHECK(0 == l.Left());
     CHECK(l.Load() & kEventLoad);
     l.Cock();
     CHECK(l.hand.CanFire());
@@ -195,10 +212,12 @@ static void TestSwitch() {
     Rig r(7);
     r.Frame(true);
     r.Frames(30);
-    r.server.Switch(); r.weapon = 78; r.gun = GunByIndex(4); r.server.clip = 20;
+    const Server ak = r.server;
+    r.server.Switch(); r.weapon = 78; r.gun = GunByIndex(4); r.server.Fill(4);
     r.Frames(20);
     CHECK(r.hand.CanFire());
-    r.weapon = 77; r.gun = GunByIndex(7); r.server.clip = 12;
+    CHECK(3 == r.Left());
+    r.weapon = 77; r.gun = GunByIndex(7); r.server = ak; r.server.reloading = false;
     r.Frames(20);
     CHECK(!r.hand.CanFire());
     r.Take();
@@ -206,7 +225,7 @@ static void TestSwitch() {
     CHECK((e & kEventLoad) && (e & kEventAskReload));     // CS2's own was broken off
     r.Cock();
     r.Frames(300);
-    CHECK(r.hand.CanFire() && 30 == r.server.clip);
+    CHECK(r.hand.CanFire() && 30 == r.server.clip && 2 == r.Left() && 2 == r.server.reserve);
 
     check::Case("CS2 reloads an empty gun by itself: the hand still has to");
     Rig a(7);
@@ -228,7 +247,7 @@ static void TestShells() {
     for (int index : { 35, 29, 25 }) {
         check::Case(GunByIndex(index)->name);
         Rig r(index);
-        r.server.shells = true; r.server.size = 8; r.server.clip = 3; r.server.reserve = 32;
+        r.server.clip = 3;
         r.Frames(5);
         CHECK(!(r.Frame(true) & kEventEject));         // no magazine to drop
         CHECK(r.Take() & kEventTake);
@@ -242,7 +261,13 @@ static void TestShells() {
         CHECK(r.Cock() & kEventCock);
         CHECK(r.hand.CanFire());
         r.Frames(400);
-        CHECK(8 == r.server.clip && r.hand.CanFire());
+        CHECK(r.server.size == r.server.clip && r.hand.CanFire());
+        CHECK(32 - (r.server.size - 3) == r.server.reserve && r.server.reserve == r.Left());
+        // Full: the shell stays in the hand, and goes back.
+        r.Take();
+        CHECK((r.Load() & kEventRefused) && r.hand.full && r.hand.inHand && r.server.reserve - 1 == r.Left());
+        r.pouch = true; CHECK(r.Grab() & kEventDrop); r.pouch = false;
+        CHECK(r.server.reserve == r.Left() && r.hand.CanFire());
     }
     check::Case("a bolt worked after every shot, for whoever wants it");
     Rig b(9);
@@ -264,9 +289,116 @@ static void TestUnknown() {
     r.Take(); r.Load(); r.Cock();
     CHECK(r.hand.CanFire());
     Rig full(7);
-    full.known = false; full.server.clip = 30;
+    full.known = false; full.server.size = 20; full.server.clip = 20;
     full.Frame(true);
     CHECK((full.Frames(400) & kEventRefused) && full.hand.CanFire());
+}
+
+static void TestCount() {
+    check::Case("the belt counts what the hands do, and ends where CS2 does");
+    {
+        Rig r(7);
+        r.Frames(3); CHECK(3 == r.Left());
+        r.Take(); CHECK(2 == r.Left());                                  // in the hand
+        r.f = -0.6f; CHECK((r.Grab() & kEventDrop) && 3 == r.Left());    // let go of
+        r.Take(); r.pouch = true; CHECK((r.Grab() & kEventDrop) && 3 == r.Left()); r.pouch = false;     // put back
+        r.Frame(true); r.Frames(5); CHECK(3 == r.Left());                // the old one is out
+        r.Take(); r.Load(); CHECK(2 == r.Left() && 3 == r.server.reserve);
+        r.Cock(); CHECK(2 == r.Left());
+        r.Frames(300); CHECK(2 == r.Left() && 2 == r.server.reserve && 30 == r.server.clip);
+    }
+    check::Case("a slow hand: CS2 has counted the one still on the belt");
+    {
+        Rig r(7);
+        r.Frame(true); r.Frames(300);
+        CHECK(2 == r.server.reserve && 3 == r.Left());
+        r.Take(); CHECK(2 == r.Left());
+        r.f = -0.6f; r.Grab(); CHECK(3 == r.Left());
+        r.Take(); r.Load(); CHECK(2 == r.Left());
+        r.Cock(); r.Frames(10); CHECK(2 == r.Left() && r.hand.CanFire());
+    }
+    check::Case("until there are none, and not one more");
+    {
+        Rig r(9);
+        int put = 0;
+        for (int i = 0; i < 6; i++) {
+            r.server.clip = 1;
+            r.Frame(true);
+            if (!(r.Take() & kEventTake)) continue;
+            if (r.Load() & kEventLoad) put++;
+            r.Cock(); r.Frames(300);
+        }
+        CHECK(2 == put && 0 == r.server.reserve && 0 == r.Left() && 1 == r.server.clip && r.hand.CanFire());
+    }
+    check::Case("put in by hand, and CS2 broke its own off: it is asked again");
+    {
+        Rig r(7);
+        r.Frame(true); r.Take(); r.Load(); r.Cock();
+        const Server ak = r.server;
+        r.weapon = 78; r.gun = GunByIndex(4); r.server.Fill(4); r.Frames(30);
+        CHECK(3 == r.Left() && r.hand.CanFire());
+        r.weapon = 77; r.gun = GunByIndex(7); r.server = ak; r.server.reloading = false; r.Frames(20);
+        CHECK(2 == r.Left());
+        r.Frames(300);
+        CHECK(30 == r.server.clip && 2 == r.server.reserve && 2 == r.Left());
+        // And if CS2 will not have it, the magazine is on the belt.
+        Rig n(7);
+        n.Frame(true); n.Take(); n.Load(); n.Cock();
+        n.server.reloading = false; n.server.size = 0; n.Frames(700);
+        CHECK(15 == n.server.clip && 3 == n.server.reserve && 3 == n.Left() && n.hand.CanFire());
+    }
+    check::Case("a new round fills everything up");
+    {
+        Rig r(7);
+        r.server.reserve = 1;
+        r.Frame(true); r.Frames(300); CHECK(1 == r.Left());
+        r.server.clip = 30; r.server.reserve = 3; r.Frames(2);
+        CHECK(3 == r.Left() && r.hand.CanFire());
+    }
+    check::Case("endless, and not known");
+    {
+        Rig r(7);
+        r.server.endless = true;
+        for (int i = 0; i < 5; i++) { r.server.clip = 5; r.Frame(true); r.Take(); CHECK(r.Load() & kEventLoad); r.Cock(); r.Frames(300); CHECK(30 == r.server.clip && 3 == r.Left() && r.hand.CanFire()); }
+        Rig u(7);
+        u.server.reserve = 3;
+        CHECK(-1 == u.hand.Left(-1, u.gun));
+    }
+    check::Case("anything at all in any order: never below none, never above what fits, never apart from CS2");
+    unsigned seed = 1;
+    auto Dice = [&seed](int n) { seed = seed * 1103515245u + 12345u; return (int)((seed >> 16) % (unsigned)n); };
+    int loads = 0, wrong = 0, stuck = 0, handed = 0;
+    for (int run = 0; run < 1500; run++) {
+        const int kinds[2] = { 0 == run % 3 ? 35 : (0 == run % 2 ? 7 : 16), 0 == run % 5 ? 64 : 4 };
+        Rig r(kinds[0]);
+        Server guns[2]; guns[0].Fill(kinds[0]); guns[1].Fill(kinds[1]);
+        int on = 0;
+        r.server = guns[0];
+        for (int step = 0; step < 60; step++) {
+            switch (Dice(9)) {
+            case 0: r.Frame(true); break;
+            case 1: r.Take(); break;
+            case 2: if (r.Load() & kEventLoad) loads++; break;
+            case 3: r.Cock(); break;
+            case 4: r.f = -0.6f; r.Grab(); break;
+            case 5: r.Frames(1 + Dice(280)); break;
+            case 6: if (r.hand.CanFire() && !r.server.reloading && r.server.clip > 0) { r.server.clip -= 1 + Dice(r.server.clip); r.Frame(); } break;
+            case 7: r.server.Switch(); guns[on] = r.server; on ^= 1; r.server = guns[on]; r.gun = GunByIndex(kinds[on]); r.weapon = 77 + (unsigned)on; r.Frames(3); break;
+            case 8: if (0 == Dice(4)) { r.server.Fill(kinds[on]); r.Frames(2); } break;
+            }
+            const int left = r.Left(), most = AmmoFor(r.gun).spare;
+            if (left < 0 || left > most) wrong++;
+        }
+        // Left alone for a while with an empty hand, and finished if something is half done.
+        if (r.hand.inHand) { r.f = -0.6f; r.Grab(); }
+        r.Frames(700);
+        if (kEmpty == r.hand.StepNow()) { if (r.Take() & kEventTake) { r.Load(); handed++; } else stuck++; }
+        if (kUncocked == r.hand.StepNow()) r.Cock();
+        r.Frames(700);
+        if (r.Left() != r.server.reserve || !r.hand.CanFire()) wrong++;
+    }
+    printf("  %d loaded, %d finished by hand, %d wrong, %d stuck\n", loads, handed, wrong, stuck);
+    CHECK(0 == wrong); CHECK(0 == stuck); CHECK(loads > 1000 && handed > 300);
 }
 
 static void TestBelt() {
@@ -289,6 +421,41 @@ static void TestBelt() {
     ToRoom(SlotPlace(kSlotPistol, 0.62f), eyes, 90.0f, at);         // facing left, so the hip is ahead of -z
     CHECK(at[2] < eyes[2] - 0.15f);
 
+    check::Case("half way between two, it stays with the one it was at");
+    {
+        float a[3], b[3], mid[3];
+        ToRoom(SlotPlace(kSlotHe, 0.62f), eyes, 0.0f, a); ToRoom(SlotPlace(kSlotFlash, 0.62f), eyes, 0.0f, b);
+        for (int k = 0; k < 3; k++) mid[k] = 0.5f * (a[k] + b[k]);
+        CHECK(kSlotHe == SlotAt(mid, eyes, 0.0f, 0.62f, all, kSlotHe) && kSlotFlash == SlotAt(mid, eyes, 0.0f, 0.62f, all, kSlotFlash));
+        CHECK(kSlotFlash == SlotAt(b, eyes, 0.0f, 0.62f, all, kSlotHe));
+    }
+
+    check::Case("put back where it came from, muzzle down, and something else comes out");
+    for (int s = 0; s < kSlotCount; s++) {
+        ToRoom(SlotPlace(s, 0.62f), eyes, 20.0f, at);
+        CHECK(PutsBack(s, at, eyes, 20.0f, 0.62f, 70.0f));
+        CHECK(!PutsBack(s, at, eyes, 20.0f, 0.62f, 5.0f));              // fired from the hip
+        const int next = AfterPutBack(s, all & ~(1u << s));
+        CHECK(next != s && kSlotNone != next && SlotCommand(next));
+    }
+    CHECK(!PutsBack(kSlotNone, at, eyes, 20.0f, 0.62f, 70.0f) && kSlotNone == AfterPutBack(kSlotKnife, 0));
+    CHECK(kSlotKnife == AfterPutBack(kSlotPrimary, all) && kSlotPrimary == AfterPutBack(kSlotHe, all) && kSlotPistol == AfterPutBack(kSlotBomb, all & ~1u));
+
+    check::Case("looking down at the belt, or aside, does not move it");
+    for (float body = -90.0f; body <= 90.0f; body += 90.0f) for (float look = 0.0f; look <= 75.0f; look += 25.0f) for (float aside = -40.0f; aside <= 40.0f; aside += 40.0f) {
+        // A neck that stays where it is.
+        const float neck[3] = { 0.1f, 1.5f, -0.3f }, y = (body + aside) * 3.14159265f / 360.0f, x = -look * 3.14159265f / 360.0f;
+        const float q[4] = { cosf(y) * sinf(x), sinf(y) * cosf(x), -sinf(y) * sinf(x), cosf(y) * cosf(x) };
+        const float a = (body + aside) * 3.14159265f / 180.0f, l = -look * 3.14159265f / 180.0f, up = 0.09f, ahead = 0.09f;
+        const float flat = ahead * cosf(l) - up * sinf(l), high = up * cosf(l) + ahead * sinf(l);
+        const float e[3] = { neck[0] - sinf(a) * flat, neck[1] + high, neck[2] - cosf(a) * flat };
+        float out[3];
+        BodyEyes(e, q, body, out);
+        const float b = body * 3.14159265f / 180.0f;
+        const float still[3] = { neck[0] - sinf(b) * ahead, neck[1] + up, neck[2] - cosf(b) * ahead };
+        CHECK(Distance(out, still) < 0.002f);
+    }
+
     check::Case("a hand holding a gun up to aim is nowhere near a slot");
     const float aiming[3] = { 0.45f, 1.42f, -0.6f };
     CHECK(kSlotNone == SlotAt(aiming, eyes, 0.0f, 0.62f, all));
@@ -296,10 +463,13 @@ static void TestBelt() {
     check::Case("the body follows a turn and not a glance");
     BodyYaw b;
     b.Step(0.0f, 0.0f, 0.01f);
-    for (int i = 0; i < 200; i++) b.Step(30.0f, 0.0f, 0.01f);
-    CHECK(0.0f == b.yaw);
+    for (int i = 0; i < 50; i++) b.Step(30.0f, 0.0f, 0.01f);
+    CHECK(fabsf(b.yaw) < 6.0f);
+    const float was = b.yaw;
     for (int i = 0; i < 200; i++) b.Step(60.0f, -60.0f, 0.01f);
-    CHECK(0.0f == b.yaw);
+    CHECK(was == b.yaw);
+    for (int i = 0; i < 1000; i++) b.Step(40.0f, 0.0f, 0.01f);           // and stays there: that is the body
+    CHECK(fabsf(b.yaw - 40.0f) < 13.0f);
     for (int i = 0; i < 300; i++) b.Step(170.0f, 0.0f, 0.01f);
     CHECK(fabsf(BodyYaw::Wrap(b.yaw - 170.0f)) < 11.0f);
 }
@@ -403,6 +573,7 @@ static void RunTests() {
     TestSwitch();
     TestShells();
     TestUnknown();
+    TestCount();
     TestBelt();
     TestInGun();
     TestLeftHanging();

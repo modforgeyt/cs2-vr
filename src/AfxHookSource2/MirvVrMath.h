@@ -202,6 +202,27 @@ inline void YawThenPitchQuat(float yawRadians, float pitchRadians,
     z = (float)(-sy * sp);
 }
 
+// Facing the eyes from `at`, and the right way up for the head as it is held. By yaw and pitch
+// alone, words at the hip lie on their side for somebody who looks down at them.
+inline void FaceEyesQuat(const float at[3], const float eyes[3], const float headUp[3], float out[4]) {
+    float z[3] = { eyes[0] - at[0], eyes[1] - at[1], eyes[2] - at[2] };
+    float n = sqrtf(z[0] * z[0] + z[1] * z[1] + z[2] * z[2]);
+    out[0] = out[1] = out[2] = 0.0f; out[3] = 1.0f;
+    if (!(n > 1e-4f)) return;
+    for (int k = 0; k < 3; k++) z[k] /= n;
+    float x[3] = { headUp[1] * z[2] - headUp[2] * z[1], headUp[2] * z[0] - headUp[0] * z[2], headUp[0] * z[1] - headUp[1] * z[0] };
+    n = sqrtf(x[0] * x[0] + x[1] * x[1] + x[2] * x[2]);
+    if (!(n > 1e-3f)) return;
+    for (int k = 0; k < 3; k++) x[k] /= n;
+    const float y[3] = { z[1] * x[2] - z[2] * x[1], z[2] * x[0] - z[0] * x[2], z[0] * x[1] - z[1] * x[0] };
+    // From the three axes, by the largest of the four so that nothing is divided by nought.
+    const float w4 = 1.0f + x[0] + y[1] + z[2], x4 = 1.0f + x[0] - y[1] - z[2], y4 = 1.0f - x[0] + y[1] - z[2], z4 = 1.0f - x[0] - y[1] + z[2];
+    if (w4 >= x4 && w4 >= y4 && w4 >= z4) { const float s = 0.5f / sqrtf(w4); out[3] = w4 * s; out[0] = (y[2] - z[1]) * s; out[1] = (z[0] - x[2]) * s; out[2] = (x[1] - y[0]) * s; }
+    else if (x4 >= y4 && x4 >= z4) { const float s = 0.5f / sqrtf(x4); out[0] = x4 * s; out[3] = (y[2] - z[1]) * s; out[1] = (y[0] + x[1]) * s; out[2] = (z[0] + x[2]) * s; }
+    else if (y4 >= z4) { const float s = 0.5f / sqrtf(y4); out[1] = y4 * s; out[3] = (z[0] - x[2]) * s; out[0] = (y[0] + x[1]) * s; out[2] = (z[1] + y[2]) * s; }
+    else { const float s = 0.5f / sqrtf(z4); out[2] = z4 * s; out[3] = (x[1] - y[0]) * s; out[0] = (z[0] + x[2]) * s; out[1] = (z[1] + y[2]) * s; }
+}
+
 // One inch per Source unit, which is what makes a metre of room 39.37 units of map.
 const float kUnitsPerMetre = 39.3700787f;
 

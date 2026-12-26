@@ -243,18 +243,34 @@ std::string AfxVr_MenuRoom() {
     return AfxVrScene::MapFor("");
 }
 
-bool AfxVr_HaveMap(const std::string & map) {
-    // cs2.exe is in game\\bin\\win64, and the maps are in game\\csgo\\maps.
+namespace {
+// cs2.exe is in game\\bin\\win64, and everything else in game\\csgo.
+std::wstring CsgoFolder() {
     wchar_t path[MAX_PATH];
     const DWORD n = GetModuleFileNameW(nullptr, path, MAX_PATH);
-    if (0 == n || n >= MAX_PATH) return false;
+    if (0 == n || n >= MAX_PATH) return std::wstring();
     std::wstring file(path, n);
     for (int up = 0; up < 3; up++) {
         const size_t at = file.find_last_of(L"\\/");
-        if (std::wstring::npos == at) return false;
+        if (std::wstring::npos == at) return std::wstring();
         file.resize(at);
     }
-    file += L"\\csgo\\maps\\" + std::wstring(map.begin(), map.end()) + L".vpk";
+    return file + L"\\csgo";
+}
+} // namespace
+
+std::string AfxVr_ModelFolder() {
+    const std::wstring w = CsgoFolder();
+    std::string out(w.size() * 4, '\0');
+    const int n = w.empty() ? 0 : WideCharToMultiByte(CP_UTF8, 0, w.c_str(), (int)w.size(), &out[0], (int)out.size(), nullptr, nullptr);
+    out.resize(n > 0 ? (size_t)n : 0);
+    return out;
+}
+
+bool AfxVr_HaveMap(const std::string & map) {
+    std::wstring file = CsgoFolder();
+    if (file.empty()) return false;
+    file += L"\\maps\\" + std::wstring(map.begin(), map.end()) + L".vpk";
     return INVALID_FILE_ATTRIBUTES != GetFileAttributesW(file.c_str());
 }
 

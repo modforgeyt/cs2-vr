@@ -17,6 +17,7 @@ bool SettingsPath(const wchar_t * name, wchar_t * out, size_t size) {
 void LoadSettingsOnce() {
     if (g_SettingsLoaded) return;
     g_SettingsLoaded = true;
+    MirvVrText::Prepare();
 
     wchar_t path[MAX_PATH * 2];
     FILE * f = nullptr;

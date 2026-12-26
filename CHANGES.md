@@ -48,3 +48,8 @@ change made here.
   weapons can be put back; it stays in place when you look down, and follows a small turn of the
   body; a hand between two places does not flutter; the second fire grenade is not hidden by the
   first; words over the belt are the right way up for somebody looking down.
+- 0.7.0: two belts, by team: a black webbing duty belt for CT, worn leather and canvas for T, with
+  holsters, pouches, buckles and stitching, lit by the picture around the player and with shadows.
+  The weapons, grenades, bomb and magazines on it are CS2's own models, read from the installed game
+  while it runs, with detailed ones made by the mod where that fails. The pin, the lighter, the
+  keypad and the note are remade. Settings for the belt's detail and for whose models it uses.

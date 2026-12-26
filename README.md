@@ -2,7 +2,7 @@
 
 Play Counter-Strike 2 on a Valve Index through SteamVR, against bots or on a private server.
 
-**This version (0.6.0) has never been run in real CS2 or a headset by the people who made it.**
+**This version (0.7.0) has never been run in real CS2 or a headset by the people who made it.**
 It builds, and aiming, all 34 guns, the hand reload, the belt and the bomb pass against a stand-in for
 the game. Real CS2 is what your test is for.
 
@@ -58,6 +58,20 @@ and a name tell you that you are touching it. Squeeze the grip to take it.
 - **Left hand:** ammo on the left hip, and a lighter there while you hold a molotov.
 - **Put it back:** hold what you have at its own empty place, muzzle down, and squeeze. A gun
   leaves you with the knife, anything else with a gun, because CS2 never leaves a hand empty.
+
+### How it looks
+
+A CT wears a black webbing duty belt with a holster and closed pouches. A T wears worn leather and
+canvas. It changes with your team.
+
+- **CS2's own models:** the guns, knives, grenades, bomb and most magazines on the belt are meant to
+  be CS2's, read from your installed game while it runs. Nothing is copied or changed. They show in
+  their standard finish, not with your skin.
+- **The mod's own:** the belts, pouches, shells, pin, lighter, keypad and note. The mod also has its
+  own stand-in for every weapon, which you see if CS2's cannot be read. To compare, change Weapon
+  models on the VR menu's Belt page.
+- **Belt detail** on the Graphics page sets how fine it is, with shadows from Medium up. The presets
+  set it too.
 
 ### Ammo
 
@@ -151,7 +165,7 @@ still, and it goes where you point.
 
 **VR menu, Belt page:** move the belt up or down, turn hand reloading, grenade pins, knife
 swings, the bomb's code or the belt off, choose how hard a knife swing has to be, or work bolts and pumps after
-every shot. **Play page:** stop showing your hands to others.
+every shot. Weapon models switches the belt between CS2's models and the mod's. **Play page:** stop showing your hands to others.
 
 ## Test
 
@@ -163,7 +177,8 @@ Then start a bot match in Practice and stop at the first check that fails.
 1. CS2's picture reaches the headset, and both eyes agree. Turning your head turns the view.
 2. Left stick walks where you look, right stick turns.
 3. The gun sits in your hand at the right size, and shots land on the crosshair, near and far.
-4. Look down: the belt is at your waist. Take the knife, the pistol, the rifle and a grenade.
+4. Look down: the belt is at your waist, and right for your team. Take the knife, the pistol, the
+   rifle and a grenade. Are the weapons on it CS2's own? Do any point the wrong way?
 5. Reload a Glock and an AK-47 by hand, start to finish. The number on your left hip goes down by
    one each time and matches CS2's own. At 0 there is nothing to take.
 6. The same with a Nova, an AWP, a Negev and the R8 revolver.
@@ -197,14 +212,18 @@ addresses, so look it over first.
   server they may also depend on its login token.
 - When you hold the trigger, CS2 still plays its own animation of pulling the pin or lighting
   the rag, after yours.
-- The belt, the magazines, the pins and the lighter are simple shapes, always drawn in front of the game's picture.
+- CS2's own models on the belt have never been tried with the real game's files. If one is wrong,
+  set Weapon models to The mod's.
+- The belt cannot show your skins: CS2 paints those as it draws the weapon in your hand.
+- The belt and everything on it are drawn in front of the game's picture, also in front of a wall
+  or CS2's own hands. Their light is worked out from the picture around you, not read from CS2.
 - In the menu's room you do not see a body of your own, and CS2 may show its pause menu's extra
   buttons for a moment.
 - The gun hand is the right one. There is no left-handed layout yet.
 - [VR] by your name is a request to the server. A real server may ignore it.
 - Players on a normal screen see CS2's own body and reload, not your real arms. The server add-on
   is meant to change that, and has not been tried with this version yet.
-- The keypad and the note are flat pictures. CS2 still plays its own typing on the bomb.
+- The keypad and the note are flat pictures with drawn relief. CS2 still plays its own typing on the bomb.
 - The revolver fires after you hold the trigger for a moment. B fans it.
 - Very close up, trust the crosshair and not the barrel: CS2 fires from your eye, and your hand
   is beside it. The two meet about 50 feet out.
@@ -216,7 +235,8 @@ addresses, so look it over first.
 
 - Nothing in the headset: close CS2, check SteamVR shows the Index, run `cs2vr.exe check`.
 - SteamVR closed or crashed: start it again, then press `r` and Enter in the cs2vr window.
-- Game too slow: left trackpad, Graphics, Preset, Performance. Some settings need a restart.
+- Game too slow: left trackpad, Graphics, Preset, Performance. That also makes the belt simpler.
+  Some settings need a restart.
 - To undo all settings: delete the `settings` folder beside `cs2vr.exe`.
 
 ## Remove it

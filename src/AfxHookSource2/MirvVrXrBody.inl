@@ -1,6 +1,8 @@
 // The belt and the reload, joined to the headset, the game and the picture. The rules are in
 // MirvVrBody.h. Part of MirvVrXr.cpp, included inside its anonymous namespace.
 
+static_assert(MirvVrGear::kSlots == AfxVrBody::kSlotCount, "the slots of the belt");
+
 AfxVrBody::HandReload g_Reload;
 AfxVrBody::GrenadeHands g_Grenade;
 AfxVrBomb::Keypad g_Pad;                     // the bomb's; see MirvVrXrBomb.inl
@@ -36,7 +38,7 @@ double g_HintUntil = 0.0;
 std::string g_HintOnce;                      // said for a moment, ahead of the standing advice
 
 // A magazine that has been let go of.
-struct Falling { bool on = false; float at[3] = {}, speed[3] = {}; XrQuaternionf turn = {}; double since = 0.0; int feed = 0; float length = 0.0f; };
+struct Falling { bool on = false; float at[3] = {}, speed[3] = {}; XrQuaternionf turn = {}; double since = 0.0; int feed = 0, item = 0; };
 Falling g_Falling[4];
 
 const AfxVrBody::Gun * GunInHand() {
@@ -110,7 +112,7 @@ void LetFall(const XrVector3f & at, const XrQuaternionf & turn, const AfxVrBody:
     f.turn = turn;
     f.since = NowSeconds();
     f.feed = gun ? gun->feed : AfxVrBody::kFeedMagazine;
-    f.length = gun ? gun->length : 0.5f;
+    f.item = gun ? gun->index : 7;
 }
 
 void StopBody() {
@@ -323,133 +325,83 @@ bool FireAllowed(bool pressed, HeldBack & button) {
 
 // --- drawing it -------------------------------------------------------------------------
 
-void AddPart(int shape, const XrVector3f & at, const XrQuaternionf & q, float hx, float hy, float hz, unsigned rgb, float solid) {
-    if (g_Scene.count >= MirvVrProps::kMostParts || solid <= 0.02f) return;
-    MirvVrProps::Part & p = g_Scene.parts[g_Scene.count++];
-    p.shape = shape;
+// Adds one thing to what is drawn; see MirvVrGear.h for what there is.
+MirvVrProps::Item * AddItem(int thing, const XrVector3f & at, const XrQuaternionf & q, float solid) {
+    if (g_Scene.count >= MirvVrProps::kMostItems || solid <= 0.02f) return nullptr;
+    MirvVrProps::Item & p = g_Scene.items[g_Scene.count++];
+    p.thing = thing;
     p.at[0] = at.x; p.at[1] = at.y; p.at[2] = at.z;
     p.turn[0] = q.x; p.turn[1] = q.y; p.turn[2] = q.z; p.turn[3] = q.w;
-    p.half[0] = hx; p.half[1] = hy; p.half[2] = hz;
-    p.colour[0] = (float)((rgb >> 16) & 255) / 255.0f;
-    p.colour[1] = (float)((rgb >> 8) & 255) / 255.0f;
-    p.colour[2] = (float)(rgb & 255) / 255.0f;
-    p.colour[3] = solid;
+    for (int k = 0; k < 3; k++) p.size[k] = p.tint[k] = 1.0f;
+    p.solid = solid;
+    p.lit = p.self = 0.0f;
+    p.worn = false;
+    return &p;
 }
 
-// A thing made of parts: where its middle is and which way it is turned.
+void Tint(MirvVrProps::Item * p, unsigned rgb) {
+    if (!p) return;
+    for (int k = 0; k < 3; k++) p->tint[k] = powf((float)((rgb >> (16 - 8 * k)) & 255) / 255.0f, 2.2f);
+}
+
+// Where something is and which way it is turned.
 struct Thing {
     XrVector3f at;
     XrQuaternionf turn;
     float solid;
-    void Add(int shape, float x, float y, float z, float hx, float hy, float hz, unsigned rgb) const {
-        XrVector3f d = Turned(turn, x, y, z);
-        const XrVector3f p = { at.x + d.x, at.y + d.y, at.z + d.z };
-        AddPart(shape, p, turn, hx, hy, hz, rgb, solid);
+    XrVector3f Point(float x, float y, float z) const { const XrVector3f d = Turned(turn, x, y, z); const XrVector3f p = { at.x + d.x, at.y + d.y, at.z + d.z }; return p; }
+    // A plain block that shines by itself: for signs, and for where something has to go.
+    void Glow(int thing, float x, float y, float z, float hx, float hy, float hz, unsigned rgb) const {
+        MirvVrProps::Item * p = AddItem(thing, Point(x, y, z), turn, solid);
+        if (!p) return;
+        p->size[0] = hx; p->size[1] = hy; p->size[2] = hz;
+        p->self = 1.0f;
+        Tint(p, rgb);
     }
-    void Box(float x, float y, float z, float hx, float hy, float hz, unsigned rgb) const { Add(MirvVrProps::kBox, x, y, z, hx, hy, hz, rgb); }
-    void Tube(float x, float y, float z, float r, float half, unsigned rgb) const { Add(MirvVrProps::kCylinder, x, y, z, r, r, half, rgb); }
+    void Box(float x, float y, float z, float hx, float hy, float hz, unsigned rgb) const { Glow(MirvVrGear::kBlock, x, y, z, hx, hy, hz, rgb); }
 };
 
-const unsigned kSteel = 0x3c4148, kDark = 0x23262b, kBrass = 0xc79a3c, kLit = 0x57c7ff;
+const unsigned kLit = 0x57c7ff;
+
+int FeedOf(const AfxVrBody::Gun * gun) {
+    using namespace AfxVrBody;
+    if (!gun) return MirvVrGear::kNoFeed;
+    switch (gun->feed) {
+    case kFeedShells: return MirvVrGear::kShells;
+    case kFeedBelt: return MirvVrGear::kBoxes;
+    case kFeedCylinder: return MirvVrGear::kLoaders;
+    case kFeedMagazine: return kSlotPistol == gun->slot && 30 != gun->index ? MirvVrGear::kShortMagazines : MirvVrGear::kLongMagazines;
+    default: return MirvVrGear::kNoFeed;
+    }
+}
 
 // What the left hand carries: a magazine, a shell, a box of belted rounds or a loader. Its
 // top is up and its rounds point ahead.
-void AddAmmo(const Thing & t, int feed, float gunLength, int item, unsigned body) {
+void AddAmmo(const Thing & t, int feed, int item) {
     using namespace AfxVrBody;
-    switch (feed) {
-    case kFeedShells:
-        t.Tube(0, 0, 0.0f, 0.011f, 0.030f, 0xb5332c);
-        t.Tube(0, 0, 0.026f, 0.0118f, 0.008f, kBrass);
-        break;
-    case kFeedBelt:
-        t.Box(0, -0.02f, 0, 0.040f, 0.050f, 0.060f, 0x4a5239);
-        for (int i = 0; i < 4; i++) t.Tube(-0.030f + 0.015f * (float)i, 0.038f, -0.01f, 0.005f, 0.028f, kBrass);
-        break;
-    case kFeedCylinder:
-        t.Tube(0, 0, 0.018f, 0.018f, 0.004f, kDark);
-        for (int i = 0; i < 8; i++) { float a = 0.7853982f * (float)i; t.Tube(0.013f * cosf(a), 0.013f * sinf(a), 0, 0.0042f, 0.018f, kBrass); }
-        break;
-    default:
-        if (gunLength < 0.30f) {
-            t.Box(0, -0.045f, 0, 0.011f, 0.050f, 0.016f, body);
-            t.Box(0, 0.010f, 0, 0.0065f, 0.006f, 0.014f, kBrass);
-        } else {
-            // Two straight pieces for most, a bent one for the AK's.
-            const float lean = 7 == item || 13 == item || 39 == item ? 0.012f : 0.003f;
-            t.Box(0, -0.030f, 0, 0.013f, 0.035f, 0.031f, body);
-            t.Box(0, -0.092f, -lean, 0.013f, 0.032f, 0.031f, body);
-            t.Box(0, 0.012f, 0, 0.007f, 0.007f, 0.026f, kBrass);
-        }
-        break;
-    }
-}
-
-// What hangs in a slot, muzzle down. Told apart by size, shape and colour, and by the name
-// that comes up when a hand is over it.
-void AddHung(const Thing & t, const AfxVrBody::Gun * gun, bool lit) {
-    using namespace AfxVrBody;
-    const unsigned body = lit ? kLit : kSteel, dark = lit ? 0x2f86b8 : kDark;
-    const float n = gun->length;
-    switch (gun->slot) {
-    case kSlotPrimary:
-        t.Box(0, 0, 0, 0.020f, 0.028f, n * 0.28f, body);
-        t.Tube(0, 0.008f, -n * 0.40f, 0.010f, n * 0.14f, dark);
-        t.Box(0, -0.012f, n * 0.38f, 0.016f, 0.030f, n * 0.11f, dark);
-        if (kFeedShells != gun->feed) t.Box(0, -0.065f, -n * 0.05f, 0.012f, 0.045f, 0.028f, dark);
-        else t.Tube(0, -0.022f, -n * 0.30f, 0.014f, n * 0.12f, dark);
-        if (gun->everyShot && kFeedMagazine == gun->feed && n > 0.6f) t.Tube(0, 0.045f, 0, 0.016f, 0.09f, dark);
-        break;
-    case kSlotPistol:
-        t.Box(0, 0.012f, -n * 0.18f, 0.013f, 0.016f, n * 0.42f, body);
-        t.Box(0, -0.045f, n * 0.14f, 0.013f, 0.048f, 0.022f, dark);
-        break;
-    case kSlotZeus:
-        t.Box(0, 0.010f, -0.02f, 0.017f, 0.020f, 0.065f, lit ? kLit : 0xd9b52a);
-        t.Box(0, -0.045f, 0.025f, 0.014f, 0.045f, 0.020f, dark);
-        break;
-    case kSlotKnife:
-        t.Box(0, 0, 0.045f, 0.010f, 0.014f, 0.055f, dark);
-        t.Box(0, 0, -0.012f, 0.014f, 0.022f, 0.006f, dark);
-        t.Box(0, 0, -0.080f, 0.003f, 0.014f, 0.065f, lit ? kLit : 0xb9c0c8);
-        break;
-    case kSlotBomb:
-        t.Box(0, 0, 0, 0.075f, 0.045f, 0.022f, lit ? kLit : 0x6b5f45);
-        t.Box(0, 0.010f, 0.024f, 0.030f, 0.022f, 0.004f, dark);
-        t.Box(0, 0.020f, 0.029f, 0.022f, 0.006f, 0.002f, 0xd03a2e);
-        break;
-    default: {
-        const unsigned colours[] = { 0x4d5d3a, 0x7f8891, 0x5f6f86, 0x8a6f3c, 0xb0552c };      // HE, flash, smoke, decoy, fire
-        const unsigned c = lit ? kLit : colours[AfxVrSettings::ClampInt(gun->slot - kSlotHe, 0, 4)];
-        const XrQuaternionf up = QuatMul(t.turn, QuatAxisAngle(1.0f, 0.0f, 0.0f, 1.5707963f));
-        Thing u = { t.at, up, t.solid };
-        u.Tube(0, 0, 0, kSlotHe == gun->slot ? 0.030f : 0.023f, kSlotHe == gun->slot ? 0.034f : 0.050f, c);
-        t.Box(0, kSlotHe == gun->slot ? 0.045f : 0.060f, 0, 0.010f, 0.012f, 0.010f, dark);
-        break;
-    }
-    }
-}
-
-// A ring to put a finger through, and the pin on it.
-void AddPin(const Thing & t, unsigned rgb) {
-    for (int i = 0; i < 8; i++) {
-        const float a = 0.7853982f * (float)i;
-        t.Box(0.016f * cosf(a), 0.016f * sinf(a), 0, 0.0055f, 0.0055f, 0.0025f, rgb);
-    }
-    t.Tube(0, -0.016f, -0.020f, 0.0025f, 0.018f, rgb);
+    const int thing = kFeedShells == feed ? (int)MirvVrGear::kShell : kFeedBelt == feed ? (int)MirvVrGear::kBox : kFeedCylinder == feed ? (int)MirvVrGear::kLoader : MirvVrGear::kMagazine + item;
+    // A shell points ahead in the hand, and a loader its rounds at the cylinder.
+    const bool ahead = kFeedShells == feed || kFeedCylinder == feed;
+    float half[3];
+    const float up = !ahead && MirvVrProps::HalfSize(thing, half) ? 0.03f - half[1] : 0.0f;       // held near its top
+    AddItem(thing, t.Point(0.0f, up, 0.0f), ahead ? QuatMul(t.turn, QuatAxisAngle(1.0f, 0.0f, 0.0f, 1.5707963f)) : t.turn, t.solid);
 }
 
 void AddFlame(const Thing & t, float size, float now) {
     const float flicker = 1.0f + 0.15f * sinf(now * 31.0f) + 0.10f * sinf(now * 47.0f);
-    t.Box(0, 0.008f * size, 0, 0.007f * size, 0.011f * size * flicker, 0.007f * size, 0xff8a1f);
-    t.Box(0, 0.020f * size, 0, 0.004f * size, 0.010f * size * flicker, 0.004f * size, 0xffd75a);
+    for (int i = 0; i < 2; i++) {
+        MirvVrProps::Item * p = AddItem(MirvVrGear::kFlame, t.at, t.turn, t.solid * (i ? 1.0f : 0.55f));
+        if (!p) return;
+        p->size[0] = p->size[2] = size * (i ? 0.55f : 1.0f);
+        p->size[1] = size * flicker * (i ? 0.70f : 1.0f);
+        if (i) { p->tint[1] = 2.0f; p->tint[2] = 3.0f; }
+    }
 }
 
-void AddLighter(const Thing & t, bool burning, unsigned body) {
-    t.Box(0, 0, 0, 0.012f, 0.026f, 0.007f, body);
-    t.Box(0, 0.031f, 0, 0.009f, 0.006f, 0.006f, kBrass);
+void AddLighter(const Thing & t, bool burning) {
+    AddItem(MirvVrGear::kLighter, t.at, t.turn, t.solid);
     if (!burning) return;
-    const XrVector3f d = Turned(t.turn, 0.0f, 0.038f, 0.0f);
-    const Thing top = { { t.at.x + d.x, t.at.y + d.y, t.at.z + d.z }, t.turn, t.solid };
+    const Thing top = { t.Point(-0.002f, 0.037f, 0.0f), t.turn, t.solid };
     AddFlame(top, 1.0f, (float)NowSeconds());
 }
 
@@ -501,38 +453,11 @@ const char * AmmoWord(int feed, bool one) {
     }
 }
 
-// What is left for the gun in hand: as many as there are, the empty places of the others, and
-// the number over them.
-void AddPouch(const Thing & t, const AfxVrBody::Gun * gun, int left, bool lit, const XrPosef & head) {
+// How much is left for the gun in hand, above the pouches and outside them, so that it covers
+// none of them for somebody who looks down.
+void AddSign(const Thing & t, const AfxVrBody::Gun * gun, int left, const XrPosef & head) {
     using namespace AfxVrBody;
-    const int most = AmmoFor(gun).spare;
-    const unsigned body = lit ? kLit : kSteel;
-    float top;
-    if (kFeedShells == gun->feed) {
-        // Two rows of six at most. The number says how many more there are.
-        const int seen = left < 0 ? 1 : (left > 12 ? 12 : left);
-        t.Box(0, -0.020f, -0.012f, 0.085f, 0.045f, 0.004f, 0x2b2e26);
-        for (int i = 0; i < seen; i++) {
-            const XrVector3f d = Turned(t.turn, -0.065f + 0.026f * (float)(i % 6), i < 6 ? 0.0f : -0.045f, 0.0f);
-            const Thing one = { { t.at.x + d.x, t.at.y + d.y, t.at.z + d.z }, QuatMul(t.turn, QuatAxisAngle(1.0f, 0.0f, 0.0f, 1.5707963f)), t.solid };
-            one.Tube(0, 0, 0, 0.011f, 0.018f, lit ? kLit : 0xb5332c);
-            one.Tube(0, 0, 0.014f, 0.0118f, 0.005f, kBrass);
-        }
-        top = 0.065f;
-    } else {
-        const float apart = kFeedBelt == gun->feed ? 0.090f : (kFeedCylinder == gun->feed ? 0.055f : 0.045f);
-        const int have = left < 0 ? 1 : (left > 5 ? 5 : left), places = most > have ? most : have;
-        for (int i = 0; i < places; i++) {
-            const XrVector3f d = Turned(t.turn, apart * ((float)i - 0.5f * (float)(places - 1)), 0.02f, 0.0f);
-            const Thing one = { { t.at.x + d.x, t.at.y + d.y, t.at.z + d.z }, t.turn, t.solid };
-            if (i < have) AddAmmo(one, gun->feed, gun->length, gun->index, body);
-            else one.Box(0, -0.055f, 0, kFeedBelt == gun->feed ? 0.040f : 0.018f, 0.032f, 0.008f, 0x2b2e26);
-        }
-        top = 0.085f;
-    }
-    // Above and outside, so that it covers none of them for somebody who looks down.
-    const XrVector3f d = Turned(t.turn, 0.0f, top, 0.095f);
-    const XrVector3f up = { t.at.x + d.x, t.at.y + d.y, t.at.z + d.z };
+    const XrVector3f up = t.Point(0.0f, kFeedShells == gun->feed ? 0.065f : 0.085f, -0.125f);
     const Thing sign = { up, Facing(up, head), t.solid };
     sign.Box(0, 0, -0.004f, left > 9 || g_EndlessAmmo ? 0.042f : 0.025f, 0.034f, 0.0015f, 0x14181d);
     AddNumber(sign, left, g_EndlessAmmo, g_EndlessAmmo || left < 0 ? 0xeceff3 : (0 == left ? 0xff5040 : (1 == left && kFeedShells != gun->feed ? 0xf0b03c : 0xeceff3)));
@@ -545,6 +470,14 @@ XrQuaternionf Yawed(float degrees) { return QuatAxisAngle(0.0f, 1.0f, 0.0f, degr
 void EngineThread_BuildBody(const XrPosef & head, float dt) {
     using namespace AfxVrBody;
     g_Scene.count = 0;
+    g_Scene.stamp++;
+    g_Scene.yaw = g_Body.yaw;
+    g_Scene.detail = g_Settings.gear;
+    static int from = -1;
+    if (from != (g_Settings.gameModels ? 1 : 0)) {
+        from = g_Settings.gameModels ? 1 : 0;
+        MirvVrProps::UseGame(from ? AfxVr_ModelFolder() : std::string());
+    }
     g_HintText.clear();
     const double now = NowSeconds();
     const bool playing = AfxVrMath::kVrModePlay == g_Mode.mode && !g_Mode.sheet && g_Facts.valid && g_Facts.alive;
@@ -555,6 +488,10 @@ void EngineThread_BuildBody(const XrPosef & head, float dt) {
     float eyes[3];                   // what the belt hangs from
     BeltEyes(head, eyes);
     const float down = g_Settings.beltDown * 0.01f;
+    {
+        const Place middle = { 0.0f, -down, -MirvVrGear::kBehind };
+        ToRoom(middle, eyes, g_Body.yaw, g_Scene.middle);
+    }
     const Gun * gun = GunInHand();
     const bool byHand = HandReloadWorks() && g_HandValid[0] && g_HandValid[1];
     const int step = byHand ? g_Reload.StepNow() : kReady;
@@ -578,45 +515,47 @@ void EngineThread_BuildBody(const XrPosef & head, float dt) {
     shown = shown < 0.0f ? 0.0f : (shown > 1.0f ? 1.0f : shown);
 
     if (shown > 0.0f && (BeltWorks() || byHand || wantsLighter)) {
-        for (int i = 0; i < 9; i++) {
-            const float degrees = -120.0f + 30.0f * (float)i;
-            float p[3];
-            ToRoom(OnBelt(degrees, 0.19f, down, 0.045f), eyes, g_Body.yaw, p);
-            const XrVector3f at = { p[0], p[1], p[2] };
-            AddPart(MirvVrProps::kBox, at, Yawed(g_Body.yaw - degrees), 0.052f, 0.020f, 0.004f, 0x2b2e26, 0.9f * shown);
+        MirvVrGear::Worn worn;
+        worn.team = 2 == g_Facts.team ? MirvVrGear::kT : MirvVrGear::kCt;
+        worn.height = down / 0.62f;
+        for (int i = 0; i < kSlotCount; i++) if (0 != (g_BeltFilled & (1u << i))) worn.item[i] = g_BeltItem[i];
+        int left = 0;
+        if (byHand) {
+            left = g_Reload.Left(g_Facts.reserve, gun);
+            worn.feed = FeedOf(gun);
+            worn.gun = gun->index;
+            worn.places = AmmoFor(gun).spare;
+            worn.left = left < 0 ? 1 : left;
         }
-        for (int s = 0; s < kSlotCount; s++) {
-            const Gun * hung = 0 != (g_BeltFilled & (1u << s)) ? GunByIndex(g_BeltItem[s]) : nullptr;
-            if (!hung) continue;
-            float p[3];
-            const Place place = SlotPlace(s, down);
-            ToRoom(place, eyes, g_Body.yaw, p);
-            const float outward = atan2f(place.right, place.forward + 0.06f) * 57.29578f;
-            // Turned to face out from the body, muzzle down and a little back.
-            XrQuaternionf q = Yawed(g_Body.yaw - (s < kSlotBomb ? outward : 0.0f));
-            if (s < kSlotBomb) q = QuatMul(q, QuatAxisAngle(1.0f, 0.0f, 0.0f, -1.25f));
-            const Thing t = { { p[0], p[1], p[2] }, q, 0.95f * shown };
-            AddHung(t, hung, s == g_HandAtSlot);
-        }
-        if (IsMolotov(thrown) && !g_Grenade.lighter) {
-            float p[3];
-            ToRoom(PouchPlace(down), eyes, g_Body.yaw, p);
-            const Thing t = { { p[0], p[1], p[2] }, Yawed(g_Body.yaw + 88.0f), 0.95f * shown };
-            AddLighter(t, false, wantsLighter ? kLit : kSteel);
+        worn.lighter = IsMolotov(thrown) && !g_Grenade.lighter;
+        static MirvVrGear::Placed placed[MirvVrGear::kMostPlaced];
+        const int count = MirvVrGear::Dress(worn, MirvVrProps::HalfSize, placed);
+        const XrQuaternionf q = Yawed(g_Body.yaw);
+        const Place at = { 0.0f, -down, -MirvVrGear::kBehind };
+        float p[3];
+        ToRoom(at, eyes, g_Body.yaw, p);
+        const Thing middle = { { p[0], p[1], p[2] }, q, 1.0f };
+        const bool ammoLit = g_HandAtPouch || (kEmpty == step && !g_Reload.inHand) || wantsLighter;
+        for (int i = 0; i < count; i++) {
+            const MirvVrGear::Placed & o = placed[i];
+            const XrQuaternionf turn = { o.turn[0], o.turn[1], o.turn[2], o.turn[3] };
+            MirvVrProps::Item * item = AddItem(o.thing, middle.Point(o.at[0], o.at[1], o.at[2]), QuatMul(q, turn), shown);
+            if (!item) continue;
+            for (int k = 0; k < 3; k++) item->size[k] = o.size[k];
+            item->worn = true;
+            if (o.slot >= 0) item->lit = o.slot == g_HandAtSlot || (MirvVrGear::kAtPouch == o.slot && ammoLit) ? 1.0f : 0.0f;
         }
         if (byHand) {
-            float p[3];
             ToRoom(PouchPlace(down), eyes, g_Body.yaw, p);
             const Thing t = { { p[0], p[1], p[2] }, Yawed(g_Body.yaw + 88.0f), 0.95f * shown };
-            const bool lit = g_HandAtPouch || (kEmpty == step && !g_Reload.inHand);
-            AddPouch(t, gun, g_Reload.Left(g_Facts.reserve, gun), lit, head);
+            AddSign(t, gun, left, head);
         }
     }
 
     if (g_RightAtBomb || g_LeftAtBomb) {
         const float * h = g_RightAtBomb ? &g_HandPose[1].position.x : &g_HandPose[0].position.x;
         const Thing t = { { h[0], h[1] - 0.05f, h[2] }, Yawed(g_Body.yaw), 0.5f };
-        t.Box(0, 0, 0, 0.060f, 0.030f, 0.045f, kLit);
+        if (MirvVrProps::Item * item = AddItem(MirvVrGear::kWeapon + 49, t.at, QuatMul(t.turn, QuatAxisAngle(1.0f, 0.0f, 0.0f, 1.3f)), 0.6f)) item->lit = 1.0f;
     }
 
     // --- the gun ---
@@ -625,13 +564,15 @@ void EngineThread_BuildBody(const XrPosef & head, float dt) {
             const XrQuaternionf q = QuatMul(g_AimPose[0].orientation, QuatAxisAngle(1.0f, 0.0f, 0.0f, 0.35f));
             const XrVector3f d = Turned(q, 0.0f, 0.03f, -0.03f);
             const Thing t = { { g_HandPose[0].position.x + d.x, g_HandPose[0].position.y + d.y, g_HandPose[0].position.z + d.z }, q, 1.0f };
-            AddAmmo(t, gun->feed, gun->length, gun->index, kSteel);
+            AddAmmo(t, gun->feed, gun->index);
         }
         const float beat = 0.5f + 0.5f * sinf((float)now * 6.0f);
         const XrQuaternionf aim = TiltedAim(g_AimPose[1].orientation);
         if (g_Settings.hints && g_Reload.inHand && (kEmpty == step || kFeedShells == gun->feed)) {
             const Thing t = { OnGun(gun->loadForward, gun->loadUp, 0.0f), aim, 0.35f + 0.35f * beat };
-            t.Box(0, -0.02f, 0, 0.016f, 0.030f, 0.030f, kLit);
+            const int had = g_Scene.count;
+            AddAmmo(t, gun->feed, gun->index);
+            if (g_Scene.count > had) g_Scene.items[had].lit = 1.0f;
         }
         if (kUncocked == step) {
             // The handle to pull. CS2's own slide cannot be moved, so this one stands for it
@@ -640,7 +581,7 @@ void EngineThread_BuildBody(const XrPosef & head, float dt) {
             const Thing t = { OnGun(gun->cockForward - back, gun->cockUp, gun->cockRight), aim, g_Reload.gripping ? 1.0f : 0.45f + 0.45f * beat };
             if (kFeedShells == gun->feed || 27 == gun->index) t.Box(0, 0, 0, 0.022f, 0.020f, 0.050f, kLit);
             else if (gun->length < 0.30f) t.Box(0, 0, 0, 0.014f, 0.012f, 0.050f, kLit);
-            else { t.Box(0, 0, 0, 0.010f, 0.008f, 0.030f, kLit); t.Tube(gun->cockRight < 0.0f ? -0.022f : 0.022f, 0, 0, 0.008f, 0.012f, kLit); }
+            else { t.Box(0, 0, 0, 0.010f, 0.008f, 0.030f, kLit); t.Box(gun->cockRight < 0.0f ? -0.022f : 0.022f, 0, 0, 0.012f, 0.006f, 0.006f, kLit); }
         }
     }
 
@@ -653,13 +594,13 @@ void EngineThread_BuildBody(const XrPosef & head, float dt) {
         const Thing left = { { g_HandPose[0].position.x + d.x, g_HandPose[0].position.y + d.y, g_HandPose[0].position.z + d.z }, q, 1.0f };
         const Thing top = { OnGun(0.0f, FuseUp(thrown), 0.0f), aim, g_Grenade.armed ? 1.0f : 0.45f + 0.45f * beat };
         if (IsMolotov(thrown)) {
-            if (g_Grenade.lighter) AddLighter(left, true, kSteel);
+            if (g_Grenade.lighter) AddLighter(left, true);
             if (g_Grenade.armed) AddFlame(top, 1.6f, (float)now);
             else if (g_Grenade.lighter) top.Box(0, 0, 0, 0.012f, 0.022f, 0.012f, kLit);
         } else if (g_Grenade.gripping || g_Grenade.ring) {
-            AddPin(left, kBrass);
+            AddItem(MirvVrGear::kPin, left.at, left.turn, left.solid);
         } else if (!g_Grenade.armed) {
-            AddPin(top, kLit);
+            if (MirvVrProps::Item * item = AddItem(MirvVrGear::kPin, top.at, top.turn, top.solid)) item->lit = 1.0f;
         }
     }
 
@@ -673,7 +614,7 @@ void EngineThread_BuildBody(const XrPosef & head, float dt) {
         for (int k = 0; k < 3; k++) f.at[k] += f.speed[k] * dt;
         f.turn = QuatMul(f.turn, QuatAxisAngle(1.0f, 0.0f, 0.0f, 3.0f * dt));
         const Thing t = { { f.at[0], f.at[1], f.at[2] }, f.turn, age < 0.6f ? 1.0f : (0.9f - age) / 0.3f };
-        AddAmmo(t, f.feed, f.length, 0, kSteel);
+        AddAmmo(t, f.feed, f.item);
     }
 
     // --- the words ---

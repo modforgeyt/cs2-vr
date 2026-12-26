@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(cs2-vr-spectator-tests CXX)
+project(cs2-vr-spectator-tests C CXX)
 
 # Deliberately standalone. It does not know about advancedfx, CS2, Windows or OpenXR,
 # because the code it tests does not either -- that is the only reason these tests can run
@@ -87,3 +87,28 @@ else()
 endif()
 
 add_test(NAME scene COMMAND test-scene)
+
+# Reading CS2's own models, with files made here. The libraries come with their own warnings.
+add_library(unpack STATIC ../src/third-party/zstddeclib.c ../src/third-party/indexcodec.cpp ../src/third-party/vertexcodec.cpp)
+add_executable(test-models test-models.cpp ../src/AfxHookSource2/MirvVrModels.cpp)
+target_include_directories(test-models PRIVATE ../src/third-party)
+target_link_libraries(test-models PRIVATE unpack)
+
+if(MSVC)
+    target_compile_options(test-models PRIVATE /W4)
+else()
+    target_compile_options(test-models PRIVATE -Wall -Wextra)
+endif()
+
+add_test(NAME models COMMAND test-models)
+
+# The belts and what hangs on them.
+add_executable(test-gear test-gear.cpp ../src/AfxHookSource2/MirvVrGear.cpp)
+
+if(MSVC)
+    target_compile_options(test-gear PRIVATE /W4)
+else()
+    target_compile_options(test-gear PRIVATE -Wall -Wextra)
+endif()
+
+add_test(NAME gear COMMAND test-gear)

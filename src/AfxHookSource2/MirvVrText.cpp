@@ -3,7 +3,15 @@
 #include "MirvVrText.h"
 
 #include <windows.h>
+#include <math.h>
 #include <string.h>
+#include <algorithm>
+#include <thread>
+#include <vector>
+
+// Windows has macros of these names.
+#undef min
+#undef max
 
 #pragma comment(lib, "gdi32.lib")
 
@@ -148,42 +156,234 @@ bool DrawMenu(const MenuState & s, Picture & out) {
     return true;
 }
 
+namespace {
+
+// --- things that look as if they had been made: a height at each point, lit from above ---
+
+float Soft(float a, float b, float x) { x = (x - a) / (b - a); x = x < 0 ? 0 : x > 1 ? 1 : x; return x * x * (3 - 2 * x); }
+// How far outside a rectangle with round corners a point is; negative inside.
+float FromBox(float x, float y, float cx, float cy, float hx, float hy, float r) {
+    const float dx = fabsf(x - cx) - hx + r, dy = fabsf(y - cy) - hy + r, ox = std::max(dx, 0.0f), oy = std::max(dy, 0.0f);
+    return sqrtf(ox * ox + oy * oy) + std::min(std::max(dx, dy), 0.0f) - r;
+}
+float Speck(int x, int y) { unsigned n = (unsigned)x * 374761393u + (unsigned)y * 668265263u; n = (n ^ (n >> 13)) * 1274126177u; return (float)((n ^ (n >> 16)) & 1023) / 1023.0f; }
+float Blotch(float x, float y) {
+    const int ix = (int)floorf(x), iy = (int)floorf(y);
+    const float fx = Soft(0, 1, x - (float)ix), fy = Soft(0, 1, y - (float)iy);
+    return (Speck(ix, iy) * (1 - fx) + Speck(ix + 1, iy) * fx) * (1 - fy) + (Speck(ix, iy + 1) * (1 - fx) + Speck(ix + 1, iy + 1) * fx) * fy;
+}
+
+struct Relief {
+    int w, h;
+    std::vector<float> high, colour, gloss;              // colour: three to a point, 0 to 255
+    Relief(int a, int b) : w(a), h(b), high((size_t)a * b, 0.0f), colour((size_t)a * b * 3, 0.0f), gloss((size_t)a * b, 0.0f) {}
+    float At(int x, int y) const { x = std::min(std::max(x, 0), w - 1); y = std::min(std::max(y, 0), h - 1); return high[(size_t)y * w + x]; }
+    void Shine(Picture & out) const {
+        // What is lower than all round it gets less light.
+        std::vector<float> wide = high, turn(high.size());
+        const int reach = 9;
+        for (int pass = 0; pass < 2; pass++) {
+            for (int y = 0; y < h; y++) {
+                float sum = 0;
+                const auto get = [&](int x) { return wide[(size_t)std::min(std::max(x, 0), w - 1) + (size_t)y * w]; };
+                for (int x = -reach; x <= reach; x++) sum += get(x);
+                for (int x = 0; x < w; x++) { turn[(size_t)y * w + x] = sum / (2 * reach + 1); sum += get(x + reach + 1) - get(x - reach); }
+            }
+            for (int x = 0; x < w; x++) {
+                float sum = 0;
+                const auto get = [&](int y) { return turn[(size_t)std::min(std::max(y, 0), h - 1) * w + x]; };
+                for (int y = -reach; y <= reach; y++) sum += get(y);
+                for (int y = 0; y < h; y++) { wide[(size_t)y * w + x] = sum / (2 * reach + 1); sum += get(y + reach + 1) - get(y - reach); }
+            }
+        }
+        out.width = w;
+        out.height = h;
+        out.rgba.resize((size_t)w * h * 4);
+        for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) {
+            const size_t i = (size_t)y * w + x;
+            const float dx = 0.5f * (At(x + 1, y) - At(x - 1, y)), dy = 0.5f * (At(x, y + 1) - At(x, y - 1));
+            const float n = 1.0f / sqrtf(dx * dx + dy * dy + 1), nx = -dx * n, ny = -dy * n, nz = n;
+            const float lit = std::max(0.0f, nx * -0.36f + ny * -0.62f + nz * 0.70f);
+            const float half = std::max(0.0f, nx * -0.195f + ny * -0.336f + nz * 0.921f);
+            const float open = std::min(1.10f, std::max(0.42f, 1.0f + 0.075f * (high[i] - wide[i])));
+            const float sharp = gloss[i], spark = sharp * powf(half, 8.0f + 60.0f * sharp) * 90.0f;
+            for (int c = 0; c < 3; c++) out.rgba[4 * i + c] = (unsigned char)std::min(255.0f, std::max(0.0f, colour[3 * i + c] * (0.34f + 0.94f * lit) * open + spark));
+            out.rgba[4 * i + 3] = 255;
+        }
+    }
+    void Colour(size_t i, float r, float g, float b, float much) { colour[3 * i] += (r - colour[3 * i]) * much; colour[3 * i + 1] += (g - colour[3 * i + 1]) * much; colour[3 * i + 2] += (b - colour[3 * i + 2]) * much; }
+};
+
+// The board of the keypad with all its keys, none of them touched.
+Picture MakeBoard() {
+    Picture made;
+    using namespace AfxVrBomb;
+    Relief r(kPadWidth, kPadHeight);
+    Canvas letters(kPadWidth, kPadHeight);
+    if (letters.bits) {
+        letters.Fill(0, 0, kPadWidth, kPadHeight, RGB(0, 0, 0));
+        for (int i = 0; i < kKeys; i++) { const Key k = KeyAt(i); letters.Text(std::string(1, k.what), k.x, k.y - 2, kKeyWidth, kKeyHeight, 58, DT_CENTER, RGB(255, 255, 255), true); }
+        GdiFlush();
+    }
+    for (int y = 0; y < kPadHeight; y++) for (int x = 0; x < kPadWidth; x++) {
+        const size_t i = (size_t)y * kPadWidth + x;
+        const float fx = (float)x + 0.5f, fy = (float)y + 0.5f, dirt = Blotch(fx / 46, fy / 46) * 0.6f + Blotch(fx / 13, fy / 13) * 0.4f, grain = Speck(x, y);
+        // A steel plate painted black, its paint gone at the edges.
+        const float rim = FromBox(fx, fy, kPadWidth * 0.5f, kPadHeight * 0.5f, kPadWidth * 0.5f - 1, kPadHeight * 0.5f - 1, 20);
+        r.high[i] = 11 * Soft(0, -13, rim) + 0.25f * grain;
+        const float base = 40 + 13 * dirt + 4 * grain, worn = Soft(-9, -1, rim + 12 * (dirt - 0.62f));
+        r.Colour(i, base, base * 0.98f, base * 0.94f, 1);
+        r.Colour(i, 146, 144, 138, worn * 0.8f);
+        r.gloss[i] = 0.25f + 0.4f * worn;
+        // The window of the display, let in.
+        const float glass = FromBox(fx, fy, kPadWidth * 0.5f, 74, kPadWidth * 0.5f - 18, 53, 9);
+        if (glass < 6) {
+            r.high[i] -= 7 * Soft(4, -1, glass);
+            if (glass < -1) { r.Colour(i, 21, 13, 10, 1); r.gloss[i] = 0.12f; r.high[i] = 4 - 0.05f * grain; }
+        }
+        // A screw in each corner by the display and by the last key.
+        static const float screws[4][2] = { { 11, 12 }, { kPadWidth - 11, 12 }, { kPadWidth - 11, kPadHeight - 12 }, { 11, kPadHeight - 12 } };
+        for (int k = 0; k < 4; k++) {
+            const float sx = fx - screws[k][0], sy = fy - screws[k][1], d = sqrtf(sx * sx + sy * sy), a = 0.6f + 1.1f * (float)k;
+            if (d > 9) continue;
+            const float slot = fabsf(sx * sinf(a) - sy * cosf(a)), slot2 = fabsf(sx * cosf(a) + sy * sinf(a));
+            r.high[i] = 11 + 3.2f * Soft(8, 4, d) - 2.8f * Soft(1.7f, 0.8f, std::min(slot, slot2)) * Soft(6.5f, 5.0f, d);
+            r.Colour(i, 128, 126, 122, 1 - 0.4f * dirt);
+            r.gloss[i] = 0.7f;
+        }
+        for (int k = 0; k < kKeys; k++) {
+            const Key key = KeyAt(k);
+            const float cx = (float)key.x + kKeyWidth * 0.5f, cy = (float)key.y + kKeyHeight * 0.5f, d = FromBox(fx, fy, cx, cy, kKeyWidth * 0.5f - 6, kKeyHeight * 0.5f - 6, 15);
+            if (d > 5) continue;
+            r.high[i] -= 6 * Soft(5, 1, d);                 // the hole it stands in
+            if (d > 0) continue;
+            // A rubber key, a little hollow in the middle, its top rubbed smooth.
+            const float mx = (fx - cx) / (kKeyWidth * 0.5f), my = (fy - cy) / (kKeyHeight * 0.5f), hollow = std::max(0.0f, 1 - mx * mx - my * my);
+            r.high[i] = 4 + 14 * Soft(0, -11, d) - 3.5f * hollow + 0.35f * grain;
+            const float rub = hollow * (0.5f + 0.5f * dirt), kc = ('C' == key.what ? 0.0f : 1.0f);
+            r.Colour(i, (kc > 0 ? 74 : 132) + 12 * rub + 5 * grain, (kc > 0 ? 74 : 44) + 12 * rub + 5 * grain, (kc > 0 ? 72 : 36) + 12 * rub + 5 * grain, 1);
+            r.gloss[i] = 0.16f + 0.25f * rub;
+            if (letters.bits) {
+                const float ink = (float)letters.bits[4 * i + 1] / 255.0f;
+                r.Colour(i, 232, 230, 220, ink * (0.97f - 0.35f * Soft(0.55f, 0.85f, dirt) * grain));
+            }
+        }
+    }
+    r.Shine(made);
+    for (int y = 0; y < kPadHeight; y++) for (int x = 0; x < kPadWidth; x++) {
+        const float there = Soft(1.5f, -0.5f, FromBox((float)x + 0.5f, (float)y + 0.5f, kPadWidth * 0.5f, kPadHeight * 0.5f, kPadWidth * 0.5f - 1, kPadHeight * 0.5f - 1, 16));
+        unsigned char * p = &made.rgba[4 * ((size_t)y * kPadWidth + x)];
+        for (int k = 0; k < 4; k++) p[k] = (unsigned char)((float)p[k] * there);
+    }
+    return made;
+}
+const Picture & Board() { static const Picture made = MakeBoard(); return made; }
+
+// One figure of a display with seven bars, leaning a little. `bars`: the lowest bit is the top
+// one, then clockwise, and the middle one last.
+void Figure(Picture & out, float left, float top, float wide, float tall, int bars, const int lit[3], const int out_[3]) {
+    const float t = wide * 0.115f;
+    const float at[7][4] = { { 0.5f, 0, 0.5f, 0 }, { 1, 0.25f, 0, 0.25f }, { 1, 0.75f, 0, 0.25f }, { 0.5f, 1, 0.5f, 0 }, { 0, 0.75f, 0, 0.25f }, { 0, 0.25f, 0, 0.25f }, { 0.5f, 0.5f, 0.5f, 0 } };
+    for (int y = std::max(0, (int)(top - 14)); y < std::min(out.height, (int)(top + tall + 14)); y++) for (int x = std::max(0, (int)(left - 14)); x < std::min(out.width, (int)(left + wide + 18)); x++) {
+        const float fy = ((float)y + 0.5f - top), fx = (float)x + 0.5f - left - (tall * 0.5f - fy) * 0.09f;
+        float close = 1e9f, closeLit = 1e9f;
+        for (int k = 0; k < 7; k++) {
+            const float cx = at[k][0] * wide, cy = at[k][1] * tall, hx = at[k][2] * wide, hy = at[k][3] * tall;
+            const float dx = std::max(0.0f, fabsf(fx - cx) - std::max(0.0f, hx - t * 1.35f)), dy = std::max(0.0f, fabsf(fy - cy) - std::max(0.0f, hy - t * 1.35f)), d = dx + dy - t;      // pointed ends
+            close = std::min(close, d);
+            if (bars & (1 << k)) closeLit = std::min(closeLit, d);
+        }
+        unsigned char * p = &out.rgba[4 * ((size_t)y * out.width + x)];
+        const float unlit = Soft(0.9f, -0.6f, close), on = Soft(0.9f, -0.6f, closeLit), glow = closeLit < 14 ? 0.30f * powf(1 - std::max(0.0f, closeLit) / 14, 2.0f) : 0.0f;
+        for (int c = 0; c < 3; c++) {
+            float v = p[c] + (out_[c] - p[c]) * unlit;
+            v += (lit[c] - v) * std::max(on, glow);
+            p[c] = (unsigned char)std::min(255.0f, std::max(0.0f, v));
+        }
+    }
+}
+
+} // namespace
+
 bool DrawKeypad(const AfxVrBomb::Keypad & pad, bool wrong, Picture & out) {
     using namespace AfxVrBomb;
-    Canvas c(kPadWidth, kPadHeight);
-    if (!c.bits) return false;
-    c.Fill(0, 0, kPadWidth, kPadHeight, RGB(46, 44, 38));
-    c.Fill(15, 18, kPadWidth - 30, 112, RGB(10, 16, 10));
-    const std::string shown = wrong ? "WRONG" : (pad.typed.empty() ? "-------" : pad.typed);
-    c.Text(shown, 15, 18, kPadWidth - 30, 112, 62, DT_CENTER, wrong ? RGB(255, 80, 60) : (pad.right ? RGB(120, 255, 120) : RGB(240, 176, 60)), true);
-    for (int i = 0; i < kKeys; i++) {
-        const Key k = KeyAt(i);
-        const bool lit = i == pad.under, down = i == pad.down;
-        c.Fill(k.x + 4, k.y + 4, kKeyWidth - 8, kKeyHeight - 8, down ? kAccent : (lit ? kHot : RGB(82, 80, 72)));
-        c.Text(std::string(1, k.what), k.x, k.y, kKeyWidth, kKeyHeight, 64, DT_CENTER, down ? RGB(20, 20, 20) : kText, true);
+    out = Board();
+    if (out.rgba.empty()) return false;
+    static const int bars[10] = { 0x3f, 0x06, 0x5b, 0x4f, 0x66, 0x6d, 0x7d, 0x07, 0x7f, 0x6f };
+    static const int amber[3] = { 255, 176, 66 }, red[3] = { 255, 74, 48 }, green[3] = { 120, 255, 130 }, dark[3] = { 38, 24, 18 };
+    // WRONG in seven bars is no word, so it says Error.
+    static const int error[7] = { 0, 0x79, 0x50, 0x50, 0x5c, 0x50, 0 };
+    for (int i = 0; i < 7; i++) {
+        const int figure = wrong ? error[i] : (size_t)i < pad.typed.size() && pad.typed[(size_t)i] >= '0' && pad.typed[(size_t)i] <= '9' ? bars[pad.typed[(size_t)i] - '0'] : pad.typed.empty() ? 0x40 : 0;
+        Figure(out, 40.0f + 45.0f * (float)i, 42, 27, 64, figure, wrong ? red : pad.right ? green : amber, dark);
     }
-    c.Take(out, 255);
+    for (int i = 0; i < kKeys; i++) {
+        const bool lit = i == pad.under, down = i == pad.down;
+        if (!lit && !down) continue;
+        const Key k = KeyAt(i);
+        for (int y = k.y; y < k.y + kKeyHeight; y++) for (int x = k.x; x < k.x + kKeyWidth && x < kPadWidth; x++) {
+            const float d = FromBox((float)x + 0.5f, (float)y + 0.5f, (float)k.x + kKeyWidth * 0.5f, (float)k.y + kKeyHeight * 0.5f, kKeyWidth * 0.5f - 6, kKeyHeight * 0.5f - 6, 15);
+            const float in = Soft(1, -1, d);
+            unsigned char * p = &out.rgba[4 * ((size_t)y * kPadWidth + x)];
+            const float add[3] = { down ? 120.0f : 10.0f, down ? 78.0f : 46.0f, down ? 10.0f : 84.0f };
+            for (int c = 0; c < 3; c++) p[c] = (unsigned char)std::min(255.0f, (float)p[c] + in * add[c] * (0.35f + 0.65f * (1 - (float)p[c] / 255.0f)));
+        }
+    }
     return true;
 }
 
-bool DrawNote(Picture & out) {
+namespace {
+
+bool MakeNote(Picture & out) {
     Canvas c(kNoteWidth, kNoteHeight);
     if (!c.bits) return false;
     const wchar_t * const hand = L"Segoe Print";      // Windows' handwriting
-    c.Fill(0, 0, kNoteWidth, kNoteHeight, RGB(255, 226, 92));
-    c.Fill(0, 0, kNoteWidth, 46, RGB(240, 206, 70));   // where the glue is
-    c.Text("Code", 0, 44, kNoteWidth, 76, 52, DT_CENTER, RGB(60, 56, 48), false, hand);
-    c.Text(AfxVrBomb::Code(), 0, 118, kNoteWidth, 130, 92, DT_CENTER, RGB(30, 40, 110), true, hand);
-    c.Take(out, 255);
-    // The corner that has come loose, folded over.
-    const int fold = 52;
-    for (int y = kNoteHeight - fold; y < kNoteHeight; y++) for (int x = kNoteWidth - fold; x < kNoteWidth; x++) {
+    c.Fill(0, 0, kNoteWidth, kNoteHeight, RGB(0, 0, 0));
+    c.Text("Code", 0, 34, kNoteWidth, 76, 50, DT_CENTER, RGB(200, 200, 200), false, hand);
+    c.Text(AfxVrBomb::Code(), 0, 112, kNoteWidth, 130, 92, DT_CENTER, RGB(255, 255, 255), true, hand);
+    GdiFlush();
+    Relief r(kNoteWidth, kNoteHeight);
+    const float fold = 54;
+    for (int y = 0; y < kNoteHeight; y++) for (int x = 0; x < kNoteWidth; x++) {
+        const size_t i = (size_t)y * kNoteWidth + x;
+        const float fx = (float)x, fy = (float)y, v = fy / kNoteHeight, u = fx / kNoteWidth;
+        // Paper: flat where the glue is, then bending away from it, with a crease or two.
+        const float corner = (fx - (kNoteWidth - fold)) + (fy - (kNoteHeight - fold)) - fold;
+        r.high[i] = 34 * v * v * (0.8f + 0.4f * u) + 1.6f * Blotch(fx / 60, fy / 34) + 0.22f * Blotch(fx / 3, fy / 3) + 0.12f * Speck(x, y);
+        const float crease = fabsf(fx * 0.30f + fy - 236 + 6 * Blotch(fx / 40, 3));
+        r.high[i] -= 0.5f * Soft(4, 0, crease);
+        const float tone = 1 - 0.07f * Blotch(fx / 90, fy / 90) - 0.03f * Speck(x, y);
+        r.Colour(i, 236 * tone, 200 * tone, 74 * tone, 1);
+        r.Colour(i, 214, 178, 60, 0.45f * Soft(52, 40, fy));
+        const float ink = (float)c.bits[4 * i + 1] / 255.0f * (0.86f + 0.14f * Speck(x / 2, y / 2));
+        r.Colour(i, 30, 38, 96, ink * 0.93f);
+        // The corner that has come loose, folded over, and its shadow.
+        if (corner < 0 && corner > -fold * 1.02f && fx > kNoteWidth - fold - 6 && fy > kNoteHeight - fold - 6) {
+            const bool flap = fx >= kNoteWidth - fold && fy >= kNoteHeight - fold;
+            if (flap) { r.high[i] += 5 + 4 * Soft(-fold, 0, corner); const float t = 0.80f + 0.20f * Soft(-6, -fold, corner); r.Colour(i, 246 * t, 218 * t, 116 * t, 1); }
+            else r.Colour(i, 140, 112, 30, 0.55f);
+        }
+    }
+    r.Shine(out);
+    for (int y = 0; y < kNoteHeight; y++) for (int x = 0; x < kNoteWidth; x++) {
+        const float corner = ((float)x - (kNoteWidth - fold)) + ((float)y - (kNoteHeight - fold)) - fold, edge = std::min(std::min((float)x, (float)(kNoteWidth - 1 - x)), std::min((float)y, (float)(kNoteHeight - 1 - y)));
+        const float there = std::min(Soft(1, -1, corner), Soft(-0.5f, 1.5f, edge));
         unsigned char * p = &out.rgba[4 * ((size_t)y * kNoteWidth + x)];
-        const bool gone = (x - (kNoteWidth - fold)) + (y - (kNoteHeight - fold)) >= fold;
-        p[0] = gone ? 0 : 206; p[1] = gone ? 0 : 172; p[2] = gone ? 0 : 52; p[3] = gone ? 0 : 255;
+        for (int k = 0; k < 4; k++) p[k] = (unsigned char)((float)p[k] * there);
     }
     return true;
 }
+const Picture & Note() { static const Picture made = [] { Picture p; MakeNote(p); return p; }(); return made; }
+
+} // namespace
+
+bool DrawNote(Picture & out) {
+    out = Note();
+    return !out.rgba.empty();
+}
+
+// Neither may keep a frame waiting when it is first wanted, so they are made ahead of that.
+void Prepare() { static bool once = false; if (!once) { once = true; std::thread([] { Board(); Note(); }).detach(); } }
 
 bool DrawLine(const std::string & text, int width, int height, Picture & out) {
     Canvas c(width, height);

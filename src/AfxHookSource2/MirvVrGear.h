@@ -1,0 +1,112 @@
+#pragma once
+
+// What the player wears and what hangs on it, made here from numbers: the two belts, their
+// holsters and pouches, and a stand-in for every weapon and magazine whose own model could not
+// be read out of the game (MirvVrModels.h). Leather, webbing, steel and the rest are painted
+// here too. Nothing in it comes from a file, so nothing in it is anybody else's.
+//
+// Metres. The front of a thing is along -z, up is y, right is x. No Windows and no Direct3D.
+
+#include <stdint.h>
+#include <vector>
+
+namespace MirvVrGear {
+
+enum Stuff {
+    kSteel,          // blued, worn bright at the edges
+    kPolymer,        // moulded black plastic
+    kWebbing,        // woven nylon strap
+    kCordura,        // the cloth of a pouch
+    kLeather,
+    kCanvas,
+    kBrass,
+    kWood,
+    kPlastic,        // smooth, for shells and lighters
+    kRubber,         // grips
+    kPaint,          // on steel, chipped
+    kBare,           // clean steel
+    kPaper,
+    kGlass,
+    kStuffCount
+};
+
+const int kPaintSize = 512;                  // of each picture of a stuff, square, and it repeats
+
+// Two pictures for each stuff, four bytes a point: colour and roughness; the slope across and
+// up, how metallic, and the height.
+void PaintStuff(int stuff, std::vector<uint8_t> & colour, std::vector<uint8_t> & surface);
+
+struct Vertex {
+    float at[3];
+    float out[3];
+    float along[4];
+    float uv[2];
+    uint32_t tint;       // red lowest; the top byte is how open to the sky it is
+    uint32_t kind;       // stuff, wear, glow
+};
+
+struct Mesh {
+    std::vector<Vertex> vertices;
+    std::vector<uint32_t> indices;
+};
+
+enum Team { kT = 0, kCt = 1 };
+
+// The things there are to draw, by one number each.
+enum Thing {
+    kNothing = 0,
+    kBeltT, kBeltCt,                 // with every empty holster on it
+    kRigT, kRigCt,                   // the strap across the chest, with a cup for each grenade
+    kPouchT, kPouchCt,               // for a long magazine
+    kSmallPouchT, kSmallPouchCt,     // for a pistol's
+    kBoxPouchT, kBoxPouchCt,         // for a machine gun's box
+    kShellCardT, kShellCardCt,       // loops for shells
+    kBombStrapsT, kBombStrapsCt,
+    kSlingT, kSlingCt,
+    kPin, kLighter, kFlame, kLoader, kShell, kBox, kGlowBall,
+    kWeapon = 100,                   // and CS2's item number
+    kMagazine = 1000,                // the same
+    kBlock = 1999,                   // from -1 to 1 each way
+    kThingCount = 2000
+};
+
+// False for a number that nothing has.
+bool Build(int thing, Mesh & out);
+
+// How long the real thing is about, which tells whether a model read from the game is sound.
+float WeaponLength(int item);
+float MagazineLength(int item);
+
+// Where on the body it is, in metres from the middle of the belt: the way the belts are made,
+// for what is hung on them. `degrees` go to the right from straight ahead.
+struct Frame { float at[3], right[3], up[3], back[3]; };
+Frame OnRing(float degrees, float radius, float y);
+const float kRing = 0.188f;                  // the belt's own radius
+const float kBehind = 0.06f;                 // its middle is this far behind the eyes
+const float kChest = 0.279f;                 // the middle of the chest strap is this far over it
+
+// What somebody has on them. The slots are AfxVrBody's, in its order: the long gun, the pistol,
+// the knife, the Zeus, the bomb, then the five grenades.
+const int kSlots = 10;
+enum Feed { kNoFeed = 0, kShortMagazines, kLongMagazines, kShells, kBoxes, kLoaders };
+struct Worn {
+    int team = kCt;
+    float height = 1.0f;             // of the chest strap over the belt, for somebody tall or short
+    int item[kSlots] = {};           // CS2's number, 0 for nothing
+    int feed = kNoFeed;              // of the gun in hand
+    int gun = 0;                     // which that is
+    int places = 0, left = 0;        // how many magazines it takes with it, and how many are there
+    bool lighter = false;
+};
+// One thing on them, from the middle of the belt: at, and turned by x, y, z, w.
+struct Placed {
+    int thing;
+    int slot;                        // which slot it is in; kAtPouch for ammunition, -1 for the belt itself
+    float at[3], turn[4], size[3];
+};
+const int kAtPouch = 100;
+const int kMostPlaced = 64;
+// `half` gives half the size of a thing in metres, if it is known. How many there are.
+int Dress(const Worn & worn, bool (*half)(int thing, float out[3]), Placed * out);
+
+} // namespace MirvVrGear

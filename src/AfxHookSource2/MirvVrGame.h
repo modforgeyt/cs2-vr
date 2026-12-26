@@ -48,6 +48,8 @@ void AfxVr_ReadGameFacts(AfxVrGameFacts & facts);
 // The room behind CS2's menu: which one the player has chosen, whether its file is in their
 // install, and what is in it once it is loaded.
 std::string AfxVr_MenuRoom();
+// The installed game's csgo folder, in UTF-8; empty if it is not where it should be.
+std::string AfxVr_ModelFolder();
 bool AfxVr_HaveMap(const std::string & map);
 void AfxVr_FindMarks(AfxVrScene::Marks & marks);
 float AfxVr_ReadNumber(const char * name, float lowest, float highest, float fallback);

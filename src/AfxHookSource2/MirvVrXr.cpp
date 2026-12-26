@@ -9,6 +9,7 @@
 #include "MirvVrText.h"
 #include "MirvVrBody.h"
 #include "MirvVrBomb.h"
+#include "MirvVrGear.h"
 #include "MirvVrProps.h"
 #include "MirvVrXrInternal.h"
 #include "MirvTime.h"

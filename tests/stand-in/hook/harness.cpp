@@ -49,7 +49,7 @@ void AfxVr_ReadGameFacts(AfxVrGameFacts & f) { f = facts; }
 void AfxVr_ReadGameOffsets() {}
 static float g_infinite; float AfxVr_ReadNumber(const char * n, float, float, float d) { return strcmp(n,"sv_infinite_ammo") ? d : g_infinite; }
 static AfxVrScene::Marks marks; static bool g_noRoom; static std::string g_room="de_mirage_vanity";
-std::string AfxVr_MenuRoom() { return g_room; } bool AfxVr_HaveMap(const std::string & m) { return !g_noRoom; } void AfxVr_FindMarks(AfxVrScene::Marks & m) { m = marks; }
+std::string AfxVr_MenuRoom() { return g_room; } bool AfxVr_HaveMap(const std::string & m) { return !g_noRoom; } std::string AfxVr_ModelFolder() { return std::string(); } void AfxVr_FindMarks(AfxVrScene::Marks & m) { m = marks; }
 static float camYaw = 40, camPitch = 0, kickPitch = 0; static std::deque<std::pair<int,int>> flight;
 static int leftDown, leftUp, rightDown, rightUp, wheel; static std::vector<std::pair<int,bool>> keys; static bool cursorShowing;
 UINT MockSendInput(UINT n, LPINPUT in, int) { int dx=0,dy=0; for (UINT i=0;i<n;i++) { if (in[i].type==INPUT_MOUSE) { DWORD f=in[i].mi.dwFlags; if ((f&MOUSEEVENTF_MOVE)&&!(f&MOUSEEVENTF_ABSOLUTE)) { dx+=in[i].mi.dx; dy+=in[i].mi.dy; } if (f&MOUSEEVENTF_LEFTDOWN) leftDown++; if (f&MOUSEEVENTF_LEFTUP) leftUp++; if (f&MOUSEEVENTF_RIGHTDOWN) rightDown++; if (f&MOUSEEVENTF_RIGHTUP) rightUp++; if (f&MOUSEEVENTF_WHEEL) wheel += (int)in[i].mi.mouseData; } else keys.push_back({in[i].ki.wVk?in[i].ki.wVk:-(int)in[i].ki.wScan, !(in[i].ki.dwFlags&KEYEVENTF_KEYUP)}); }
@@ -177,6 +177,8 @@ static void Serve(){ if(!g_server)return; for(;keyAt<keys.size();keyAt++)if(keys
   if(facts.reloading&&T-relAt>2.0){const B::Gun*g=B::GunByIndex(facts.item);if(g&&B::kFeedShells==g->feed){facts.clip++;if(!g_endless)facts.reserve--;relAt=T-1.5;if(facts.clip>=magSize||!facts.reserve)facts.reloading=false;}
    else{/* a whole magazine in, and what was left in the old one is gone */facts.clip=magSize;if(!g_endless)facts.reserve--;facts.reloading=false;}} }
 static void Step(int n){for(int i=0;i<n;i++){Serve();Frame();}}
+// Until everything that was asked for has been made: the shapes are built on a thread of their own.
+static void Built(){DWORD t=GetTickCount();Step(4);while(!MirvVrProps::Settled()&&GetTickCount()-t<60000)Step(4);Step(2);printf("shapes made in %lu ms\n",GetTickCount()-t);}
 static void Put(int h,const float p[3]){hand[h].x=p[0];hand[h].y=p[1];hand[h].z=p[2];}
 static void Squeeze(int h){const char*k=h?R "squeeze/force":L "squeeze/force";val[k]=1;Step(3);val[k]=0;Step(3);}
 static void AtGun(float f,float u,float r){float d[3];XrQuaternionf q=Q(hand[1].yaw,hand[1].pitch);AfxVrMath::QuatRotate(q.x,q.y,q.z,q.w,r,u,-f,d[0],d[1],d[2]);float p[3]={hand[1].x+d[0],hand[1].y+d[1],hand[1].z+d[2]};Put(0,p);}
@@ -320,7 +322,7 @@ static void Hands(){
    if(!shells){val[R "thumbstick/click"]=1;Step(3);val[R "thumbstick/click"]=0;Step(3);EXPECT(asked==1,"%s asked %d",g->name,asked);
      leftDown=0;val[R "trigger/value"]=1;Step(5);val[R "trigger/value"]=0;Step(3);EXPECT(leftDown==0,"%s fired with no magazine",g->name);}
    B::ToRoom(B::PouchPlace(.62f),eyes,0,p);Put(0,p);Step(3);keys.clear();keyAt=0;Squeeze(0);EXPECT(!KeyDown(VK_CONTROL),"%s crouched at the pouch",g->name);
-   if(gi==7){EXPECT(Coloured(EyeSc(0),"eye0.pam")>200,"nothing drawn in the left eye");EXPECT(Coloured(EyeSc(1),"eye1.pam")>200,"nothing drawn in the right eye");}
+   if(gi==7){Built();EXPECT(Coloured(EyeSc(0),"eye0.pam")>200,"nothing drawn in the left eye");EXPECT(Coloured(EyeSc(1),"eye1.pam")>200,"nothing drawn in the right eye");}
    AtGun(g->loadForward,g->loadUp-.05f,0);Step(3);
    if(shells)EXPECT(asked==1,"%s asked %d",g->name,asked);
    leftDown=0;val[R "trigger/value"]=1;Step(5);val[R "trigger/value"]=0;Step(3);EXPECT(leftDown==0,"%s fired uncocked",g->name);
@@ -416,7 +418,7 @@ static void Bomb(){
   for(auto&w:where){hand[1]={0,0,.2f,1.35f,-.35f};Away();RunFor(300);Lie(w.a,w.l);const Lay l=Pad();float far_=sqrtf(powf(l.pose.position.x,2)+powf(l.pose.position.y-1.6f,2)+powf(l.pose.position.z,2));printf("lying %.0f %.0f: pad at %.2f %.2f %.2f\n",w.a,w.l,l.pose.position.x,l.pose.position.y,l.pose.position.z);EXPECT(ByW(384)&&far_<.65f&&far_>.25f,"pad %.2f m away",far_);NoteOk("lying");
    leftDown=leftUp=0;TypeKeys("735");EXPECT(facts.bombLying&&g_pickups==0,"typing picks it up");TypeKeys("5608");Away();RunFor(1500);EXPECT(g_pickups==1&&g_slot5==1&&g_plants==1,"lying: %d picked up, %d out, %d planted",g_pickups,g_slot5,g_plants);}
   // picked up by hand, and the gun stays quiet
-  for(int h=0;h<2;h++){hand[1]={0,0,.2f,1.35f,-.35f};Away();RunFor(300);Lie(40,0);const Lay l=Pad();float g[3]={l.pose.position.x/.85f,1.6f+(l.pose.position.y-.2f-1.6f)/.85f,l.pose.position.z/.85f};leftDown=0;Tap(R "trigger/value");Run(4);EXPECT(leftDown==1&&g_pickups==0,"gun beside the bomb %d %d",leftDown,g_pickups);leftDown=0;Put(h?1:0,g);if(!h){hand[0].y-=.06f;}Run(4);head.pitch=-55;Run(2);EXPECT(Coloured(EyeSc(0),"grab.pam")>100,"nothing to grab to be seen");EXPECT(ByW(640),"no words at the lying bomb");head.pitch=0;Run(2);const char*k=h?R "trigger/value":L "trigger/value";val[k]=1;Run(60);val[k]=0;Run(4);EXPECT(g_pickups==1&&leftDown==0&&g_plants==0&&facts.item==7,"hand %d: %d picked up, %d shots",h,g_pickups,leftDown);}
+  for(int h=0;h<2;h++){hand[1]={0,0,.2f,1.35f,-.35f};Away();RunFor(300);Lie(40,0);const Lay l=Pad();float g[3]={l.pose.position.x/.85f,1.6f+(l.pose.position.y-.2f-1.6f)/.85f,l.pose.position.z/.85f};leftDown=0;Tap(R "trigger/value");Run(4);EXPECT(leftDown==1&&g_pickups==0,"gun beside the bomb %d %d",leftDown,g_pickups);leftDown=0;Put(h?1:0,g);if(!h){hand[0].y-=.06f;}Run(4);head.pitch=-55;Run(2);Built();EXPECT(Coloured(EyeSc(0),"grab.pam")>100,"nothing to grab to be seen");EXPECT(ByW(640),"no words at the lying bomb");head.pitch=0;Run(2);const char*k=h?R "trigger/value":L "trigger/value";val[k]=1;Run(60);val[k]=0;Run(4);EXPECT(g_pickups==1&&leftDown==0&&g_plants==0&&facts.item==7,"hand %d: %d picked up, %d shots",h,g_pickups,leftDown);}
   // walked over while typing: it comes out, and the rest of the code goes on
   hand[1]={0,0,.2f,1.35f,-.35f};Away();RunFor(300);Lie(40,0);TypeKeys("735");facts.bombLying=false;Carry({7,49});RunFor(150);EXPECT(g_slot5==1&&facts.item==49,"not taken out after a touch");TypeKeys("5608");Away();Run(330);EXPECT(g_plants==1,"code lost at the touch");
   // out of reach of the game's own use key
@@ -524,7 +526,7 @@ static void SceneRun(bool crashed,bool never){
 int main(int argc,char**argv){bool hands=argc>1;bool trouble=argc>1&&!strcmp(argv[1],"trouble"),knife=argc>1&&!strncmp(argv[1],"knife",5);g_plain=argc>1&&strstr(argv[1],"plain");
   setvbuf(stdout,0,_IONBF,0);
   char me[MAX_PATH];GetModuleFileNameA(0,me,MAX_PATH);SetEnvironmentVariableA("AFXVR_OPENXR_LOADER",me);bool scene=argc>1&&!strncmp(argv[1],"scene",5);SetEnvironmentVariableA("AFXVR_MATCH",scene?"0":"1");SetEnvironmentVariableA("AFXVR_MENU_ROOM",scene?"1":"0");
-  CreateDirectoryA("set",0);FILE*mk=fopen("set\\starting","w");fclose(mk);SetEnvironmentVariableA("AFXVR_SETTINGS","set");remove("set\\cs2vr.ini");remove("set\\menu-room");if(scene&&strstr(argv[1],"crash")){FILE*f=fopen("set\\menu-room","w");fclose(f);}if(!hands||g_plain){FILE*f=fopen("set\\cs2vr.ini","w");fputs(g_plain?"grenadeByHand=0\nknifeSwing=0\n":"belt=0\nhandReload=0\n",f);fclose(f);}
+  CreateDirectoryA("set",0);FILE*mk=fopen("set\\starting","w");fclose(mk);SetEnvironmentVariableA("AFXVR_SETTINGS","set");remove("set\\cs2vr.ini");remove("set\\menu-room");if(scene&&strstr(argv[1],"crash")){FILE*f=fopen("set\\menu-room","w");fclose(f);}{FILE*f=fopen("set\\cs2vr.ini","w");/* a detailed belt takes a tenth of a second a frame without a graphics card */if(!getenv("DETAIL"))fputs("gear=0\n",f);if(!hands||g_plain)fputs(g_plain?"grenadeByHand=0\nknifeSwing=0\n":"belt=0\nhandReload=0\n",f);fclose(f);}
   WNDCLASSA wc={};wc.lpfnWndProc=DefWindowProcA;wc.lpszClassName="x";RegisterClassA(&wc);wnd=CreateWindowA("x","x",WS_POPUP|WS_VISIBLE,0,0,504,560,0,0,0,0);
   DXGI_SWAP_CHAIN_DESC sd={};sd.BufferCount=2;sd.BufferDesc.Width=504;sd.BufferDesc.Height=560;sd.BufferDesc.Format=DXGI_FORMAT_R8G8B8A8_UNORM;sd.BufferUsage=DXGI_USAGE_RENDER_TARGET_OUTPUT;sd.OutputWindow=wnd;sd.SampleDesc.Count=1;sd.Windowed=TRUE;D3D_FEATURE_LEVEL fl;
   HRESULT h=D3D11CreateDeviceAndSwapChain(0,D3D_DRIVER_TYPE_HARDWARE,0,0,0,0,D3D11_SDK_VERSION,&sd,&g_pSwapChain,&g_pDevice,&fl,&ctx);if(FAILED(h)){printf("no d3d %lx\n",h);return 2;}

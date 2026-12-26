@@ -60,6 +60,8 @@ struct Settings {
     int beltDown = 62;          // centimetres from the eyes to the belt
     bool hints = true;          // what to do next, over the gun
     bool vrTag = true;          // ask the server to show VR beside the name
+    int gear = 1;               // how finely the belt and what is on it are drawn: 0 to 2
+    bool gameModels = true;     // CS2's own weapon models on it, read from the installed game
     bool showHands = true;      // and, where its add-on can, the hands to the others
 
     // --- CS2's main menu ---
@@ -93,6 +95,7 @@ inline void Clamp(Settings & s) {
     s.snapTurn = ClampInt(s.snapTurn, 0, 90);
     s.beltDown = ClampInt(s.beltDown, 40, 90);
     s.knifeSwing = ClampInt(s.knifeSwing, 0, 3);
+    s.gear = ClampInt(s.gear, 0, 2);
     if (!s.vrTag) s.showHands = false;      // the tag is how the add-on answers
     s.hudSpread = ClampFloat(s.hudSpread, 0.5f, 1.5f, 1.0f);
 }
@@ -104,13 +107,13 @@ inline void ApplyPreset(Settings & s, int preset) {
     s.preset = ClampInt(preset, 0, 3);
     switch (s.preset) {
     case kPresetPerformance:
-        s.resolution = 80;  s.msaa = 2; s.shadows = 0; s.textures = 0; s.particles = 0; s.occlusion = 0; s.shaders = 0;
+        s.gear = 0; s.resolution = 80;  s.msaa = 2; s.shadows = 0; s.textures = 0; s.particles = 0; s.occlusion = 0; s.shaders = 0;
         break;
     case kPresetBalanced:
-        s.resolution = 100; s.msaa = 4; s.shadows = 1; s.textures = 1; s.particles = 0; s.occlusion = 0; s.shaders = 0;
+        s.gear = 1; s.resolution = 100; s.msaa = 4; s.shadows = 1; s.textures = 1; s.particles = 0; s.occlusion = 0; s.shaders = 0;
         break;
     case kPresetQuality:
-        s.resolution = 120; s.msaa = 4; s.shadows = 2; s.textures = 2; s.particles = 1; s.occlusion = 2; s.shaders = 1;
+        s.gear = 2; s.resolution = 120; s.msaa = 4; s.shadows = 2; s.textures = 2; s.particles = 1; s.occlusion = 2; s.shaders = 1;
         break;
     default: break;   // custom: whatever the numbers already are
     }
@@ -145,9 +148,9 @@ inline std::string Serialize(const Settings & s) {
         (double)s.gunForward, (double)s.gunRight, (double)s.gunUp, (double)s.aimTilt,
         s.snapTurn, s.vibration ? 1 : 0, s.crosshair ? 1 : 0, (double)s.hudSpread);
     std::string out = text;
-    snprintf(text, sizeof(text), "belt=%d\nhandReload=%d\nboltEveryShot=%d\nbeltDown=%d\nhints=%d\nvrTag=%d\ngrenadeByHand=%d\nknifeSwing=%d\nbombByHand=%d\nshowHands=%d\nmenuRoom=%d\n",
+    snprintf(text, sizeof(text), "belt=%d\nhandReload=%d\nboltEveryShot=%d\nbeltDown=%d\nhints=%d\nvrTag=%d\ngrenadeByHand=%d\nknifeSwing=%d\nbombByHand=%d\nshowHands=%d\nmenuRoom=%d\ngear=%d\ngameModels=%d\n",
         s.belt ? 1 : 0, s.handReload ? 1 : 0, s.boltEveryShot ? 1 : 0, s.beltDown, s.hints ? 1 : 0, s.vrTag ? 1 : 0,
-        s.grenadeByHand ? 1 : 0, s.knifeSwing, s.bombByHand ? 1 : 0, s.showHands ? 1 : 0, s.menuRoom ? 1 : 0);
+        s.grenadeByHand ? 1 : 0, s.knifeSwing, s.bombByHand ? 1 : 0, s.showHands ? 1 : 0, s.menuRoom ? 1 : 0, s.gear, s.gameModels ? 1 : 0);
     out += text;
     if (!s.menuSpot.empty()) out += "menuSpot=" + s.menuSpot + "\n";
     if (!s.server.empty()) out += "server=" + s.server + "\n";
@@ -200,6 +203,8 @@ inline Settings Parse(const std::string & text) {
         else if ("beltDown" == key) s.beltDown = n;
         else if ("hints" == key) s.hints = 0 != n;
         else if ("vrTag" == key) s.vrTag = 0 != n;
+        else if ("gear" == key) s.gear = n;
+        else if ("gameModels" == key) s.gameModels = 0 != n;
         else if ("menuRoom" == key) s.menuRoom = 0 != n;
         else if ("menuSpot" == key) s.menuSpot = value.substr(0, 120);
         else if ("server" == key) s.server = value.substr(0, 260);
@@ -353,7 +358,8 @@ enum Item {
     kItemSnapTurn, kItemVibration, kItemHudSpread, kItemRecenter,
     kItemJoin, kItemLeave, kItemReset,
     kItemBelt, kItemHandReload, kItemBolts, kItemBeltDown, kItemHints, kItemVrTag,
-    kItemGrenades, kItemKnife, kItemBomb, kItemShowHands, kItemMenuRoom, kItemCount
+    kItemGrenades, kItemKnife, kItemBomb, kItemShowHands, kItemMenuRoom,
+    kItemGear, kItemGameModels, kItemCount
 };
 
 enum Page { kPageGraphics, kPageGun, kPageBelt, kPagePlay, kPageCount };
@@ -375,6 +381,7 @@ inline const std::vector<MenuRow> & MenuRows() {
         { kItemParticles,   kPageGraphics, "Particles",         true },
         { kItemOcclusion,   kPageGraphics, "Ambient occlusion", true },
         { kItemShaders,     kPageGraphics, "Shader detail",     true },
+        { kItemGear,        kPageGraphics, "Belt detail",       true },
         { kItemRefresh,     kPageGraphics, "Refresh rate",      true },
         { kItemShowFps,     kPageGraphics, "FPS counter",       true },
         { kItemBoost,       kPageGraphics, "Speed boost (test)", true },
@@ -392,6 +399,7 @@ inline const std::vector<MenuRow> & MenuRows() {
         { kItemKnife,       kPageBelt, "Swing the knife",       true },
         { kItemBolts,       kPageBelt, "Bolt and pump",         true },
         { kItemBeltDown,    kPageBelt, "Belt lower / higher",   true },
+        { kItemGameModels,  kPageBelt, "Weapon models",         true },
         { kItemHints,       kPageBelt, "Reload hints",          true },
 
         { kItemSnapTurn,    kPagePlay, "Turning",               true },
@@ -444,6 +452,7 @@ inline void Adjust(Settings & s, int item, int direction, const std::vector<int>
     case kItemParticles:  s.particles += d; break;
     case kItemOcclusion:  s.occlusion = d > 0 ? (0 == s.occlusion ? 2 : 3) : (3 == s.occlusion ? 2 : 0); break;
     case kItemShaders:    s.shaders += d; break;
+    case kItemGear:       s.gear += d; break;
     case kItemRefresh:
         if (!rates.empty()) s.refreshRate = StepRate(rates, s.refreshRate ? s.refreshRate : currentRate, d);
         graphics = false;
@@ -477,6 +486,7 @@ inline void Adjust(Settings & s, int item, int direction, const std::vector<int>
     case kItemKnife:      s.knifeSwing += d; break;
     case kItemBolts:      s.boltEveryShot = !s.boltEveryShot; break;
     case kItemBeltDown:   s.beltDown -= 2 * d; break;
+    case kItemGameModels: s.gameModels = !s.gameModels; break;
     case kItemHints:      s.hints = !s.hints; break;
     case kItemVrTag:      s.vrTag = !s.vrTag; break;
     case kItemMenuRoom:   s.menuRoom = !s.menuRoom; break;
@@ -496,6 +506,8 @@ inline std::string ValueText(const Settings & s, int item, int currentRate) {
     case kItemTextures:   return levels[ClampInt(s.textures, 0, 2)];
     case kItemParticles:  return levels[ClampInt(s.particles, 0, 3)];
     case kItemOcclusion:  return 0 == s.occlusion ? "Off" : (2 == s.occlusion ? "Medium" : "High");
+    case kItemGear:       return levels[ClampInt(s.gear, 0, 2)];
+    case kItemGameModels: return s.gameModels ? "From CS2" : "The mod's";
     case kItemShaders:    return s.shaders ? "High" : "Low";
     case kItemRefresh:
         if (currentRate <= 0 && 0 == s.refreshRate) return "SteamVR";

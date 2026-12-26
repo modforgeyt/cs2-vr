@@ -30,6 +30,8 @@ bool DrawMenu(const MenuState & state, Picture & out);
 // The bomb's keypad, and the sticky note on it that says what to type.
 bool DrawKeypad(const AfxVrBomb::Keypad & pad, bool wrong, Picture & out);
 const int kNoteWidth = 448, kNoteHeight = 300;
+// Makes what takes long ahead of time, on a thread of its own.
+void Prepare();
 bool DrawNote(Picture & out);
 bool DrawLine(const std::string & text, int width, int height, Picture & out);
 

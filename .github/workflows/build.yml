@@ -69,6 +69,7 @@ jobs:
         working-directory: advancedfx
         run: |
           Copy-Item ../mod/src/AfxHookSource2/* AfxHookSource2/ -Force
+          Copy-Item ../mod/src/third-party/* AfxHookSource2/ -Force
           foreach ($p in Get-ChildItem ../mod/docs/patches/*.patch | Sort-Object Name) {
             git apply --verbose $p.FullName
             if ($LASTEXITCODE) { throw "$($p.Name) does not apply" }
@@ -154,6 +155,7 @@ jobs:
           Copy-Item advancedfx/LICENSE "$stage/LICENSE-advancedfx.txt"
           New-Item -ItemType Directory -Force "$stage/LICENSES/advancedfx" | Out-Null
           Copy-Item advancedfx/misc/THIRDPARTY.yml "$stage/LICENSES/advancedfx/"
+          Copy-Item mod/src/third-party/LICENSE-*.txt "$stage/LICENSES/"
           mod/scripts/stage-release.ps1 -HookTree stage/hook -Launcher mod/build/launcher/Release/cs2vr.exe -Version (Get-Content mod/VERSION) -Out "$env:GITHUB_WORKSPACE/out"
 
       # What Windows will be asked to load, so a missing DLL is found here and not in a

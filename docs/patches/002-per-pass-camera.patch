@@ -31,7 +31,7 @@ index 83a71421..60f8eedd 100644
  #set_target_properties(
  #    ${PROJECT_NAME}
  #    PROPERTIES 
-@@ -267,6 +289,23 @@ target_sources(${PROJECT_NAME} PRIVATE
+@@ -267,6 +289,32 @@ target_sources(${PROJECT_NAME} PRIVATE
  
  	MirvTime.cpp
  	MirvTime.h
@@ -40,10 +40,15 @@ index 83a71421..60f8eedd 100644
 +	MirvVrBody.h
 +	MirvVrGame.cpp
 +	MirvVrGame.h
++	MirvVrGear.cpp
++	MirvVrGear.h
 +	MirvVrMath.h
++	MirvVrModels.cpp
++	MirvVrModels.h
 +	MirvVrPlay.h
 +	MirvVrProps.cpp
 +	MirvVrProps.h
++	MirvVrPropsShaders.h
 +	MirvVrSettings.h
 +	MirvVrText.cpp
 +	MirvVrText.h
@@ -52,6 +57,10 @@ index 83a71421..60f8eedd 100644
 +	MirvVrXr.h
 +	MirvVrXrInternal.h
 +	MirvVrXrPipe.cpp
++	meshoptimizer.h
++	indexcodec.cpp
++	vertexcodec.cpp
++	zstddeclib.c
  
      ReplaceName.cpp
      ReplaceName.h

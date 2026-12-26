@@ -352,7 +352,7 @@ static void Hands(){
   for(int it:all){const B::Gun*g=B::GunByIndex(it);bool rifle=it==7;facts.item=rifle?4:7;facts.weaponId=5000+facts.item;facts.clip=20;magSize=20;g_sent.clear();keys.clear();keyAt=0;
    B::ToRoom(B::SlotPlace(g->slot,.62f),eyes,0,p);Put(1,p);Step(4);const Lay*h=ByW(640);EXPECT(h,"no name over %s",g->name);if(it==4)Dump("hint.pam",h?h->sc:0);Squeeze(1);
    bool got=false,talk=false;for(auto&s:g_sent){got|=s==B::SlotCommand(g->slot);talk|=s=="+voicerecord";}EXPECT(got,"%s not taken",g->name);EXPECT(!talk,"talked while taking %s",g->name);}
-  {float q[3]={.2f,1.35f,-.35f};Put(1,q);}Step(4);g_sent.clear();Squeeze(1);{bool talk=false;int n=0;for(auto&s:g_sent){talk|=s=="+voicerecord";n+=s.find("slot")==0;}EXPECT(talk&&!n,"talk");}
+  {float q[3]={.2f,1.35f,-.35f};Put(1,q);}Step(4);g_sent.clear();Squeeze(1);{bool talk=false;int n=0;for(auto&s:g_sent){talk|=s=="+voicerecord";n+=s.find("slot")==0;}EXPECT(!talk&&!n,"the right hand talks");}
   head.pitch=-50;Step(40);EXPECT(Coloured(EyeSc(0),"belt.pam")>2000,"belt not drawn");
   // the stick and the pad leave the weapon alone
   wheel=0;keys.clear();keyAt=0;val2[R "thumbstick"]={0,1};Step(5);val2[R "thumbstick"]={0,0};val2[R "trackpad"]={0,.8f};val[R "trackpad/force"]=1;Step(5);val[R "trackpad/force"]=0;Step(5);EXPECT(wheel==0&&keys.size()==2&&IsKey(keys[0].first,'F'),"the pad does not inspect, or the stick changed weapon");
@@ -389,11 +389,11 @@ static const Lay & Pad(){const Lay*l=ByW(384);return l?*l:g_noLay;}
 static void Tip(float u,float v,float front){const Lay l=Pad();float x=(u-.5f)*l.w,y=(.5f-v)*l.h,d[3];AfxVrMath::QuatRotate(l.pose.orientation.x,l.pose.orientation.y,l.pose.orientation.z,l.pose.orientation.w,x,y,front,d[0],d[1],d[2]);hand[0].yaw=hand[0].pitch=0;hand[0].x=l.pose.position.x+d[0];hand[0].y=l.pose.position.y+d[1];hand[0].z=l.pose.position.z+d[2]+.05f;}
 static bool TypeKeys(const char*code){for(;*code;code++){if(!ByW(384)||Pad().w<=0)return false;float u=0,v=0;for(int i=0;i<AfxVrBomb::kKeys;i++){auto k=AfxVrBomb::KeyAt(i);if(k.what==*code){u=(k.x+59)/384.f;v=(k.y+50)/576.f;}}for(float f=.04f;f>-.012f;f-=.008f){Tip(u,v,f);Step(1);if(!ByW(384))return true;}for(float f=-.012f;f<.045f;f+=.012f){Tip(u,v,f);Step(1);if(!ByW(384))return true;}}return true;}
 static void Away(){hand[0]={0,0,-.35f,1.25f,-.2f};Step(3);}
-static bool g_adds,g_addBusy;static size_t g_heard;static double g_holdAt;static int g_plants,g_pickups,g_slot5,g_serverArm,g_serverGrab;static bool g_touch;
+static bool g_adds,g_addBusy,g_addsRadio;static size_t g_heard;static double g_holdAt;static int g_plants,g_pickups,g_slot5,g_serverArm,g_serverGrab;static bool g_touch;
 // CS2 and, where g_adds, the add-on
 static void World(){for(;g_heard<g_sent.size();g_heard++){const std::string&c=g_sent[g_heard];
    if(c=="slot5"){g_slot5++;bool has=false;for(int i=0;i<facts.carriedCount;i++)has|=facts.carried[i]==49;if(has){strcpy(facts.weapon,"weapon_c4");facts.item=49;facts.weaponId=4949;facts.clip=-1;}}
-   if(g_adds){if(c=="cs2vr_hello 1")facts.vrTag=true;if(c=="cs2vr_hello 0")facts.vrTag=false;if(!g_addBusy&&facts.bombLying){if(c=="cs2vr_bomb arm"){g_serverArm++;facts.bombLying=false;g_plants++;}if(c=="cs2vr_bomb grab"){g_serverGrab++;facts.bombLying=false;Carry({7,49});}}}}
+   if(g_adds){if(c=="cs2vr_hello 1"||(g_addsRadio&&c=="cs2vr_hello 2"))facts.vrTag=true;if(c=="cs2vr_hello 0")facts.vrTag=false;if(!g_addBusy&&facts.bombLying){if(c=="cs2vr_bomb arm"){g_serverArm++;facts.bombLying=false;g_plants++;}if(c=="cs2vr_bomb grab"){g_serverGrab++;facts.bombLying=false;Carry({7,49});}}}}
   bool use=KeyDown('E');if(use&&facts.bombLying&&g_touch){facts.bombLying=false;g_pickups++;Carry({7,49});}
   if(facts.item==49&&leftDown>leftUp&&facts.inBombSite){if(g_holdAt<0)g_holdAt=T;if(T-g_holdAt>3.2){g_plants++;Carry({7});strcpy(facts.weapon,"weapon_ak47");facts.item=7;facts.weaponId=6001;facts.clip=30;g_holdAt=-1;}}else g_holdAt=-1;}
 static void Run(int n){for(int i=0;i<n;i++){World();Step(1);}}
@@ -444,9 +444,9 @@ static void Bomb(){
   // a CT has no part in it
   facts.team=3;facts.bombLying=false;Carry({7});Ak();EXPECT(!ByW(384),"keypad for a CT");facts.team=2;
   // everything so far was a server that never answered
-  EXPECT(Sent("cs2vr_pose")==0&&Sent("cs2vr_bomb")==0&&Sent("cs2vr_hello")<=3,"unanswered: %d %d %d",Sent("cs2vr_pose"),Sent("cs2vr_bomb"),Sent("cs2vr_hello"));
+  EXPECT(Sent("cs2vr_pose")==0&&Sent("cs2vr_bomb")==0&&Sent("cs2vr_voice")==0&&Sent("cs2vr_hello")<=6,"unanswered: %d %d %d",Sent("cs2vr_pose"),Sent("cs2vr_bomb"),Sent("cs2vr_hello"));
   // the add-on
-  printf("== add-on\n");g_sent.clear();g_heard=0;g_adds=true;g_level="de_nuke";RunFor(7000);EXPECT(facts.vrTag&&Sent("cs2vr_hello 1")==1,"no hello");facts.team=2;EXPECT(Sent("setinfo name")==0,"named beside the tag");
+  printf("== add-on\n");g_sent.clear();g_heard=0;g_adds=true;g_level="de_nuke";RunFor(9500);EXPECT(facts.vrTag&&Sent("cs2vr_hello 1")==1,"no hello");facts.team=2;EXPECT(Sent("setinfo name")==0,"named beside the tag");
   Ak();hand[1]={0,0,.2f,1.35f,-.35f};hand[0]={0,0,-.2f,1.35f,-.35f};g_sent.clear();g_heard=0;{DWORD t=GetTickCount();while(GetTickCount()-t<2000){hand[0].x+=.001f;if(hand[0].x>.1f)hand[0].x=-.2f;Run(1);}int n=Sent("cs2vr_pose");printf("%d poses in 2 s\n",n);EXPECT(n>=25&&n<=42,"%d poses in 2 s",n);}
   hand[0]={0,0,-.2f,1.35f,-.35f};RunFor(300);int v[15]={};auto LastPose=[&](){std::string l;for(auto&s:g_sent)if(!strncmp(s.c_str(),"cs2vr_pose",10))l=s;for(int k=0;k<15;k++)v[k]=-9999;int n=sscanf(l.c_str(),"cs2vr_pose %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d",v,v+1,v+2,v+3,v+4,v+5,v+6,v+7,v+8,v+9,v+10,v+11,v+12,v+13,v+14);printf("%s\n",l.c_str());return n;};{int n=LastPose();EXPECT(n==15&&v[13]==0&&v[14]==0,"%d numbers, item %d gun %d",n,v[13],v[14]);
    // both hands .35 m before and .25 m below the eyes, .2 m to each side
@@ -569,10 +569,82 @@ static void BodyRun(){
   B::Spots at;{const float e[3]={0,1.6f,0};B::SpotsOf(e,0,.62f,at);}head={0,0,0,1.6f,0};Arms(300);for(int sl:{(int)B::kSlotPistol,(int)B::kSlotKnife,(int)B::kSlotZeus,(int)B::kSlotHe,(int)B::kSlotFlash,(int)B::kSlotSmoke}){float p[3];const float e[3]={0,1.6f,0};B::ToRoom(B::SlotPlace(sl,.62f,true),e,0,p);Put(1,p);Arms(150);g_sent.clear();Squeeze(1);EXPECT(GotSlot(B::SlotCommand(sl)),"slot %d not reached on the body",sl);}
   hand[1]={0,0,.2f,1.25f,-.45f};Con("mirv_vr_xr stop");Step(5);EXPECT(g_AfxVrHidden.pawnId==0&&g_AfxVrHidden.armsId==0,"still hides things without a headset");
 }
+// ---- the walkie-talkie. What CS2 was told last is what its microphone does.
+static bool MicOpen(){bool open=false;for(auto&s:g_sent)if(s=="+voicerecord")open=true;else if(s=="-voicerecord")open=false;return open;}
+static void AtRadio(){AtBody(0,B::RadioPlace(.62f,getenv("BODY")!=nullptr));}
+static void Off(){hand[0]={0,0,-.3f,1.05f,-.35f};}
+static void Grab(){AtRadio();Run(4);val[L "squeeze/force"]=1;Run(4);}
+static void Drop(){val[L "squeeze/force"]=0;Run(4);}
+static void Button(){val[L "trigger/value"]=1;Run(4);val[L "trigger/value"]=0;Run(4);}
+static std::string Voice(){std::string l;for(auto&s:g_sent)if(!strncmp(s.c_str(),"cs2vr_voice",11))l=s;return l;}
+static void RadioRun(){
+  Carry({7,4,42});Ak();facts.team=3;facts.pawnId=77;hand[1]={0,0,.2f,1.35f,-.35f};AtRadio();g_heard=g_sent.size();RunFor(400);Built();Off();RunFor(300);
+  printf("== radio, a server without the add-on\n");EXPECT(!MicOpen(),"open from the start");
+  val[L "squeeze/force"]=1;Run(6);EXPECT(KeyDown(VK_CONTROL)&&!MicOpen(),"a squeeze elsewhere");val[L "squeeze/force"]=0;Run(4);
+  val[R "squeeze/force"]=1;Run(6);val[R "squeeze/force"]=0;Run(4);EXPECT(Sent("+voicerecord")==0,"the right hand talks");
+  AtRadio();Run(6);EXPECT(ByW(640),"no word at the radio");EXPECT(!MicOpen(),"open without a squeeze");
+  keys.clear();keyAt=0;Grab();RunFor(100);EXPECT(MicOpen(),"held and closed");EXPECT(!KeyDown(VK_CONTROL),"crouches with the radio");EXPECT(ByW(640),"no word on who hears it");
+  hand[0]={0,60,-.05f,1.42f,-.24f};Run(10);Dump("radio-hint.pam",ByW(640)?ByW(640)->sc:0);EXPECT(MicOpen(),"closed at the mouth");
+  keys.clear();keyAt=0;Button();EXPECT(!KeyDown('E')&&keys.empty(),"its button uses");EXPECT(MicOpen()&&Voice().empty(),"red without the add-on: %s",Voice().c_str());
+  Drop();EXPECT(!MicOpen(),"open after letting go");RunFor(1500);EXPECT(!MicOpen()&&Sent("+voicerecord")==1,"opened by itself");Off();Run(4);
+  val[L "trigger/value"]=1;Run(4);EXPECT(KeyDown('E'),"use is gone");val[L "trigger/value"]=0;Run(4);
+  // the chest leans with the arms, so with a body its places are a little off the ones asked for here
+  printf("== radio, and the grenade under it, with a gun in the hand\n");Carry({7,4,42,43,44,45,46,47});Run(4);{const bool on=getenv("BODY")!=nullptr;const Pose was=hand[1];float rad[3],he[3];const float e[3]={0,1.6f,0};B::ToRoom(B::RadioPlace(.62f,on),e,0,rad);B::ToRoom(B::SlotPlace(B::kSlotHe,.62f,on),e,0,he);const float part=on?.5f:1.f,offs[5][3]={{0,0,0},{.03f,0,0},{-.03f,0,0},{0,-.03f,0},{0,.02f,-.03f}};
+   for(auto&o:offs){float p[3];for(int k=0;k<3;k++)p[k]=rad[k]+o[k]*part;Put(1,p);Run(6);g_sent.clear();g_heard=0;Squeeze(1);for(int s=B::kSlotHe;s<=B::kSlotFire;s++)EXPECT(!GotSlot(B::SlotCommand(s)),"the right hand at the radio takes slot %d",s);EXPECT(!MicOpen(),"the right hand talks at the radio");
+    for(int k=0;k<3;k++)p[k]=he[k]+o[k]*part;Put(1,p);Run(6);g_sent.clear();g_heard=0;Squeeze(1);EXPECT(GotSlot("slot6"),"the right hand does not get the grenade");}
+   hand[1]=was;Run(6);for(auto&o:offs){float p[3];for(int k=0;k<3;k++)p[k]=he[k]+o[k]*part;Put(0,p);Run(6);g_sent.clear();g_heard=0;val[L "squeeze/force"]=1;Run(8);EXPECT(!MicOpen(),"the left hand at the grenade talks");for(int s=B::kSlotHe;s<=B::kSlotFire;s++)EXPECT(!GotSlot(B::SlotCommand(s)),"the left hand takes slot %d",s);Drop();
+    for(int k=0;k<3;k++)p[k]=rad[k]+o[k]*part;Put(0,p);RunFor(1100);g_sent.clear();g_heard=0;val[L "squeeze/force"]=1;Run(8);EXPECT(MicOpen(),"the left hand at the radio does not talk");for(int s=B::kSlotHe;s<=B::kSlotFire;s++)EXPECT(!GotSlot(B::SlotCommand(s)),"the radio takes slot %d",s);Drop();EXPECT(!MicOpen(),"-");}
+   // the rifle across the chest, its magazine right under the radio
+   const B::Gun*g=B::GunByIndex(7);facts.clip=12;facts.reserve=90;hand[1]={90,0,rad[0]+g->loadForward,rad[1]-.05f-g->loadUp,rad[2]-.06f};Put(0,rad);RunFor(1100);g_sent.clear();g_heard=0;val[L "squeeze/force"]=1;Run(8);EXPECT(MicOpen(),"a magazine keeps the hand off the radio");Off();Run(8);leftDown=0;val[R "trigger/value"]=1;Run(4);val[R "trigger/value"]=0;Run(4);EXPECT(leftDown==1,"the radio pulled the magazine out");Drop();facts.clip=30;hand[1]=was;Off();RunFor(700);Carry({7,4,42});g_sent.clear();g_heard=0;}
+  printf("== radio, everything that must close it\n");
+  struct{const char*what;}why[]={{"death"},{"team change"},{"another life"},{"a menu"},{"the VR menu"},{"lost controller"},{"another map"},{"no controller at all"}};
+  for(int i=0;i<8;i++){Off();Drop();RunFor(700);Grab();RunFor(700);EXPECT(MicOpen(),"%s: not open before it",why[i].what);
+   if(i==0){facts.alive=false;facts.health=0;}if(i==1)facts.team=2;if(i==2)facts.pawnId=78;if(i==3)cursorShowing=true;if(i==4){val[L "trackpad/force"]=1;Run(5);val[L "trackpad/force"]=0;}if(i==5||i==7)g_leftOff=true;if(i==6)g_level="de_nuke";
+   RunFor(i==5||i==7?1300:i==3?500:200);EXPECT(!MicOpen(),"%s: still open",why[i].what);
+   facts.alive=true;facts.health=100;cursorShowing=false;g_leftOff=false;if(i==4){val[L "trackpad/force"]=1;Run(5);val[L "trackpad/force"]=0;}RunFor(700);
+   if(i!=1)EXPECT(!MicOpen(),"%s: open again by itself",why[i].what);Drop();Run(4);EXPECT(!MicOpen(),"%s: open at the end",why[i].what);facts.team=3;}
+  Off();RunFor(300);
+  printf("== radio, with the add-on\n");facts.vrTag=false;g_adds=g_addsRadio=true;g_sent.clear();g_heard=0;g_level="de_train";RunFor(6000);EXPECT(facts.vrTag&&Sent("cs2vr_hello 2")==1&&Sent("cs2vr_hello 1")==0,"hello");EXPECT(Voice()=="cs2vr_voice team","does not start on the team: %s",Voice().c_str());
+  Grab();RunFor(300);EXPECT(MicOpen(),"team");Dump("radio-blue.pam",EyeSc(0));
+  g_sent.push_back("+voicerecord");g_heard=g_sent.size();size_t from=g_sent.size();Button();{size_t shut=0,said=0;for(size_t i=from;i<g_sent.size();i++){if(g_sent[i]=="-voicerecord"&&!shut)shut=i+1;if(g_sent[i]=="cs2vr_voice all"&&!said)said=i+1;}EXPECT(shut&&said,"red: closed %d said %d",(int)shut,(int)said);}
+  EXPECT(!MicOpen(),"open while it changes");RunFor(900);EXPECT(MicOpen()&&Voice()=="cs2vr_voice all","red is not open");Dump("radio-red.pam",EyeSc(0));
+  int n=Sent("cs2vr_voice all");RunFor(5000);n=Sent("cs2vr_voice all")-n;EXPECT(n>=4&&n<=6,"said %d times in 5 s",n);
+  // the side changes at half time: closed, and the team said first
+  g_sent.clear();g_heard=0;facts.team=2;RunFor(300);/* red may have been said once more in the very frame before it knew */EXPECT(Voice()=="cs2vr_voice team"&&Sent("cs2vr_voice all")<=1&&Sent("-voicerecord")>=1&&!MicOpen(),"half time: %s, all %d, closed %d",Voice().c_str(),Sent("cs2vr_voice all"),Sent("-voicerecord"));
+  Drop();Off();RunFor(700);Grab();RunFor(300);EXPECT(MicOpen()&&Voice()=="cs2vr_voice team","a T's team");Dump("radio-orange.pam",EyeSc(0));Drop();EXPECT(!MicOpen(),"at last");
+  // the headset taken off with the radio in the hand
+  Off();RunFor(300);Grab();RunFor(300);EXPECT(MicOpen(),"before the headset");Con("mirv_vr_xr stop");Run(5);EXPECT(!MicOpen(),"open without a headset");
+}
+// ---- one hand on the gun or two. How far CS2's aim is from where the wrist points, and
+// whether the crosshair goes along with it.
+static void Miss(float&up,float&right,float&seen){const float r=15,yw=hand[1].yaw*M_PI/180,pt=hand[1].pitch*M_PI/180;XrVector3f e={hand[1].x-sinf(yw)*cosf(pt)*r,hand[1].y+sinf(pt)*r,hand[1].z-cosf(yw)*cosf(pt)*r};float ey,ep;Dir(e,ey,ep);
+  right=-AfxVrMath::NormalizeDegrees(camYaw-ey-AfxVr_YawOffsetDegrees());up=-camPitch-ep;seen=0;if(const Lay*c=ByW(32)){float cy,cp;Dir(c->pose.position,cy,cp);seen=hypotf(Diff(cy+AfxVr_YawOffsetDegrees(),camYaw),cp+camPitch);}}
+static float Worst(int ms,float*apart=0){float worst=0,off=0;DWORD t=GetTickCount();while(GetTickCount()-t<(DWORD)ms){Run(1);float u,r,s;Miss(u,r,s);worst=fmaxf(worst,hypotf(u,r));off=fmaxf(off,s);}if(apart)*apart=off;return worst;}
+static void Front(float more=0){const B::Gun*g=B::GunByIndex(facts.item);AtGun(facts.item==4?.01f:.42f*g->length,(facts.item==4?-.03f:.03f)+more,0);}
+static void HoldRun(){
+  const char*const grip=L "squeeze/force";
+  Carry({7,4,42});Ak();facts.team=3;hand[1]={0,0,.15f,1.35f,-.40f};AtRadio();RunFor(400);Built();Off();RunFor(400);float apart=0,w;
+  printf("== hold, one hand\n");w=Worst(4000,&apart);printf("  one hand: %.2f degrees off, the crosshair %.2f from the shot\n",w,apart);EXPECT(w>1.2f&&w<5,"one hand: %.2f",w);if(!getenv("BODY"))EXPECT(apart<.7f,"what is seen is not where it goes: %.2f",apart);
+  {float u,r,s,top=-99;Miss(u,r,s);for(int i=0;i<8;i++){facts.clip--;facts.shotsFired++;Run(4);Miss(u,r,s);top=fmaxf(top,u);}printf("  spraying: up to %.1f degrees over\n",top);EXPECT(top>4&&top<14,"spraying with one hand: %.1f",top);facts.clip=30;facts.shotsFired=0;RunFor(2500);}
+  printf("== hold, two hands\n");Front();Run(6);EXPECT(ByW(640),"no word at the front");if(ByW(640))Dump("hold-hint.pam",ByW(640)->sc);keys.clear();keyAt=0;val[grip]=1;Run(6);EXPECT(!KeyDown(VK_CONTROL),"holding it crouches");EXPECT(g_sent.empty()||!GotSlot("+voicerecord"),"holding it talks");
+  RunFor(700);w=Worst(3000,&apart);printf("  from the hip: %.2f\n",w);EXPECT(w<.9f,"two hands from the hip: %.2f",w);
+  val[L "trigger/value"]=1;Run(5);EXPECT(KeyDown(VK_CONTROL)&&!KeyDown('E'),"the trigger does not crouch");val[L "trigger/value"]=0;Run(5);EXPECT(!KeyDown(VK_CONTROL),"still crouched");
+  const Pose stood=head;head={0,0,hand[1].x,hand[1].y+.10f,hand[1].z+.42f};RunFor(1200);w=Worst(3000,&apart);printf("  at the sights: %.2f\n",w);EXPECT(w<.25f,"at the sights: %.2f",w);Dump("hold-sights.pam",EyeSc(0));
+  {for(int i=0;i<8;i++){facts.clip--;facts.shotsFired++;Run(4);}w=Worst(300);EXPECT(w<.25f,"spraying with two hands moves the aim itself: %.2f",w);facts.clip=30;facts.shotsFired=0;}
+  {Front(.03f);RunFor(500);float u,r,s;Miss(u,r,s);const float want=atan2f(.06f,.42f*B::GunByIndex(7)->length)*180/M_PI-atan2f(.03f,.42f*B::GunByIndex(7)->length)*180/M_PI;printf("  the front hand up 3 cm: %.2f up %.2f right, want %.2f\n",u,r,want);EXPECT(fabsf(u-want)<.8f&&fabsf(r)<.3f,"does not follow the front hand");Front();RunFor(300);}
+  val[grip]=0;RunFor(900);w=Worst(3000);EXPECT(w>1.2f,"steady after letting go: %.2f",w);head=stood;
+  printf("== hold, not in the way of anything else\n");Off();Run(4);val[grip]=1;Run(5);EXPECT(KeyDown(VK_CONTROL),"no crouch elsewhere");Front();RunFor(200);EXPECT(KeyDown(VK_CONTROL),"a crouch takes the gun");val[grip]=0;Run(5);
+  {const B::Gun*g=B::GunByIndex(7);facts.clip=12;facts.reserve=90;Run(4);AtGun(g->loadForward,g->loadUp-.05f,0);Run(4);val[grip]=1;Run(3);AtGun(g->loadForward,g->loadUp-.25f,0);Run(5);leftDown=0;val[R "trigger/value"]=1;Run(4);val[R "trigger/value"]=0;EXPECT(leftDown==0,"the magazine did not come out");val[grip]=0;Run(5);PutIn(7);val[grip]=0;facts.weaponId=6005;Run(5);}
+  Off();facts.clip=30;Run(4);
+  printf("== hold, a pistol\n");strcpy(facts.weapon,"weapon_glock");facts.item=4;facts.weaponId=6002;facts.clip=20;RunFor(700);w=Worst(3000);printf("  one hand: %.2f\n",w);EXPECT(w<.45f,"a pistol in one hand: %.2f",w);
+  Front();Run(5);val[grip]=1;Run(5);EXPECT(!KeyDown(VK_CONTROL),"the second hand on a pistol crouches");head={0,0,hand[1].x,hand[1].y+.075f,hand[1].z+.5f};RunFor(900);w=Worst(2000);printf("  two hands at the sights: %.2f\n",w);EXPECT(w<.12f,"a pistol at the sights: %.2f",w);val[grip]=0;Run(5);head=stood;
+  printf("== hold, no left controller\n");Ak();facts.weaponId=6009;Off();RunFor(500);EXPECT(Worst(2500)>1,"nothing to compare with");g_leftOff=true;RunFor(3200);w=Worst(1500);EXPECT(w<.15f,"shakes without a left controller: %.2f",w);g_leftOff=false;
+  printf("== hold, a knife is not a gun\n");strcpy(facts.weapon,"weapon_knife");facts.item=42;facts.weaponId=6003;facts.clip=-1;RunFor(900);w=Worst(1500);EXPECT(w<.15f,"the knife shakes: %.2f",w);
+}
 int main(int argc,char**argv){bool hands=argc>1;bool trouble=argc>1&&!strcmp(argv[1],"trouble"),knife=argc>1&&!strncmp(argv[1],"knife",5);g_plain=argc>1&&strstr(argv[1],"plain");
   setvbuf(stdout,0,_IONBF,0);
   char me[MAX_PATH];GetModuleFileNameA(0,me,MAX_PATH);SetEnvironmentVariableA("AFXVR_OPENXR_LOADER",me);bool scene=argc>1&&!strncmp(argv[1],"scene",5);SetEnvironmentVariableA("AFXVR_MATCH",scene?"0":"1");SetEnvironmentVariableA("AFXVR_MENU_ROOM",scene?"1":"0");
-  CreateDirectoryA("set",0);FILE*mk=fopen("set\\starting","w");fclose(mk);SetEnvironmentVariableA("AFXVR_SETTINGS","set");remove("set\\cs2vr.ini");remove("set\\menu-room");if(scene&&strstr(argv[1],"crash")){FILE*f=fopen("set\\menu-room","w");fclose(f);}{FILE*f=fopen("set\\cs2vr.ini","w");/* a detailed belt takes a tenth of a second a frame without a graphics card */if(!getenv("DETAIL"))fputs("gear=0\n",f);if(strcmp(argc>1?argv[1]:"","body")&&!getenv("BODY"))fputs("body=0\n",f);if(!hands||g_plain)fputs(g_plain?"grenadeByHand=0\nknifeSwing=0\n":"belt=0\nhandReload=0\n",f);fclose(f);}
+  CreateDirectoryA("set",0);FILE*mk=fopen("set\\starting","w");fclose(mk);SetEnvironmentVariableA("AFXVR_SETTINGS","set");remove("set\\cs2vr.ini");remove("set\\menu-room");if(scene&&strstr(argv[1],"crash")){FILE*f=fopen("set\\menu-room","w");fclose(f);}{FILE*f=fopen("set\\cs2vr.ini","w");/* a detailed belt takes a tenth of a second a frame without a graphics card */if(!getenv("DETAIL"))fputs("gear=0\n",f);if(strcmp(argc>1?argv[1]:"","body")&&!getenv("BODY"))fputs("body=0\n",f);if(strcmp(argc>1?argv[1]:"","hold"))fputs("sway=0\n",f);if(!hands||g_plain)fputs(g_plain?"grenadeByHand=0\nknifeSwing=0\n":"belt=0\nhandReload=0\n",f);fclose(f);}
   WNDCLASSA wc={};wc.lpfnWndProc=DefWindowProcA;wc.lpszClassName="x";RegisterClassA(&wc);wnd=CreateWindowA("x","x",WS_POPUP|WS_VISIBLE,0,0,504,560,0,0,0,0);
   DXGI_SWAP_CHAIN_DESC sd={};sd.BufferCount=2;sd.BufferDesc.Width=504;sd.BufferDesc.Height=560;sd.BufferDesc.Format=DXGI_FORMAT_R8G8B8A8_UNORM;sd.BufferUsage=DXGI_USAGE_RENDER_TARGET_OUTPUT;sd.OutputWindow=wnd;sd.SampleDesc.Count=1;sd.Windowed=TRUE;D3D_FEATURE_LEVEL fl;
   HRESULT h=D3D11CreateDeviceAndSwapChain(0,D3D_DRIVER_TYPE_HARDWARE,0,0,0,0,D3D11_SDK_VERSION,&sd,&g_pSwapChain,&g_pDevice,&fl,&ctx);if(FAILED(h)){printf("no d3d %lx\n",h);return 2;}
@@ -592,6 +664,8 @@ int main(int argc,char**argv){bool hands=argc>1;bool trouble=argc>1&&!strcmp(arg
   if(argc>1&&!strcmp(argv[1],"bomb")){Bomb();printf("DONE fails=%d\n",g_fail);return g_fail?1:0;}
   if(argc>1&&!strcmp(argv[1],"belt")){Wait(1500);BeltRun();printf("DONE fails=%d\n",g_fail);return g_fail?1:0;}
   if(argc>1&&!strcmp(argv[1],"body")){Wait(800);BodyRun();printf("DONE fails=%d\n",g_fail);return g_fail?1:0;}
+  if(argc>1&&!strcmp(argv[1],"hold")){Wait(800);HoldRun();printf("DONE fails=%d\n",g_fail);return g_fail?1:0;}
+  if(argc>1&&!strcmp(argv[1],"radio")){Wait(800);RadioRun();printf("DONE fails=%d\n",g_fail);return g_fail?1:0;}
   if(knife){Knife();printf("DONE fails=%d\n",g_fail);return g_fail?1:0;}
   if(hands){Hands();printf("DONE fails=%d\n",g_fail);return g_fail?1:0;}
   // aim

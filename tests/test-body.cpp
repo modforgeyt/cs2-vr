@@ -421,6 +421,31 @@ static void TestBelt() {
     ToRoom(SlotPlace(kSlotPistol, 0.62f), eyes, 90.0f, at);         // facing left, so the hip is ahead of -z
     CHECK(at[2] < eyes[2] - 0.15f);
 
+    check::Case("the radio and the grenade under it: a hand a few centimetres off still gets what it reaches for");
+    for (int body = 0; body < 2; body++) for (float yaw = -160.0f; yaw < 180.0f; yaw += 80.0f) {
+        Spots spots;
+        SpotsOf(eyes, yaw, 0.62f, spots);
+        for (int s = 0; s < kSlotCount; s++) ToRoom(SlotPlace(s, 0.62f, 1 == body), eyes, yaw, spots.slot[s]);
+        ToRoom(RadioPlace(0.62f, 1 == body), eyes, yaw, spots.radio);
+        for (int x = -2; x <= 2; x++) for (int y = -2; y <= 2; y++) for (int z = -2; z <= 2; z++) {
+            const float off[3] = { 0.025f * (float)x, 0.025f * (float)y, 0.025f * (float)z };
+            if (off[0] * off[0] + off[1] * off[1] + off[2] * off[2] > 0.0026f) continue;       // up to 5 cm
+            float r[3];
+            for (int k = 0; k < 3; k++) r[k] = spots.radio[k] + off[k];
+            for (int now = kSlotNone; now <= kSlotFire; now++) { const int got = SlotAt(r, spots, all, now, true); CHECK(got < kSlotHe || got > kSlotFire); }
+            CHECK(AtRadio(r, spots, all, 0.13f));
+            for (int s = kSlotHe; s <= kSlotFire; s++) {
+                float g[3];
+                for (int k = 0; k < 3; k++) g[k] = spots.slot[s][k] + off[k];
+                CHECK(!AtRadio(g, spots, all, 0.13f));
+                CHECK(kSlotNone != SlotAt(g, spots, all, kSlotNone, true));
+                if (kSlotHe != s) continue;
+                CHECK(kSlotHe == SlotAt(g, spots, 1u << kSlotHe, kSlotNone, true));
+            }
+        }
+        CHECK(AtRadio(spots.slot[kSlotHe], spots, 0, 0.13f));        // with that grenade gone, all round it is the radio's
+    }
+
     check::Case("half way between two, it stays with the one it was at");
     {
         float a[3], b[3], mid[3];

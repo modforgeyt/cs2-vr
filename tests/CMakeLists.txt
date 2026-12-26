@@ -77,6 +77,28 @@ endif()
 
 add_test(NAME bomb COMMAND test-bomb)
 
+# The walkie-talkie.
+add_executable(test-radio test-radio.cpp)
+
+if(MSVC)
+    target_compile_options(test-radio PRIVATE /W4)
+else()
+    target_compile_options(test-radio PRIVATE -Wall -Wextra)
+endif()
+
+add_test(NAME radio COMMAND test-radio)
+
+# One hand on the gun or two.
+add_executable(test-hold test-hold.cpp)
+
+if(MSVC)
+    target_compile_options(test-hold PRIVATE /W4)
+else()
+    target_compile_options(test-hold PRIVATE -Wall -Wextra)
+endif()
+
+add_test(NAME hold COMMAND test-hold)
+
 # Standing in CS2's main menu.
 add_executable(test-scene test-scene.cpp)
 

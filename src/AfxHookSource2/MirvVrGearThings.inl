@@ -105,6 +105,86 @@ Place CupAt(int i, bool body = false) {
     return q;
 }
 
+// The walkie-talkie's half sizes, without what sticks out.
+const float kRadioX = 0.0275f, kRadioY = 0.0490f, kRadioZ = 0.0150f;
+
+void RadioSet(const Pen & p) {
+    const Pen shell = p.With(kPolymer, 0xe8e8ec), rubber = p.With(kRubber, 0xb8b8bc), dark = p.With(kPolymer, 0x505054);
+    shell.Box(0, 0, 0, kRadioX, kRadioY, kRadioZ, 0.0055f, 1, 4);
+    // Bumpers at both ends, and a heel for the battery with its seam.
+    rubber.Box(0, kRadioY - 0.0050f, 0, kRadioX + 0.0012f, 0.0055f, kRadioZ + 0.0012f, 0.0042f, 1, 3);
+    rubber.Box(0, -kRadioY + 0.0060f, 0, kRadioX + 0.0012f, 0.0065f, kRadioZ + 0.0012f, 0.0042f, 1, 3);
+    dark.Box(0, -0.0240f, 0.0010f, kRadioX + 0.0003f, 0.0006f, kRadioZ + 0.0002f, 0.0004f);
+    // The front: a display in its frame, the speaker's slots, four screws.
+    const float f = -kRadioZ;
+    p.With(kSteel).Box(0, 0.0240f, f - 0.0003f, 0.0205f, 0.0112f, 0.0013f, 0.0012f);
+    dark.Box(0, -0.0235f, f, 0.0200f, 0.0155f, 0.0007f, 0.0006f);
+    for (int i = 0; i < 6; i++) shell.Box(0, -0.0365f + 0.0052f * (float)i, f - 0.0006f, 0.0185f, 0.0014f, 0.0010f, 0.0007f);
+    for (int sx = -1; sx <= 1; sx += 2) for (int sy = 0; sy < 2; sy++)
+        p.With(kSteel).In(Outward(0.0225f * (float)sx, sy ? 0.0085f : -0.0400f, f + 0.0002f)).Lathe({ V2(0, 0.0006f), V2(0.0010f, 0.0007f), V2(0.0018f, 0.0005f), V2(0.0019f, 0) }, 12, 0.3f);
+    // Two small buttons beside the coloured one.
+    for (int s = -1; s <= 1; s += 2) rubber.Box(0.0130f * (float)s, 0.0035f, f - 0.0006f, 0.0048f, 0.0030f, 0.0012f, 0.0010f);
+    // On top: the antenna on its foot, and the knob with a line on it.
+    p.With(kSteel).In(Shift(0.0165f, kRadioY, 0)).Lathe({ V2(0.0068f, -0.001f), V2(0.0068f, 0.0050f), V2(0.0056f, 0.0066f), V2(0, 0.0066f) }, 20, 0.3f);
+    p.With(kRubber, 0xd0d0d4).In(Shift(0.0165f, kRadioY + 0.006f, 0)).Lathe({ V2(0.0050f, 0), V2(0.0054f, 0.004f), V2(0.0050f, 0.014f), V2(0.0043f, 0.040f), V2(0.0038f, 0.064f), V2(0.0043f, 0.066f), V2(0.0043f, 0.071f), V2(0.0030f, 0.0735f), V2(0, 0.0740f) }, 18, 0.2f);
+    for (int i = 0; i < 5; i++) rubber.In(Shift(0.0165f, kRadioY + 0.013f + 0.0045f * (float)i, 0)).Lathe({ V2(0.0048f, -0.0012f), V2(0.0058f, -0.0006f), V2(0.0058f, 0.0006f), V2(0.0048f, 0.0012f) }, 18);
+    rubber.In(Shift(-0.0145f, kRadioY, 0)).Lathe({ V2(0.0082f, -0.001f), V2(0.0082f, 0.0090f), V2(0.0070f, 0.0105f), V2(0, 0.0105f) }, 24, 0.3f);
+    for (int i = 0; i < 12; i++) { const float a = 2 * kPi * (float)i / 12; rubber.In(Shift(-0.0145f, kRadioY + 0.0045f, 0)).Box(cosf(a) * 0.0082f, 0, sinf(a) * 0.0082f, 0.0010f, 0.0042f, 0.0010f, 0.0006f, 1, 1); }
+    p.With(kPaper, 0xf0f0f0).Box(-0.0145f, kRadioY + 0.0105f, -0.0040f, 0.0006f, 0.0003f, 0.0026f, 0.0002f, 1, 1);
+    // The bar to talk with, in its frame at the side, and the clip at the back.
+    dark.Box(kRadioX, 0.0110f, 0, 0.0012f, 0.0205f, 0.0088f, 0.0010f);
+    p.With(kSteel).Box(0, 0.0060f, kRadioZ + 0.0036f, 0.0095f, 0.0290f, 0.0008f, 0.0007f);
+    p.With(kSteel).Box(0, 0.0310f, kRadioZ + 0.0018f, 0.0095f, 0.0040f, 0.0026f, 0.0010f);
+}
+
+void RadioLights(const Pen & p) {
+    const float f = -kRadioZ;
+    Pen glass = p.With(kGlass);
+    glass.glow = 0.55f;
+    glass.Box(0, 0.0240f, f - 0.0013f, 0.0180f, 0.0088f, 0.0008f, 0.0006f);
+    Pen soft = p.With(kPlastic);
+    soft.glow = 0.30f;
+    // Round the whole of it, to be seen from any side.
+    soft.Box(0, 0.0395f, 0, kRadioX + 0.0007f, 0.0024f, kRadioZ + 0.0007f, 0.0040f, 1, 3);
+    soft.Box(kRadioX + 0.0016f, 0.0110f, 0, 0.0016f, 0.0180f, 0.0068f, 0.0014f, 1, 3);
+    soft.In(Outward(0, 0.0035f, f)).Lathe({ V2(0, 0.0022f), V2(0.0040f, 0.0022f), V2(0.0052f, 0.0014f), V2(0.0054f, -0.0004f) }, 24);
+    Pen lamp = p.With(kPlastic);
+    lamp.glow = 0.85f;
+    lamp.In(Shift(0.0015f, kRadioY, -0.004f)).Lathe({ V2(0.0030f, -0.001f), V2(0.0030f, 0.0020f), V2(0.0022f, 0.0036f), V2(0, 0.0043f) }, 16);
+}
+
+// The strap over a shoulder, `a` along its curve: see Rig.
+V3 OverShoulder(float x, float a, bool body) {
+    const V3 from = Chest(x, body);
+    return V3(x, from.y + 0.020f + (body ? 0.160f * powf(sinf(a) + 0.0001f, 0.72f) : 0.108f * sinf(a)), from.z - 0.006f + (body ? 0.158f : 0.165f) * (1 - cosf(a)));
+}
+Place RadioAt(bool body) {
+    const float a = body ? 0.40f : 0.72f, lean = body ? 0.42f : 0.50f;
+    Place q;
+    const V3 out(0, sinf(lean), -cosf(lean));
+    q.at = OverShoulder(-0.097f, a, body) + out * (kRadioZ + 0.0085f);
+    q.right = V3(1, 0, 0); q.up = V3(0, cosf(lean), sinf(lean)); q.back = out * -1.0f;
+    return q;
+}
+
+// What it hangs in: a short pouch for its lower half, and a strap round its middle.
+void RadioClip(const Pen & p, bool ct) {
+    const Pen cloth = ct ? p.With(kCordura, 0xb4b6bc) : p.With(kLeather, 0xc8b09c), band = ct ? p.With(kWebbing, 0xd0d0d4) : p.With(kLeather, 0xe0c8b0), thread = p.With(kPaper, ct ? kGrey : kTan);
+    const float x = kRadioX + 0.0022f, z = kRadioZ + 0.0022f, y = -kRadioY - 0.0030f;
+    Bag(cloth, { Pen::At(y, x, z, 0.006f, 0, 0, 0.8f), Pen::At(y + 0.004f, x + 0.0010f, z + 0.0010f, 0.007f, 0, 0, 0.4f), Pen::At(-0.0100f, x + 0.0010f, z + 0.0010f, 0.007f) }, 0.0016f, 0.038f, 0.0018f);
+    std::vector<Step> hoop;
+    const float hx = x + 0.0024f, hz = z + 0.0024f, r = 0.007f;
+    for (int c = 0; c < 4; c++) for (int k = 0; k <= 4; k++) {
+        const float a = kPi / 2 * ((float)c + (float)k / 4), sx = 0 == c || 3 == c ? 1.0f : -1.0f, sz = c < 2 ? 1.0f : -1.0f;
+        const V3 o(cosf(a), 0, sinf(a));
+        const Step s = { V3(sx * (hx - r), -0.0200f, sz * (hz - r)) + o * r, V3(0, 1, 0), o };
+        hoop.push_back(s);
+    }
+    band.Strap(hoop, 0.0065f, 0.0011f, true);
+    for (int k = -1; k <= 1; k += 2) thread.Stitches(hoop, 0.0048f * (float)k, 0.0011f, 0.0026f, 0.0014f, 0.0005f);
+    p.With(ct ? kSteel : kBrass).In(Outward(0, -0.0200f, -hz - 0.0011f)).Stud(0.0044f);
+}
+
 void Rig(const Pen & p, bool ct, bool body) {
     // The strap across the chest: its front is where the grenades hang.
     const float half = body ? 0.188f : kChestHalf;
@@ -1029,6 +1109,9 @@ bool Draw(int thing, const Pen & p) {
         for (int i = 0; i < 8; i++) { const float a = kPi / 4 * (float)i; Round(p.In(Shift(cosf(a) * 0.0145f, -0.012f, sinf(a) * 0.0145f)).In(About(0, -90)), V3(0, 0, 0), 0.0050f, 0.036f); }
         return true;
     case kShell: Shell(p, 0.064f); return true;
+    case kRadio: RadioSet(p); return true;
+    case kRadioLight: RadioLights(p); return true;
+    case kRadioClipT: case kRadioClipCt: RadioClip(p, kRadioClipCt == thing); return true;
     case kBox: BeltBox(p, false); Centre(p.out); return true;
     case kGlowBall: p.With(kPlastic, 0xffffff).Lathe({ V2(0, -1), V2(0.38f, -0.92f), V2(0.71f, -0.71f), V2(0.92f, -0.38f), V2(1, 0), V2(0.92f, 0.38f), V2(0.71f, 0.71f), V2(0.38f, 0.92f), V2(0, 1) }, 20); return true;
     }

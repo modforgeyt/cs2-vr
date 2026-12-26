@@ -61,6 +61,58 @@ static void TestMeshes() {
     CHECK(!Build(0, none) && !Build(-5, none) && !Build(kWeapon + 77, none) && !Build(kMagazine + 42, none) && !Build(99999, none));
 }
 
+static void Turn(const float q[4], const float v[3], float out[3], bool back) {
+    const float x = back ? -q[0] : q[0], y = back ? -q[1] : q[1], z = back ? -q[2] : q[2], w = q[3];
+    const float t[3] = { 2 * (y * v[2] - z * v[1]), 2 * (z * v[0] - x * v[2]), 2 * (x * v[1] - y * v[0]) };
+    out[0] = v[0] + w * t[0] + (y * t[2] - z * t[1]);
+    out[1] = v[1] + w * t[1] + (z * t[0] - x * t[2]);
+    out[2] = v[2] + w * t[2] + (x * t[1] - y * t[0]);
+}
+
+static void TestRadio() {
+    check::Case("the walkie-talkie hangs where the hand reaches for it, and clear of the grenades");
+    const int grenades[] = { 43, 44, 45, 46, 47, 48 };
+    for (int body = 0; body < 2; body++) for (int team = 0; team < 2; team++) {
+        float clear = 1;
+        for (int g : grenades) {
+            const AfxVrBody::Gun * gun = AfxVrBody::GunByIndex(g);
+            Worn w;
+            w.team = team; w.body = 1 == body; w.radio = w.radioClip = true; w.item[gun->slot] = g;
+            // How far round the mod's own two are.
+            if (body) w.girth = kCt == team ? Girth{ 0.175f, 0.146f, 0.140f, 0.154f } : Girth{ 0.181f, 0.160f, 0.144f, 0.149f };
+            Placed p[kMostPlaced];
+            const auto half = [](int thing, float out[3]) { Mesh m; if (!Build(thing, m)) return false; Half(m, out); return true; };
+            const int count = Dress(w, half, p);
+            const Placed * clip = nullptr, * radio = nullptr;
+            for (int k = 0; k < count; k++) { if (kRadioClipCt == p[k].thing || kRadioClipT == p[k].thing) clip = p + k; if (kRadio == p[k].thing) radio = p + k; }
+            CHECK(clip && radio);
+            if (!clip || !radio) continue;
+            const AfxVrBody::Place at = AfxVrBody::RadioPlace(0.62f, 1 == body);
+            const float d[3] = { radio->at[0] - at.right, radio->at[1] - 0.62f - at.up, -radio->at[2] - kBehind - at.forward };
+            const float away = sqrtf(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+            CHECK(away < 0.02f || 44 != g);
+            if (!(away < 0.02f) && 44 == g) printf("  body %d: %.3f %.3f %.3f away\n", body, (double)d[0], (double)d[1], (double)d[2]);
+            for (int k = 0; k < count; k++) {
+                if (p[k].slot != gun->slot) continue;                  // the grenade, and what it hangs in
+                Mesh m;
+                CHECK(Build(p[k].thing, m));
+                for (size_t i = 0; i < m.vertices.size(); i++) {
+                    const float v[3] = { m.vertices[i].at[0] * p[k].size[0], m.vertices[i].at[1] * p[k].size[1], m.vertices[i].at[2] * p[k].size[2] };
+                    float o[3], in[3];
+                    Turn(p[k].turn, v, o, false);
+                    for (int c = 0; c < 3; c++) o[c] += p[k].at[c] - clip->at[c];
+                    Turn(clip->turn, o, in, true);
+                    const float out[3] = { fabsf(in[0]) - 0.033f, fabsf(in[1]) - 0.055f, fabsf(in[2]) - 0.020f };
+                    const float most = fmaxf(out[0], fmaxf(out[1], out[2]));
+                    if (most < clear) clear = most;
+                }
+            }
+        }
+        CHECK(clear > 0.004f);
+        printf("  %s, %s: the nearest grenade is %.1f mm from the radio's holder\n", body ? "body" : "belt alone", kCt == team ? "CT" : "T", (double)clear * 1000);
+    }
+}
+
 static void TestDress() {
     check::Case("what hangs on the belt is where the hand reaches for it");
     int items[80];
@@ -127,6 +179,7 @@ static void TestStuffs() {
 static void RunTests() {
     TestMeshes();
     TestDress();
+    TestRadio();
     TestAmmo();
     TestStuffs();
 }

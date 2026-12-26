@@ -524,6 +524,12 @@ Frame OnRing(float degrees, float radius, float y) {
     return f;
 }
 
+Frame OnStrap(bool body) {
+    const Place p = RadioAt(body);
+    const Frame f = { { p.at.x, p.at.y, p.at.z }, { p.right.x, p.right.y, p.right.z }, { p.up.x, p.up.y, p.up.z }, { p.back.x, p.back.y, p.back.z } };
+    return f;
+}
+
 int Dress(const Worn & worn, bool (*known)(int thing, float out[3]), Placed * out) {
     const bool ct = kCt == worn.team;
     const int side = ct ? 1 : 0;
@@ -571,6 +577,13 @@ int Dress(const Worn & worn, bool (*known)(int thing, float out[3]), Placed * ou
         cup.at.y *= worn.height;
         const float fit = 46 == item ? 0.80f : 1.0f;     // the bottle is wider than a cup
         put(PutAt(kWeapon + item, 5 + i, cup.Then(Shift(0, std::min(0.070f, h.y * fit - 0.047f), 0)), V3(fit, fit, fit)));
+    }
+
+    if (worn.radioClip) {
+        Place at = RadioAt(worn.body);
+        at.at.y *= worn.height;
+        put(PutAt(kRadioClipT + side, -1, at));
+        if (worn.radio) { put(PutAt(kRadio, kAtRadio, at)); put(PutAt(kRadioLight, kAtRadio, at)); }
     }
 
     // Ammunition for the gun in hand, on the left hip: the pouches, and what is in them.

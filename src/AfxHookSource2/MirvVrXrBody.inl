@@ -9,6 +9,19 @@ AfxVrBomb::Keypad g_Pad;                     // the bomb's; see MirvVrXrBomb.inl
 AfxVrBomb::BombHands g_Bomb;
 AfxVrBomb::ServerLink g_Link;
 AfxVrBomb::HandsTeller g_Teller;
+AfxVrRadio::Radio g_Radio;                   // on the chest; see MirvVrXrRadio.inl
+AfxVrRadio::Microphone g_Microphone;
+bool g_TalkNow = false;                      // said anew in every frame that wants the microphone open
+bool g_HandAtRadio = false, g_LeftGrabs = false;
+AfxVrHold::Hold g_Hold;                      // one hand on the gun or two; see MirvVrXrHold.inl
+bool g_FrontGrabbed = false, g_HoldShot = false, g_LeftAtFrontNow = false;
+int g_FrontHints = 0;                        // how often its hint has come up
+float g_WalkNow = 0.0f;
+bool LeftAtFront(float * away);
+std::string g_RadioSays;
+double g_RadioSaysUntil = 0.0;
+void DrawRadio(const XrPosef & head);
+void RadioColour(float out[3]);
 bool g_PadShown = false, g_FingerShown = false, g_NoteShown = false;
 bool g_RightAtBomb = false, g_LeftAtBomb = false;     // a hand is at the lying bomb
 XrPosef g_PadPose = {}, g_FingerPose = {}, g_NotePose = {};
@@ -63,6 +76,7 @@ bool BeltWorks() {
 
 // Not seen by the base stations for a while. A controller that is switched off or flat can go
 // on being reported where it was last, and a gun must not wait for it.
+AfxVrHold::Kind KindInHand();
 bool LeftHandGone() { return NowSeconds() - g_LeftSeenAt > kLeftGoneSeconds; }
 
 // Without a left hand to do it, or a gun the mod knows, the button reloads as it always did.
@@ -128,12 +142,18 @@ void LetFall(const XrVector3f & at, const XrQuaternionf & turn, const AfxVrBody:
 
 void StopBody() {
     g_RightTaken = g_LeftTaken = false;
-    g_PrevRightSqueeze = g_PrevLeftSqueeze = false;
+    // A grip that is still squeezed when the hands come back has to come up once before it takes
+    // anything: a radio that was held when a menu came up must not be talking when it is gone.
+    g_PrevRightSqueeze = g_PrevLeftSqueeze = true;
     g_TriggerBack.locked = g_OtherFireBack.locked = true;
     g_Reload.LetGo();
     g_Grenade.LetGo();
     g_HandAtSlot = g_PutBackTo = AfxVrBody::kSlotNone;
     g_HandAtPouch = false;
+    g_Radio.Stop();
+    g_Hold.Stop();
+    g_FrontGrabbed = g_LeftAtFrontNow = false;
+    g_TalkNow = g_HandAtRadio = g_LeftGrabs = false;
 }
 
 // What the belt hangs from. See AfxVrBody::BodyEyes.
@@ -148,6 +168,7 @@ void BeltEyes(const XrPosef & head, float out[3]) {
 void HandsOnBody(float dt, bool eject) {
     using namespace AfxVrBody;
     const double now = NowSeconds();
+    g_LeftGrabs = false;
     if (g_HandValid[0] && g_LeftTracked) g_LeftSeenAt = now;
 
     static bool wasAlive = false;
@@ -188,7 +209,7 @@ void HandsOnBody(float dt, bool eject) {
     int slot = kSlotNone;
     if (g_HandValid[1] && g_BeltFilled) {
         const float at[3] = { g_HandPose[1].position.x, g_HandPose[1].position.y, g_HandPose[1].position.z };
-        slot = SlotAt(at, g_Spots, g_BeltFilled, g_HandAtSlot);
+        slot = SlotAt(at, g_Spots, g_BeltFilled, g_HandAtSlot, g_Settings.radio);
     }
     int putBackTo = kSlotNone;
     if (g_HandValid[1] && g_AimValid[1] && held && BeltWorks() && kSlotNone == slot) {
@@ -212,7 +233,12 @@ void HandsOnBody(float dt, bool eject) {
     if (!right) g_RightTaken = false;
     g_PrevRightSqueeze = right;
 
-    const bool grabs = left && !g_PrevLeftSqueeze;
+    const bool grabs = g_LeftGrabs = left && !g_PrevLeftSqueeze;
+
+    // A squeeze that is nearer to the radio than to a ring, a magazine or a slide is for the radio.
+    const bool atRadio = g_Settings.radio && g_HandValid[0] && !g_Reload.inHand && !g_Reload.gripping && !g_Grenade.lighter
+        && AtRadio(&g_HandPose[0].position.x, g_Spots, g_BeltFilled, AfxVrRadio::kReach);
+    const float toRadio = Distance(&g_HandPose[0].position.x, g_Spots.radio);
 
     // --- the left hand and the grenade ---
     const Gun * thrown = GrenadeByHand() ? GunInHand() : nullptr;
@@ -235,10 +261,12 @@ void HandsOnBody(float dt, bool eject) {
             const XrQuaternionf q = TiltedAim(g_AimPose[1].orientation);
             const float aim[4] = { q.x, q.y, q.z, q.w };
             InGun(at, from, aim, in.forward, in.up, in.right);
+            const float u = in.up - FuseUp(thrown);
+            if (atRadio && toRadio < sqrtf(in.forward * in.forward + u * u + in.right * in.right)) in.grab = false;
         }
         if (atPouch && !g_HandAtPouch && !left) Buzz(0, 0.25f, 12.0f);
         const int events = g_Grenade.Step(in);
-        if (thrown && in.grab) g_LeftTaken = g_Grenade.consumed;
+        if (thrown && grabs) g_LeftTaken = in.grab && g_Grenade.consumed;
         if (events & kNadeGrip) Buzz(0, 0.4f, 15.0f);
         if (events & kNadePulled) { Buzz(0, 1.0f, 40.0f); Buzz(1, 0.5f, 25.0f); }
         if (events & kNadeLighter) Buzz(0, 0.6f, 30.0f);
@@ -286,6 +314,12 @@ void HandsOnBody(float dt, bool eject) {
         const XrQuaternionf q = TiltedAim(g_AimPose[1].orientation);
         const float aim[4] = { q.x, q.y, q.z, q.w };
         InGun(at, from, aim, in.forward, in.up, in.right);
+        float away = 0.0f;
+        const float f = in.forward - gun->loadForward, u = in.up - gun->loadUp;
+        const float toLoad = sqrtf(f * f + u * u + in.right * in.right);
+        in.atFront = LeftAtFront(&away) && away < toLoad;
+        const float cf = in.forward - gun->cockForward, cu = in.up - gun->cockUp, cr = in.right - gun->cockRight;
+        if (atRadio && toRadio < toLoad && toRadio < sqrtf(cf * cf + cu * cu + cr * cr)) in.grab = false;
     }
     if (in.atPouch && !g_HandAtPouch && !left && !g_Reload.inHand) Buzz(0, 0.25f, 12.0f);
     g_HandAtPouch = in.atPouch;
@@ -294,7 +328,7 @@ void HandsOnBody(float dt, bool eject) {
     if (eject && kFeedShells == gun->feed) SayOnce("Grab a shell at your left hip");
 
     const int events = g_Reload.Step(in);
-    if (in.grab) g_LeftTaken = g_Reload.consumed;
+    if (grabs) g_LeftTaken = in.grab && g_Reload.consumed;
     if (!left) g_LeftTaken = false;
 
     if (events & kEventAskReload) QueueKeyTap('R');
@@ -521,11 +555,16 @@ void EngineThread_BuildBody(const XrPosef & head, float dt) {
             if (0 != (g_BeltFilled & (1u << s))) wanted = Distance(at, g_Spots.slot[s]) < 0.24f;
         }
     }
+    if (g_Settings.radio && g_HandValid[0]) {
+        const float at[3] = { g_HandPose[0].position.x, g_HandPose[0].position.y, g_HandPose[0].position.z };
+        wanted = wanted || g_Radio.held || Distance(at, g_Spots.radio) < 0.20f;
+    }
     shown += (wanted ? 1.0f : -1.0f) * dt * 6.0f;
     shown = shown < 0.0f ? 0.0f : (shown > 1.0f ? 1.0f : shown);
     if (body) shown = 1.0f;
 
-    if (shown > 0.0f && (BeltWorks() || byHand || wantsLighter)) {
+    const bool belt = BeltWorks() || byHand || wantsLighter;
+    if (shown > 0.0f && (belt || g_Settings.radio)) {
         MirvVrGear::Worn worn;
         worn.team = 2 == g_Facts.team ? MirvVrGear::kT : MirvVrGear::kCt;
         worn.height = body ? 1.0f : down / 0.62f;
@@ -541,6 +580,8 @@ void EngineThread_BuildBody(const XrPosef & head, float dt) {
             worn.left = left < 0 ? 1 : left;
         }
         worn.lighter = IsMolotov(thrown) && !g_Grenade.lighter;
+        worn.radioClip = g_Settings.radio;
+        worn.radio = !g_Radio.held;
         static MirvVrGear::Placed placed[MirvVrGear::kMostPlaced];
         const int count = MirvVrGear::Dress(worn, MirvVrProps::HalfSize, placed);
         const XrQuaternionf q = Yawed(g_Body.yaw);
@@ -551,12 +592,14 @@ void EngineThread_BuildBody(const XrPosef & head, float dt) {
         const bool ammoLit = g_HandAtPouch || (kEmpty == step && !g_Reload.inHand) || wantsLighter;
         for (int i = 0; i < count; i++) {
             const MirvVrGear::Placed & o = placed[i];
+            const bool radio = MirvVrGear::kAtRadio == o.slot || MirvVrGear::kRadioClipT == o.thing || MirvVrGear::kRadioClipCt == o.thing;
+            if (!belt && !radio) continue;
             const XrQuaternionf turn = { o.turn[0], o.turn[1], o.turn[2], o.turn[3] };
             XrVector3f where = middle.Point(o.at[0], o.at[1], o.at[2]);
             XrQuaternionf way = q;
             if (body) {
                 // It hangs on the hips, or on the chest.
-                const int bone = MirvVrGear::kBodyRigT == o.thing || MirvVrGear::kBodyRigCt == o.thing || (o.slot >= kSlotHe && o.slot <= kSlotFire) ? MirvVrFigure::kChest : MirvVrFigure::kPelvis;
+                const int bone = radio || MirvVrGear::kBodyRigT == o.thing || MirvVrGear::kBodyRigCt == o.thing || (o.slot >= kSlotHe && o.slot <= kSlotFire) ? MirvVrFigure::kChest : MirvVrFigure::kPelvis;
                 float rest[3], room[3];
                 AtRest(o.at, rest);
                 OnFigure(bone, rest, room);
@@ -567,7 +610,9 @@ void EngineThread_BuildBody(const XrPosef & head, float dt) {
             if (!item) continue;
             for (int k = 0; k < 3; k++) item->size[k] = o.size[k];
             item->worn = true;
-            if (o.slot >= 0) item->lit = o.slot == g_HandAtSlot || (MirvVrGear::kAtPouch == o.slot && ammoLit) ? 1.0f : 0.0f;
+            if (MirvVrGear::kRadioLight == o.thing) RadioColour(item->tint);
+            if (radio) item->lit = g_HandAtRadio && MirvVrGear::kAtRadio == o.slot ? 1.0f : 0.0f;
+            else if (o.slot >= 0) item->lit = o.slot == g_HandAtSlot || (MirvVrGear::kAtPouch == o.slot && ammoLit) ? 1.0f : 0.0f;
         }
         if (byHand) {
             const Thing t = { { g_Spots.pouch[0], g_Spots.pouch[1], g_Spots.pouch[2] }, Yawed(g_Body.yaw + 88.0f), 0.95f * shown };
@@ -676,11 +721,16 @@ void EngineThread_BuildBody(const XrPosef & head, float dt) {
         const char * advice = g_Reload.Advice(gun);
         if (advice) { g_HintText = advice; at = OnGun(0.10f, 0.20f, 0.0f); }
     }
+    if (g_HintText.empty() && g_LeftAtFrontNow && g_Settings.hints && g_FrontHints <= 8 && AfxVrHold::kPistol != KindInHand()) {
+        g_HintText = "Squeeze to hold it with both hands";
+        at = OnGun(0.10f, 0.20f, 0.0f);
+    }
     if (!g_HintText.empty()) {
         // Turned to the eyes, wherever it is.
         g_HintPose.position = at;
         g_HintPose.orientation = Facing(at, head);
     }
+    DrawRadio(head);
 }
 
 // --- "VR" beside the name ----------------------------------------------------------------
@@ -695,14 +745,15 @@ void TellTheServer(const char * level) {
     if (g_Facts.valid) tag = g_Facts.vrTag;
     const bool live = g_Link.Live();
     const bool say = inVr && g_Settings.vrTag;
+    g_Link.wantsRadio = g_Settings.radio;
     const char * line = g_Link.Step(now, level,
         say && (g_Facts.valid || AfxVrBomb::ServerLink::kOff != g_Link.state), tag,
         g_Facts.valid && (2 == g_Facts.team || 3 == g_Facts.team));
     if (line) {
         QueueCommand(line);
-        if (0 == strcmp(line, "cs2vr_hello 1")) advancedfx::Message("AFXVR: told the server this player is in VR.\n");
+        if (0 != strcmp(line, "cs2vr_hello 0")) advancedfx::Message("AFXVR: told the server this player is in VR.\n");
     }
-    if (live != g_Link.Live()) advancedfx::Message(live ? "AFXVR: the server's VR add-on is gone.\n" : "AFXVR: the server has the VR add-on.\n");
+    if (live != g_Link.Live()) advancedfx::Message(live ? "AFXVR: the server's VR add-on is gone.\n" : "AFXVR: the server has the VR add-on%s.\n", g_Link.Radio() ? ", with the radio" : "");
 
     // Without the add-on, the name itself is asked for, once a map. Not before: the add-on
     // leaves a name alone that says VR already, and then never answers.

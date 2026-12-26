@@ -239,9 +239,13 @@ struct ServerLink {
     int hellos = 0;
     double at = 0.0, next = 0.0, tagSeen = 0.0;
     bool joined = false;             // a team has been picked on this map
+    bool wantsRadio = true;          // a mod that can do without one says so
+    bool radio = false;              // the add-on answered to a hello with a radio in it
+    bool trying = false;             // such a hello is the one that is out
     std::string map;
 
     bool Live() const { return kLive == state; }
+    bool Radio() const { return kLive == state && radio; }
     // It was asked and has had its time: there is no add-on here.
     bool NoAnswer(double now) const { return kOff == state && hellos >= 3 && now >= next; }
 
@@ -266,14 +270,14 @@ struct ServerLink {
             // A tag that is there already is left from the last map, or a Steam group's. The
             // add-on takes its own away when told to. Only a change is an answer.
             if (tag) { state = kClearing; return "cs2vr_hello 0"; }
-            state = kAsked;
-            return "cs2vr_hello 1";
+            return Hello(now);
         case kClearing:
-            if (!tag && now - at >= 1.0) { state = kAsked; at = now; return "cs2vr_hello 1"; }
+            if (!tag && now - at >= 1.0) return Hello(now);
             if (now - at > 5.0) { state = kOff; hellos = 3; }
             return nullptr;
         case kAsked:
-            if (tag) { state = kLive; tagSeen = now; hellos = 0; }
+            if (tag) { state = kLive; radio = trying; tagSeen = now; hellos = 0; }
+            else if (trying && now - at > 3.0) { trying = false; at = now; return "cs2vr_hello 1"; }      // an add-on from before the radio
             else if (now - at > 5.0) state = kOff;
             return nullptr;
         case kLive:
@@ -282,6 +286,14 @@ struct ServerLink {
             return nullptr;
         }
         return nullptr;
+    }
+
+private:
+    const char * Hello(double now) {
+        state = kAsked;
+        at = now;
+        trying = wantsRadio;
+        return trying ? "cs2vr_hello 2" : "cs2vr_hello 1";
     }
 };
 

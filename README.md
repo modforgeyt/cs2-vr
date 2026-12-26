@@ -2,9 +2,9 @@
 
 Play Counter-Strike 2 on a Valve Index through SteamVR, against bots or on a private server.
 
-**This version (0.8.0) has never been run in real CS2 or a headset by the people who made it.**
-It builds, and aiming, all 34 guns, the hand reload, your body, the belt and the bomb pass against a stand-in for
-the game. Real CS2 is what your test is for.
+**This version (0.9.0) has never been run in real CS2 or a headset by the people who made it.**
+It builds, and aiming, all 34 guns, holding them with one or two hands, the hand reload, the
+walkie-talkie, your body, the belt and the bomb pass against a stand-in for the game. Real CS2 is what your test is for.
 
 ## What it does to your PC
 
@@ -73,9 +73,32 @@ and a name tell you that you are touching it. Squeeze the grip to take it.
 - **Right hand:** rifle at the front right, pistol on the right hip, Zeus behind it, knife at
   the front left, bomb in the middle. Grenades hang in a row on your chest: decoy, HE, flash,
   smoke, fire.
-- **Left hand:** ammo on the left hip, and a lighter there while you hold a molotov.
+- **Left hand:** ammo on the left hip, a lighter there while you hold a molotov, and the
+  walkie-talkie on your left chest strap.
 - **Put it back:** hold what you have at its own empty place, muzzle down, and squeeze. A gun
   leaves you with the knife, anything else with a gun, because CS2 never leaves a hand empty.
+
+### Walkie-talkie
+
+Reach for the radio on your left chest strap and squeeze the grip. You talk for as long as you hold
+it, wherever you hold it. Let go, and the microphone closes. No other button opens it.
+
+| Light | Who hears you |
+|---|---|
+| Blue | your team, when you are CT |
+| Orange | your team, when you are T |
+| Red | everybody |
+
+- The radio is for the left hand, the grenade under it for the right. A hand gets the one it is nearer to.
+- It starts on your team. **The left trigger, while you hold the radio,** switches to red and back. A
+  new match or side starts on your team again.
+- **Red needs a private server with the VR add-on**, from server kit 1.4.0. Anywhere else the
+  radio says so and stays on your team. Who hears a team's voice there is the server's own rule.
+- The microphone also closes when you die, change side, open a menu, take the headset off or lose
+  the controller. Then let go and grab the radio again.
+- Voice has to be on in CS2's own audio settings, and the microphone is the one chosen there. For
+  the Index's own, that is the headset's. CS2's open microphone is turned off while you play in VR.
+- **Off:** VR menu, Play page, Walkie-talkie. Then the mod has no way to talk.
 
 ### How it looks
 
@@ -102,6 +125,27 @@ it. An empty place is a magazine you have used. The number turns yellow at the l
 - A full gun keeps its magazine, and so does one with none left on the belt.
 - Deathmatch and Arms Race have endless ammo in CS2. Bot matches started here turn that off. On a
   server that has it, the belt shows the endless sign.
+
+### One hand or two
+
+Every gun can be held in one hand. What differs is how still it is.
+
+| | One hand | Two hands | Two hands, eye behind the sights |
+|---|---|---|---|
+| Pistols | almost still | a little stiller | still |
+| All other guns | drift, and jump with every shot | almost still | still |
+
+- **Take hold:** put your left hand on the front of the gun, where the handguard is. It buzzes. Squeeze
+  the grip and keep it squeezed. On a pistol, squeeze round the right hand.
+- The gun then points along the line between your two hands. A pistol still goes by the right one.
+- **Crouch** with the left trigger while both hands are on the gun, or crouch yourself.
+- The drift is in the gun itself: shots go where you see it point, also with spread turned off. Big
+  guns drift most, and walking makes it worse.
+- **How much:** VR menu, Gun page, Gun in one hand: Steady, A little shaky, Shaky or Very shaky.
+- The Zeus counts as no gun here, and the Dual Berettas have a hand each: both stay as they were.
+  If the left controller is off, no gun drifts.
+
+CS2's recoil is untouched, in one hand or two. Two hands take nothing off it.
 
 ### Reloading
 
@@ -168,9 +212,9 @@ server kit, from version 1.2.0.
 |---|---|---|
 | Stick | walk, the way you look | turn |
 | Stick click | slow walk on / off | old magazine out; hold to drop the gun |
-| Trigger | use: defuse, open, pick up the bomb | fire, slash, throw, plant |
+| Trigger | use: defuse, open, pick up the bomb; the radio's channel while you hold it; crouch with both hands on the gun | fire, slash, throw, plant |
 | Index finger | the keys of the bomb's keypad | |
-| Grip squeeze | ammo, the slide, a grenade's pin, the lighter; anywhere else, crouch | take from the belt; anywhere else, talk |
+| Grip squeeze | ammo, the slide, a grenade's pin, the lighter, the front of the gun, the walkie-talkie; anywhere else, crouch | take from the belt |
 | A | scoreboard while held | jump |
 | B | buy menu | second fire: scope, silencer, stab, short throw |
 | Trackpad press | VR menu; hold for Escape | look at your weapon (inspect) |
@@ -183,8 +227,8 @@ still, and it goes where you point.
 
 **VR menu, Belt page:** move the belt up or down, turn hand reloading, grenade pins, knife
 swings, the bomb's code or the belt off, choose how hard a knife swing has to be, or work bolts and pumps after
-every shot. **Body page:** your body, whose arms hold the gun, and whether body and weapons are CS2's
-models or the mod's. **Play page:** stop showing your hands to others.
+every shot. **Gun page:** how much a gun drifts in one hand. **Body page:** your body, whose arms hold the gun, and whether body and weapons are CS2's
+models or the mod's. **Play page:** stop showing your hands to others, or take the walkie-talkie off.
 
 ## Test
 
@@ -214,7 +258,12 @@ Then start a bot match in Practice and stop at the first check that fails.
 12. As a terrorist in a bomb site, take the bomb. The trigger alone must not plant it, and a wrong
     code must not either. Read the note on the bomb, type the code and stand still: it plants.
 13. Drop the bomb (hold the right stick click), step back and type the code on it.
-14. On your private server, ask a friend whether your name says [VR].
+14. Fire an AK-47 in one hand, then with your left hand on its front, then with your eye behind the
+    sights. Each should be steadier than the one before. Is one hand too shaky, or not enough? Do
+    the same with a Glock, which should be fine in one.
+15. On your private server, ask a friend whether your name says [VR].
+16. There, grab the radio and talk to a friend on your team. Let go: they must hear nothing. With the
+    VR add-on, switch to red and ask somebody on the other side.
 
 Then close the game and send back `game\csgo\console.log`. It has the frame timing, a line for
 each shot and a line for each step of a reload. It can also hold player names and server
@@ -244,6 +293,8 @@ addresses, so look it over first.
   checks that it reads CS2's depth right; until it does, body and belt are drawn over everything.
 - In the menu's room you do not see a body of your own. CS2 may show its pause menu's extra
   buttons for a moment.
+- The talking uses CS2's own voice chat. Nobody has tried it from VR yet, and bots do not hear you.
+- CS2 shows its own left hand on the gun when Arms on the gun is on, whatever yours does.
 - The gun hand is the right one. There is no left-handed layout yet.
 - [VR] by your name is a request to the server. A real server may ignore it.
 - Players on a normal screen see CS2's own body and reload, not your real arms. The server add-on

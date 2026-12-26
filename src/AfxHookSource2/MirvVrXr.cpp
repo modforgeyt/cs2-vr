@@ -9,6 +9,8 @@
 #include "MirvVrText.h"
 #include "MirvVrBody.h"
 #include "MirvVrBomb.h"
+#include "MirvVrRadio.h"
+#include "MirvVrHold.h"
 #include "MirvVrGear.h"
 #include "MirvVrProps.h"
 #include "MirvVrXrInternal.h"
@@ -1947,6 +1949,8 @@ void PrintControls() {
         "    index finger     press the keys of the bomb's keypad\n"
         "    grip             at the left hip: take a magazine or the lighter. at the slide\n"
         "                     or a grenade's pin: pull it.\n"
+        "                     at the radio on your chest: hold it to talk; the trigger is its button.\n"
+        "                     at the front of the gun: hold it with both hands; the trigger crouches.\n"
         "                     anywhere else: crouch  (held)\n"
         "    A (X)            scoreboard  (held)\n"
         "    B (Y)            buy menu\n"
@@ -1955,7 +1959,7 @@ void PrintControls() {
         "    stick            left and right turn\n"
         "    stick click      magazine out.  held: drop the weapon\n"
         "    trigger          fire, throw, plant. A knife can be swung or thrust instead\n"
-        "    grip             at the belt: take that weapon. anywhere else: talk  (held)\n"
+        "    grip             at the belt: take that weapon\n"
         "    A                jump\n"
         "    B                the other fire: scope, silencer, burst, stab, short throw\n"
         "    trackpad         look the weapon over (inspect)\n"
@@ -2709,7 +2713,6 @@ void StickAim(float dt, int & sentX, int & sentY) {
 void StopPlaying() {
     g_ReloadOrDrop = AfxVrPlay::TapOrHold();
     g_PadHold = AfxVrPlay::TapOrHold();
-    SetTalking(false);
     StopBody();
     StopBomb();
     g_ScoreboardUp = false;
@@ -3221,6 +3224,7 @@ void EngineThread_WaitAndLocate() {
     SyncActions();
     LocateViews(g_FrameState.predictedDisplayTime);
     LocateAim(g_FrameState.predictedDisplayTime);
+    HoldTheGun();
 
     // Where the hand has been, for a throw.
     if (g_AimValid[1]) {
@@ -3817,6 +3821,8 @@ void MirvVrXr_EngineThread_Frame() {
     }
     MirvVrXrInternal::EngineThread_Pipe();
     EngineThread_AutoStart();
+
+    TalkOrNot();
 
     // A console command has to be dispatched from the engine thread, so the controller
     // handler only raises a flag.

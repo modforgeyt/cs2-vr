@@ -70,6 +70,9 @@ enum Thing {
     kPin, kLighter, kFlame, kLoader, kShell, kBox, kGlowBall,
     kBodyRigT, kBodyRigCt,           // the strap across the chest again, cut to lie on a body
     kFigureT, kFigureCt,             // a body to wear them, bent by its bones: see BuildFigure
+    kRadio,                          // the walkie-talkie, its front to -z and its antenna up
+    kRadioLight,                     // what is coloured on it, white to be tinted: lamp, display, button, band
+    kRadioClipT, kRadioClipCt,       // what it hangs in
     kWeapon = 100,                   // and CS2's item number
     kMagazine = 1000,                // the same
     kBlock = 1999,                   // from -1 to 1 each way
@@ -91,6 +94,7 @@ float MagazineLength(int item);
 // for what is hung on them. `degrees` go to the right from straight ahead.
 struct Frame { float at[3], right[3], up[3], back[3]; };
 Frame OnRing(float degrees, float radius, float y);
+Frame OnStrap(bool body);                    // the middle of the walkie-talkie, on the strap over the left shoulder
 const float kRing = 0.188f;                  // the belt's own radius
 const float kBehind = 0.06f;                 // its middle is this far behind the eyes
 const float kChest = 0.279f;                 // the middle of the chest strap is this far over it
@@ -111,16 +115,17 @@ struct Worn {
     int gun = 0;                     // which that is
     int places = 0, left = 0;        // how many magazines it takes with it, and how many are there
     bool lighter = false;
+    bool radioClip = false, radio = false;     // the place for the walkie-talkie, and it in it
     bool body = false;               // somebody is in it, and this is how far round they go
     Girth girth;
 };
 // One thing on them, from the middle of the belt: at, and turned by x, y, z, w.
 struct Placed {
     int thing;
-    int slot;                        // which slot it is in; kAtPouch for ammunition, -1 for the belt itself
+    int slot;                        // which slot it is in; kAtPouch for ammunition, kAtRadio, -1 for the belt itself
     float at[3], turn[4], size[3];
 };
-const int kAtPouch = 100;
+const int kAtPouch = 100, kAtRadio = 101;
 const int kMostPlaced = 64;
 // `half` gives half the size of a thing in metres, if it is known. How many there are.
 int Dress(const Worn & worn, bool (*half)(int thing, float out[3]), Placed * out);

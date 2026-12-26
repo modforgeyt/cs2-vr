@@ -55,6 +55,7 @@ struct Settings {
     bool handReload = true;     // magazines go in by hand; off: the button does it all
     bool grenadeByHand = true;  // pins are pulled and the molotov is lit by hand
     bool bombByHand = true;     // the code is typed before a plant
+    int sway = 2;               // how a gun wavers in one hand: 0 not at all, 3 a lot
     int knifeSwing = 2;         // 0 off; 1 only hard swings count, 2 ordinary ones, 3 light ones too
     bool boltEveryShot = false; // bolts and pumps are worked after each shot too
     int beltDown = 62;          // centimetres from the eyes to the belt
@@ -65,6 +66,7 @@ struct Settings {
     bool body = true;           // the player's own body is seen
     bool ownArms = true;        // with its own hands on the gun; off: the arms CS2 draws there
     bool bodyBehind = true;     // and what is in front of it hides it
+    bool radio = true;          // a walkie-talkie on the chest, to talk with
     bool showHands = true;      // and, where its add-on can, the hands to the others
 
     // --- CS2's main menu ---
@@ -98,6 +100,7 @@ inline void Clamp(Settings & s) {
     s.snapTurn = ClampInt(s.snapTurn, 0, 90);
     s.beltDown = ClampInt(s.beltDown, 40, 90);
     s.knifeSwing = ClampInt(s.knifeSwing, 0, 3);
+    s.sway = ClampInt(s.sway, 0, 3);
     s.gear = ClampInt(s.gear, 0, 2);
     if (!s.vrTag) s.showHands = false;      // the tag is how the add-on answers
     s.hudSpread = ClampFloat(s.hudSpread, 0.5f, 1.5f, 1.0f);
@@ -151,9 +154,9 @@ inline std::string Serialize(const Settings & s) {
         (double)s.gunForward, (double)s.gunRight, (double)s.gunUp, (double)s.aimTilt,
         s.snapTurn, s.vibration ? 1 : 0, s.crosshair ? 1 : 0, (double)s.hudSpread);
     std::string out = text;
-    snprintf(text, sizeof(text), "belt=%d\nhandReload=%d\nboltEveryShot=%d\nbeltDown=%d\nhints=%d\nvrTag=%d\ngrenadeByHand=%d\nknifeSwing=%d\nbombByHand=%d\nshowHands=%d\nmenuRoom=%d\ngear=%d\ngameModels=%d\nbody=%d\nownArms=%d\nbodyBehind=%d\n",
+    snprintf(text, sizeof(text), "belt=%d\nhandReload=%d\nboltEveryShot=%d\nbeltDown=%d\nhints=%d\nvrTag=%d\ngrenadeByHand=%d\nknifeSwing=%d\nbombByHand=%d\nshowHands=%d\nmenuRoom=%d\ngear=%d\ngameModels=%d\nbody=%d\nownArms=%d\nbodyBehind=%d\nradio=%d\nsway=%d\n",
         s.belt ? 1 : 0, s.handReload ? 1 : 0, s.boltEveryShot ? 1 : 0, s.beltDown, s.hints ? 1 : 0, s.vrTag ? 1 : 0,
-        s.grenadeByHand ? 1 : 0, s.knifeSwing, s.bombByHand ? 1 : 0, s.showHands ? 1 : 0, s.menuRoom ? 1 : 0, s.gear, s.gameModels ? 1 : 0, s.body ? 1 : 0, s.ownArms ? 1 : 0, s.bodyBehind ? 1 : 0);
+        s.grenadeByHand ? 1 : 0, s.knifeSwing, s.bombByHand ? 1 : 0, s.showHands ? 1 : 0, s.menuRoom ? 1 : 0, s.gear, s.gameModels ? 1 : 0, s.body ? 1 : 0, s.ownArms ? 1 : 0, s.bodyBehind ? 1 : 0, s.radio ? 1 : 0, s.sway);
     out += text;
     if (!s.menuSpot.empty()) out += "menuSpot=" + s.menuSpot + "\n";
     if (!s.server.empty()) out += "server=" + s.server + "\n";
@@ -201,7 +204,9 @@ inline Settings Parse(const std::string & text) {
         else if ("grenadeByHand" == key) s.grenadeByHand = 0 != n;
         else if ("bombByHand" == key) s.bombByHand = 0 != n;
         else if ("showHands" == key) s.showHands = 0 != n;
+        else if ("radio" == key) s.radio = 0 != n;
         else if ("knifeSwing" == key) s.knifeSwing = n;
+        else if ("sway" == key) s.sway = n;
         else if ("boltEveryShot" == key) s.boltEveryShot = 0 != n;
         else if ("beltDown" == key) s.beltDown = n;
         else if ("hints" == key) s.hints = 0 != n;
@@ -366,7 +371,7 @@ enum Item {
     kItemBelt, kItemHandReload, kItemBolts, kItemBeltDown, kItemHints, kItemVrTag,
     kItemGrenades, kItemKnife, kItemBomb, kItemShowHands, kItemMenuRoom,
     kItemGear, kItemGameModels,
-    kItemBody, kItemOwnArms, kItemBodyBehind, kItemCount
+    kItemBody, kItemOwnArms, kItemBodyBehind, kItemRadio, kItemSway, kItemCount
 };
 
 enum Page { kPageGraphics, kPageGun, kPageBelt, kPageBody, kPagePlay, kPageCount };
@@ -397,6 +402,7 @@ inline const std::vector<MenuRow> & MenuRows() {
         { kItemGunRight,    kPageGun, "Gun left / right",       true },
         { kItemGunUp,       kPageGun, "Gun lower / higher",     true },
         { kItemAimTilt,     kPageGun, "Aim lower / higher",     true },
+        { kItemSway,        kPageGun, "Gun in one hand",        true },
         { kItemCrosshair,   kPageGun, "Crosshair",              true },
 
         { kItemBelt,        kPageBelt, "Take weapons from",     true },
@@ -416,6 +422,7 @@ inline const std::vector<MenuRow> & MenuRows() {
         { kItemSnapTurn,    kPagePlay, "Turning",               true },
         { kItemVibration,   kPagePlay, "Vibration",             true },
         { kItemHudSpread,   kPagePlay, "HUD spread",            true },
+        { kItemRadio,       kPagePlay, "Walkie-talkie",         true },
         { kItemVrTag,       kPagePlay, "VR by my name",         true },
         { kItemShowHands,   kPagePlay, "Show my hands to others", true },
         { kItemMenuRoom,    kPagePlay, "Main menu",             true },
@@ -496,6 +503,7 @@ inline void Adjust(Settings & s, int item, int direction, const std::vector<int>
     case kItemBomb:       s.bombByHand = !s.bombByHand; break;
     case kItemShowHands:  s.showHands = !s.showHands; if (s.showHands) s.vrTag = true; break;
     case kItemKnife:      s.knifeSwing += d; break;
+    case kItemSway:       s.sway += d; break;
     case kItemBolts:      s.boltEveryShot = !s.boltEveryShot; break;
     case kItemBeltDown:   s.beltDown -= 2 * d; break;
     case kItemGameModels: s.gameModels = !s.gameModels; break;
@@ -503,6 +511,7 @@ inline void Adjust(Settings & s, int item, int direction, const std::vector<int>
     case kItemOwnArms:    s.ownArms = !s.ownArms; break;
     case kItemBodyBehind: s.bodyBehind = !s.bodyBehind; break;
     case kItemHints:      s.hints = !s.hints; break;
+    case kItemRadio:      s.radio = !s.radio; break;
     case kItemVrTag:      s.vrTag = !s.vrTag; break;
     case kItemMenuRoom:   s.menuRoom = !s.menuRoom; break;
     default: break;
@@ -552,6 +561,11 @@ inline std::string ValueText(const Settings & s, int item, int currentRate) {
     case kItemBolts:      return s.boltEveryShot ? "Every shot" : "Reloads";
     case kItemBeltDown:   snprintf(t, sizeof(t), "%d in", (int)((float)s.beltDown / 2.54f + 0.5f)); return t;
     case kItemHints:      return s.hints ? "On" : "Off";
+    case kItemSway: {
+        static const char * const sways[] = { "Steady", "A little shaky", "Shaky", "Very shaky" };
+        return sways[ClampInt(s.sway, 0, 3)];
+    }
+    case kItemRadio:      return s.radio ? "On my chest" : "Off";
     case kItemVrTag:      return s.vrTag ? "On" : "Off";
     case kItemMenuRoom:   return s.menuRoom ? "Stand in it" : "Screen";
     default: return std::string();

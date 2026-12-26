@@ -223,19 +223,14 @@ AfxVrPlay::TapOrHold g_PadHold;
 bool g_PrevBuy = false, g_PrevPad = false;
 bool g_ScoreboardUp = false;
 XrPosef g_ScorePose = {};
-bool g_TalkHeld = false;
-
-void SetTalking(bool want) {
-    if (want == g_TalkHeld) return;
-    g_TalkHeld = want;
-    QueueCommand(want ? "+voicerecord" : "-voicerecord");
-}
 
 // The trigger that closed a menu is still down when the game gets the hands back, and must
 // not be the first shot: nothing is pressed until every trigger has been up once.
 bool g_HandsFree = false;
 
 #include "MirvVrXrBomb.inl"
+#include "MirvVrXrRadio.inl"
+#include "MirvVrXrHold.inl"
 
 bool KnifeInHand() {
     const AfxVrBody::Gun * gun = GunInHand();
@@ -414,7 +409,7 @@ void FeelTheGame() {
         if (was.valid && was.alive) {
             const bool shot = g_Facts.shotsFired > was.shotsFired
                 || (g_Facts.clip >= 0 && was.clip >= 0 && g_Facts.clip == was.clip - 1 && 0 == strcmp(g_Facts.weapon, was.weapon));
-            if (shot) { g_ShotNow = true; LogShot(); g_LastKickAt = NowSeconds(); Buzz(1, 0.8f, 35.0f); }
+            if (shot) { g_ShotNow = g_HoldShot = true; LogShot(); g_LastKickAt = NowSeconds(); Buzz(1, 0.8f, 35.0f); }
             if (g_Facts.health < was.health) {
                 float hurt = 0.3f + (float)(was.health - g_Facts.health) / 60.0f;
                 if (hurt > 1.0f) hurt = 1.0f;
@@ -436,9 +431,13 @@ void FeelTheGame() {
 //   stick click  slow walk on and off               magazine out; held, drop the weapon
 //   trigger      use: defuse, open, pick up         fire, throw, plant
 //                                                   a knife is swung or thrust instead
-//   grip         take ammo, a lighter; pull the
-//                slide or a grenade's pin;         take a weapon off the belt;
-//                anywhere else, crouch              anywhere else, talk
+//   grip         take ammo, a lighter; pull the    take a weapon off the belt
+//                slide or a grenade's pin; hold
+//                the radio to talk, its button
+//                is the trigger; hold the front
+//                of the gun, and then the
+//                trigger crouches; anywhere
+//                else, crouch
 //   A            scoreboard, while held             jump
 //   B            buy menu                           the other fire: scope, silencer, burst
 //   trackpad     VR menu; held, Escape              look the weapon over (inspect)
@@ -451,6 +450,7 @@ void PlayingInput(float dt) {
     float walkX = 0.0f, walkY = 0.0f;
     if (GetVec2(g_MoveAction, x, y)) { WalkFromStick(x, y); walkX = x; walkY = y; }
     else for (int i = kHeldForward; i <= kHeldRight; i++) SetHeldKey(i, false);
+    g_WalkNow = sqrtf(walkX * walkX + walkY * walkY);
 
     int sentX = 0, sentY = 0;
     ReadGameNumbers();
@@ -488,14 +488,20 @@ void PlayingInput(float dt) {
     }
     HandsOnBody(dt, eject);
 
-    // A grip that took something is not also a crouch or a word on the radio.
-    SetHeldKey(kHeldCrouch, !g_LeftTaken && GetPressed(g_FreeLookAction));   // left grip
+    TakeTheFront();
+    RadioInHand();
+
+    // A grip that took something is not also a crouch. With both hands on the gun the left
+    // trigger crouches, as that grip is busy.
+    const bool leftTrigger = GetPressed(g_SeekBackAction);
+    static bool crouchBoth = false;
+    if (!leftTrigger || g_Radio.held) crouchBoth = false; else if (g_Hold.both && !g_HeldKey[kHeldUse]) crouchBoth = true;
+    SetHeldKey(kHeldCrouch, (!g_LeftTaken && GetPressed(g_FreeLookAction)) || crouchBoth);   // left grip
     if (!GetPressed(g_SeekBackAction) && !GetPressed(g_SeekForwardAction) && !GetPressed(g_SlowMoAction)) g_HandsFree = true;
     BombWithHands(sqrtf(walkX * walkX + walkY * walkY) > 0.5f);
     SetHeldKey(kHeldUse,    NowSeconds() < g_BombUseUntil                  // left trigger
-        || (g_HandsFree && GetPressed(g_SeekBackAction) && !g_LeftAtBomb && !g_Bomb.HoldsBackUse(g_BombSeen)));
+        || (g_HandsFree && GetPressed(g_SeekBackAction) && !g_Radio.held && !crouchBoth && !g_LeftAtBomb && !g_Bomb.HoldsBackUse(g_BombSeen)));
     SetHeldKey(kHeldJump,   GetPressed(g_PauseAction));      // right A
-    SetTalking(!g_RightTaken && GetPressed(g_ModeAction));   // right grip
 
     if (g_HandsFree) FireButtons();
 

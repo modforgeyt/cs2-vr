@@ -57,7 +57,7 @@ void BombWithHands(bool walking) {
     in.siteKnown = g_Facts.bombSiteKnown;
     in.walk = walking;
     in.server = g_Link.Live() && (in.inSite || !in.siteKnown);
-    const bool trigger = g_HandsFree && GetPressed(g_SeekForwardAction), use = g_HandsFree && GetPressed(g_SeekBackAction);
+    const bool trigger = g_HandsFree && GetPressed(g_SeekForwardAction), use = g_HandsFree && !g_Radio.held && GetPressed(g_SeekBackAction);
     in.trigger = trigger;
 
     bool views = false;

@@ -186,6 +186,12 @@ inline Place SlotPlace(int slot, float beltDown, bool body = false) {
 // Magazines, on the left hip, for the left hand.
 inline Place PouchPlace(float beltDown) { return OnBelt(-88.0f, 0.23f, beltDown, -0.03f); }
 
+// The walkie-talkie, on the strap over the left shoulder, for the left hand as well.
+inline Place RadioPlace(float beltDown, bool body = false) {
+    Place p = { body ? -0.082f : -0.097f, (body ? -0.372f : -0.384f) * beltDown, body ? 0.076f : 0.120f };
+    return p;
+}
+
 // From the body to the room and back. `yaw` is the body's, in degrees, OpenXR's way round:
 // 0 looks along -z and turning left is positive.
 inline void ToRoom(const Place & p, const float eyes[3], float yaw, float out[3]) {
@@ -201,15 +207,17 @@ inline float Distance(const float a[3], const float b[3]) {
 }
 
 // Where everything on the belt is in the room.
-struct Spots { float slot[kSlotCount][3]; float pouch[3]; };
+struct Spots { float slot[kSlotCount][3]; float pouch[3]; float radio[3]; };
 inline void SpotsOf(const float eyes[3], float yaw, float beltDown, Spots & out) {
     for (int i = 0; i < kSlotCount; i++) ToRoom(SlotPlace(i, beltDown), eyes, yaw, out.slot[i]);
     ToRoom(PouchPlace(beltDown), eyes, yaw, out.pouch);
+    ToRoom(RadioPlace(beltDown), eyes, yaw, out.radio);
 }
 
 // The slot a hand is reaching for: the nearest one that has something in it, if near enough.
 // `now` is the one it was at: a hand half way between two stays with that, and does not flutter.
-inline int SlotAt(const float hand[3], const Spots & spots, unsigned filled, int now = kSlotNone) {
+// With the radio on the chest, a hand that is nearer to that takes no grenade.
+inline int SlotAt(const float hand[3], const Spots & spots, unsigned filled, int now = kSlotNone, bool radio = false) {
     int best = kSlotNone;
     float bestAway = 0.15f;
     for (int i = 0; i < kSlotCount; i++) {
@@ -219,7 +227,16 @@ inline int SlotAt(const float hand[3], const Spots & spots, unsigned filled, int
         if (i == now) away -= 0.025f;
         if (away < bestAway) { bestAway = away; best = i; }
     }
+    if (radio && best >= kSlotHe && best <= kSlotFire && Distance(hand, spots.radio) < Distance(hand, spots.slot[best])) return kSlotNone;
     return best;
+}
+// And the left hand is at the radio only where it is not nearer to a grenade. That one is for the
+// right hand, and reaching for it must not open the microphone.
+inline bool AtRadio(const float hand[3], const Spots & spots, unsigned filled, float reach) {
+    const float away = Distance(hand, spots.radio);
+    if (!(away < reach)) return false;
+    for (int i = kSlotHe; i <= kSlotFire; i++) if ((filled & (1u << i)) && Distance(hand, spots.slot[i]) < away) return false;
+    return true;
 }
 inline int SlotAt(const float hand[3], const float eyes[3], float yaw, float beltDown, unsigned filled, int now = kSlotNone) {
     Spots spots;
@@ -447,6 +464,7 @@ struct ReloadInput {
     bool grab = false;              // squeezed this frame
     bool holding = false;           // and still squeezed
     bool atPouch = false;
+    bool atFront = false;           // nearer to where it steadies the gun than to the magazine
     float forward = 0.0f, up = 0.0f, right = 0.0f;     // where it is on the gun
 };
 
@@ -639,7 +657,7 @@ struct HandReload {
 
         // --- the old magazine ---
         bool eject = in.ejectButton;
-        if (in.handValid && in.grab && !inHand && kReady == s.step && !shells
+        if (in.handValid && in.grab && !in.atFront && !inHand && kReady == s.step && !shells
             && Away(in, in.gun->loadForward, in.gun->loadUp, 0.0f) < 0.10f) {
             pulling = true;
             // On a pistol this is where the other hand holds on, and a squeeze there is

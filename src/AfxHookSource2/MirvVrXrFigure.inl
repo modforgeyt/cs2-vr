@@ -66,6 +66,7 @@ void FindSpots(const float eyes[3]) {
     };
     for (int i = 0; i < kSlotCount; i++) find(SlotPlace(i, 0.62f, true), i >= kSlotHe, g_Spots.slot[i]);
     find(PouchPlace(0.62f), false, g_Spots.pouch);
+    find(RadioPlace(0.62f, true), true, g_Spots.radio);
 }
 
 void StopFigure() {
@@ -127,6 +128,17 @@ bool EngineThread_BuildFigure(const XrPosef & head, const float eyes[3], float d
         // Whatever it holds, it holds.
         if (1 == h && gun && !o.gun) o.squeeze = o.trigger = 1.0f;
         if (0 == h && (g_Reload.inHand || g_Reload.gripping || g_Grenade.lighter || g_Grenade.gripping || g_Grenade.ring)) o.squeeze = o.trigger = fmaxf(o.squeeze, 0.75f);
+        if (0 == h && g_Hold.both) {
+            // Where it holds the gun, not a finger's width beside it.
+            const bool pistol = AfxVrHold::kPistol == KindInHand();
+            const XrVector3f p = pistol ? OnGun(0.005f, -0.035f, -0.030f) : OnGun(g_Hold.along, 0.005f, 0.0f);
+            const XrQuaternionf aim = TiltedAim(g_AimPose[1].orientation);
+            const XrQuaternionf t = pistol ? QuatMul(aim, QuatAxisAngle(1.0f, 0.0f, 0.0f, 1.0f)) : QuatMul(aim, QuatAxisAngle(0.0f, 0.0f, 1.0f, 1.2f));
+            o.at[0] = p.x; o.at[1] = p.y; o.at[2] = p.z;
+            o.turn[0] = t.x; o.turn[1] = t.y; o.turn[2] = t.z; o.turn[3] = t.w;
+            o.squeeze = pistol ? 0.8f : 0.65f; o.trigger = 0.6f;
+        }
+        if (0 == h && g_Radio.held) { o.squeeze = 0.62f; o.trigger = 0.55f; }      // round it, not through it
     }
     g_FigureMoves.Solve(g_Figure.build, in, g_Scene.body.pose);
     g_FigureShown = g_Scene.body.pose.valid;

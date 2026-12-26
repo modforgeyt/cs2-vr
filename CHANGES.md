@@ -60,3 +60,11 @@ change made here.
   picture in VR, and come back if the body is off. The body and the belt are hidden by what stands in
   front of them. A new Body page in the VR menu turns each of these off. Everything is written from
   scratch; nothing comes from any other body mod.
+- 0.9.0: a walkie-talkie on the chest is the only way to talk: the microphone is open while the left
+  hand holds it, blue for a CT's team, orange for a T's and red for everybody. Red needs the server's
+  VR add-on. The right grip no longer talks, and CS2's open microphone is turned off in VR. Any gun
+  can be held in one hand or two. In one, everything but a pistol drifts and is thrown off by its own
+  shots; the left hand on its front steadies it, most of all with the eye behind the sights. It is
+  the gun itself that moves, so shots go where it is seen to point; recoil is untouched and nothing
+  helps the aim. A setting says how strong it is. Fixed: a grip still squeezed while a menu closed
+  counted as a new squeeze.

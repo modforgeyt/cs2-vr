@@ -1,7 +1,9 @@
 // Tests for MirvVrGear.h: that every thing on the belt comes out whole, and hangs where the hand
 // reaches for it.
 #include <string.h>
+#include <map>
 #include <string>
+#include <vector>
 #include "check.h"
 #include "../src/AfxHookSource2/MirvVrBody.h"
 #include "../src/AfxHookSource2/MirvVrGear.h"
@@ -69,6 +71,14 @@ static void Turn(const float q[4], const float v[3], float out[3], bool back) {
     out[2] = v[2] + w * t[2] + (x * t[1] - y * t[0]);
 }
 
+static bool HalfOf(int thing, float out[3]) {
+    static std::map<int, std::vector<float>> known;
+    std::vector<float> & half = known[thing];
+    if (half.empty()) { Mesh m; half.assign(3, 0.0f); if (Build(thing, m)) Half(m, &half[0]); }
+    for (int k = 0; k < 3; k++) out[k] = half[(size_t)k];
+    return half[0] > 0.0f;
+}
+
 static void TestRadio() {
     check::Case("the walkie-talkie hangs where the hand reaches for it, and clear of the grenades");
     const int grenades[] = { 43, 44, 45, 46, 47, 48 };
@@ -79,10 +89,9 @@ static void TestRadio() {
             Worn w;
             w.team = team; w.body = 1 == body; w.radio = w.radioClip = true; w.item[gun->slot] = g;
             // How far round the mod's own two are.
-            if (body) w.girth = kCt == team ? Girth{ 0.175f, 0.146f, 0.140f, 0.154f } : Girth{ 0.181f, 0.160f, 0.144f, 0.149f };
+            if (body) { w.girth.half = kCt == team ? 0.175f : 0.181f; w.girth.ahead = kCt == team ? 0.146f : 0.160f; w.girth.behind = kCt == team ? 0.140f : 0.144f; w.girth.chest = kCt == team ? 0.154f : 0.149f; }
             Placed p[kMostPlaced];
-            const auto half = [](int thing, float out[3]) { Mesh m; if (!Build(thing, m)) return false; Half(m, out); return true; };
-            const int count = Dress(w, half, p);
+            const int count = Dress(w, HalfOf, p);
             const Placed * clip = nullptr, * radio = nullptr;
             for (int k = 0; k < count; k++) { if (kRadioClipCt == p[k].thing || kRadioClipT == p[k].thing) clip = p + k; if (kRadio == p[k].thing) radio = p + k; }
             CHECK(clip && radio);

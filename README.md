@@ -142,7 +142,7 @@ Every gun can be held in one hand. What differs is how still it is.
 - The drift is in the gun itself: shots go where you see it point, also with spread turned off. Big
   guns drift most, and walking makes it worse.
 - **How much:** VR menu, Gun page, Gun in one hand: Steady, A little shaky, Shaky or Very shaky.
-- The Zeus counts as no gun here, and the Dual Berettas have a hand each: both stay as they were.
+- The Zeus counts as a pistol. The Dual Berettas have a hand each and stay as they were.
   If the left controller is off, no gun drifts.
 
 CS2's recoil is untouched, in one hand or two. Two hands take nothing off it.

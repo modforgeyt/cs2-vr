@@ -47,7 +47,7 @@ static void TestReleases() {
     draft.replace(draft.find("\"draft\":false"), 13, "\"draft\":true"); early.replace(early.find("\"prerelease\":false"), 18, "\"prerelease\":true");
     CHECK(!Pick(draft + "," + early).found);
     // The server's files are beside it.
-    const std::string server = A("cs2-private-server-1.0.1.zip", mb) + "," + A("cs2-vr-addon-for-rented-servers-1.0.1.zip", mb);
+    const std::string server = A("cs2-private-server-1.0.1.zip", mb) + "," + A("vr-addon-for-rented-servers-1.0.1.zip", mb) + "," + A("cs2_private_server_1_0_1.bin", mb) + "," + A("vr_addon_for_rented_servers_1_0_1 (1).zip", mb);
     c = Pick(R("v1.0.1", server + "," + A("cs2vr-1.0.1.zip", mb)));
     CHECK(c.found && 1 == c.release.assets.size() && "cs2vr-1.0.1.zip" == c.release.assets[0].name);
     // A release with only those is passed over, and the one before it has the mod.
@@ -55,6 +55,11 @@ static void TestReleases() {
     CHECK(c.found && "1.0.1" == c.release.version.Text());
     c = Pick(R("v1.0.2", server));
     CHECK(!c.found && std::string::npos != c.note.find("cs2vr-1.0.2.zip"));
+
+    // The server's 1.0.2, with the mod as it was, or with the mod's 1.0.1.
+    c = Pick(R("v1.0.2", server + "," + A("cs2vr-1_0_0.zip", mb))); CHECK(!c.found && c.note.empty());
+    c = Pick(R("v1.0.2", server + "," + A("cs2vr-1.0.0.1.zip", mb)) + "," + R("v1.0.1", A("cs2vr-1.0.0.zip", mb))); CHECK(!c.found && c.note.empty());
+    c = Pick(R("v1.0.2", server + "," + A("cs2vr-1.0.0.zip", mb) + "," + A("cs2vr-1.0.1.zip", mb))); CHECK(c.found && 1 == c.release.assets.size() && "1.0.1" == c.release.assets[0].version.Text());
 
     check::Case("names a phone has changed");
     const char * const same[] = { "cs2vr-1_0_1.zip", "cs2vr-1.0.1.bin", "CS2VR.1.0.1.ZIP", "cs2vr_1_0_1_zip", "cs2vr-1.0.1.1.zip", "cs2vr101.zip", "cs2-vr-1.0.1.zip" };
@@ -133,7 +138,10 @@ static void TestPackage() {
     CHECK(OpenPackage(good, V("1.0.1"), V("1.0.0"), u, why) && 3 == u.files.size() && "the hook" == u.files[1].second && why.empty());
     CHECK(OpenPackage(ZipOf(mod, ListOf("1.0.1", mod), "cs2vr-1.0.1/"), V("1.0.1"), V("1.0.0"), u, why) && "cs2vr.exe" == u.files[0].first);
 
+    CHECK(OpenPackage(good, V("1.0.2"), V("1.0.0"), u, why, V("1.0.1")));
+
     check::Case("and everything that is not");
+    CHECK(!OpenPackage(good, V("1.0.2"), V("1.0.0"), u, why, V("1.0.3")) && !OpenPackage(good, V("1.0.2"), V("1.0.1"), u, why, V("1.0.1")));
     CHECK(!OpenPackage(good, V("1.0.2"), V("1.0.0"), u, why) && std::string::npos != why.find("1.0.2"));      // the wrong zip under a new name
     CHECK(!OpenPackage(good, V("1.0.1"), V("1.0.1"), u, why) && !OpenPackage(good, V("1.0.1"), V("2.0.0"), u, why));
     CHECK(!OpenPackage(ZipOf(mod, ""), V("1.0.1"), V("1.0.0"), u, why) && "it is not the mod" == why);

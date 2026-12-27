@@ -402,10 +402,10 @@ bool LookForUpdate(const Places & p, bool asked) {
     if (!choice.note.empty()) Say(kUpdateTag, choice.note);
     if (!choice.found) { if (choice.note.empty()) Say(kUpdateTag, "This is the newest version."); return false; }
 
-    const std::string to = choice.release.version.Text();
-    std::string why;
+    std::string why, to = choice.release.version.Text();
     for (size_t i = 0; i < choice.release.assets.size(); i++) {
         const Asset & a = choice.release.assets[i];
+        to = (a.version.known ? a.version : choice.release.version).Text();
         if (a.sha256.empty()) { why = "GitHub gives no SHA-256 for " + a.name + ", so it cannot be checked"; continue; }
         if (WasRefused(p, a.sha256, why)) { why = a.name + " was looked at before: " + why; continue; }
         Say(kUpdateTag, "Version " + to + " is out. Downloading " + a.name + " (" + std::to_string((a.size + 512 * 1024) / (1024 * 1024)) + " MB) ...");
@@ -416,9 +416,9 @@ bool LookForUpdate(const Places & p, bool asked) {
         if (Sha256Of(zip.body) != a.sha256) { why = "the SHA-256 is wrong, so the download was thrown away"; continue; }
         Say(kUpdateTag, "The SHA-256 is right: " + a.sha256);
         Unpacked fresh;
-        if (!OpenPackage(zip.body, choice.release.version, mine, fresh, why)) { Refuse(p, a.sha256, why); why = a.name + ": " + why; continue; }
+        if (!OpenPackage(zip.body, choice.release.version, mine, fresh, why, a.version)) { Refuse(p, a.sha256, why); why = a.name + ": " + why; continue; }
         if (!Install(p, fresh, why)) break;
-        Say(kUpdateTag, "Updated from " + mine.Text() + " to " + to + ". Your settings are as they were.");
+        Say(kUpdateTag, "Updated from " + mine.Text() + " to " + fresh.package.version.Text() + ". Your settings are as they were.");
         return true;
     }
     Say(kUpdateTag, "Version " + to + " was not put in: " + why + going);

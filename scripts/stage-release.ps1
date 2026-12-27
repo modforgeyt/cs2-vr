@@ -112,7 +112,7 @@ $cfgs | ForEach-Object { Copy-Item $_.FullName (Join-Path $stage 'cfg') -Force }
 # before putting a headset on - which is the one moment they are most wanted and the one
 # moment there may be no browser open. 220 KB for both.
 $images = Join-Path $repo 'docs\images'
-if (Test-Path $images) {
+if ((Test-Path $images) -and (Select-String -Path (Join-Path $repo 'README.md') -SimpleMatch 'docs/images/' -Quiet)) {
     New-Item -ItemType Directory -Force (Join-Path $stage 'docs\images') | Out-Null
     Copy-Item (Join-Path $images '*') (Join-Path $stage 'docs\images') -Force
 }

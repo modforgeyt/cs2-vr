@@ -2,8 +2,7 @@
 
 A release zip contains this project's own files — `cs2vr.exe`, the VR parts of
 `AfxHookSource2.dll`, the configs — and the following, which belong to other people. Their
-licence texts ship inside `hook\`: `LICENSE-advancedfx.txt` in a zip built by CI, or a
-whole `LICENSES\` folder when one is staged from a full HLAE install.
+licence texts ship inside `hook\`: `LICENSE-advancedfx.txt` and the folder `LICENSES\`.
 
 **Our licence does not reach any of it.** This project is [Apache 2.0](LICENSE), and that
 governs our own code and nothing else: the advancedfx code compiled into
@@ -15,15 +14,18 @@ theirs — in either direction.
 | Component | Where it is in the zip | Licence | What it is here for |
 | --- | --- | --- | --- |
 | [advancedfx / HLAE](https://github.com/advancedfx/advancedfx) | `hook\x64\AfxHookSource2.dll` (built from it, with this project's patches and sources added), `hook\resources\` | MIT | The hook itself: the render-pass loop, the engine hooks and the console this project builds on. |
-| [OpenXR loader](https://github.com/KhronosGroup/OpenXR-SDK) | `hook\x64\openxr_loader.dll` | Apache-2.0 | Finds and loads the machine's OpenXR runtime. |
-| [OpenEXR](https://github.com/AcademySoftwareFoundation/openexr) and [Imath](https://github.com/AcademySoftwareFoundation/Imath) | `hook\x64\OpenEXR*.dll`, `Iex*.dll`, `IlmThread*.dll`, `Imath*.dll` | BSD-3-Clause | Imported by HLAE's image writers. Loaded with the hook whether or not anything is recorded. |
+| [OpenXR loader](https://github.com/KhronosGroup/OpenXR-SDK) | `hook\x64\openxr_loader.dll` | Apache-2.0, with JsonCpp inside it (MIT): `hook\LICENSES\LICENSE-openxr-loader.txt` | Finds and loads the machine's OpenXR runtime. |
+| [OpenEXR](https://github.com/AcademySoftwareFoundation/openexr) and [Imath](https://github.com/AcademySoftwareFoundation/Imath) | `hook\x64\OpenEXR*.dll`, `Iex*.dll`, `IlmThread*.dll`, `Imath*.dll` | BSD-3-Clause: `hook\LICENSES\LICENSE-openexr.txt`; with [libdeflate](https://github.com/ebiggers/libdeflate) inside (MIT): `LICENSE-libdeflate.txt` | Imported by HLAE's image writers. Loaded with the hook whether or not anything is recorded. |
 | Microsoft Visual C++ runtime | `hook\x64\msvcp140*.dll`, `vcruntime140*.dll`, `concrt140.dll` | Microsoft redistributable terms | Shipped beside the hook so nothing has to be installed first. |
 | [meshoptimizer](https://github.com/zeux/meshoptimizer) (its index and vertex decoders, commit 67a14bf) | inside `AfxHookSource2.dll`; source in `src/third-party/` | MIT, `hook\LICENSES\LICENSE-meshoptimizer.txt` | Unpacks CS2's own models while the game runs. |
 | [Zstandard](https://github.com/facebook/zstd) (its decoder, commit 9943ea1) | inside `AfxHookSource2.dll`; source in `src/third-party/` | BSD-3-Clause, `hook\LICENSES\LICENSE-zstd.txt` | The same. |
-| Libraries linked into the hook by advancedfx (Detours, protobuf, Abseil, libdeflate, easywsclient, RapidXML and others) | inside `AfxHookSource2.dll` | see `hook\LICENSES\` and `hook\LICENSES\advancedfx\THIRDPARTY.yml` | HLAE's own dependencies. |
+| [Detours](https://github.com/microsoft/Detours) and [RapidXML](https://rapidxml.sourceforge.net) | inside `AfxHookSource2.dll` | MIT; Boost or MIT: `hook\LICENSES\LICENSE-detours.txt`, `LICENSE-rapidxml.txt` | HLAE's own dependencies. |
+| The Rust libraries in HLAE's hook | inside `AfxHookSource2.dll` | each one's licence is in `hook\LICENSES\advancedfx\THIRDPARTY.yml` | HLAE's own dependencies. |
+| Small helper classes from Valve's Source SDK, in HLAE's changed version | inside `AfxHookSource2.dll`; not in this repository | Copyright Valve Corporation. Valve publishes that SDK for free mods, not for ones that are sold | How HLAE's code talks to the running game. |
 
-**Nothing of Valve's is included** — no game binaries, maps, models, sounds or demo files —
-and nothing here may be used to redistribute them. Counter-Strike 2 has to be installed
+**None of Counter-Strike 2's files are included** — no game binaries, maps, models, sounds or demo
+files — and nothing here may be used to redistribute them. The records of the original project's
+experiments, in `docs/experiments`, have screenshots of the running game. Counter-Strike 2 has to be installed
 from Steam by whoever runs this.
 
 The mod can show CS2's own weapon models on the belt and CS2's own character as the player's body. It opens them in the Counter-Strike 2

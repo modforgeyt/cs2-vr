@@ -51,6 +51,7 @@ class GitHub:
                 except (BrokenPipeError, ConnectionError): pass
         self.server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Handler)
         self.server.daemon_threads = True
+        self.server.handle_error = lambda *a: None         # a program that hangs up is what some of these are about
         if tls:
             c = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER); c.load_cert_chain(tls); self.server.socket = c.wrap_socket(self.server.socket, server_side=True)
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
@@ -156,7 +157,7 @@ def updates(name, setup, **k):
     code, out = start(root, **k)
     check(which(root) == 'new', 'files: ' + which(root), out)
     check('Updated from 1.0.0 to 1.0.1' in out and 'cs2vr 1.0.1' in out and out.count('OpenXR ') == 1, 'the new version did not take over', out)
-    github.releases = [r for r in github.releases if r['tag_name'].endswith('1.0.1')]
+    github.releases = [r for r in github.releases if any(a['name'].startswith('cs2vr-') or a['name'].startswith('document') for a in r['assets'])]
     code, out = start(root)
     check('newest version' in out and which(root) == 'new' and not os.path.exists(os.path.join(root, 'update', 'old')), 'the second start', out)
     return root
@@ -173,7 +174,7 @@ if args.zip:
     print('::notice::%s  %d bytes, %d files, SHA-256 %s' % (os.path.basename(args.zip), len(data), len(inside), sha(data)))
     shutil.rmtree(base, ignore_errors=True); sys.exit(1 if fails else 0)
 
-SERVER = {'cs2-private-server-1.0.1.zip': GOOD, 'cs2-vr-addon-for-rented-servers-1.0.1.zip': GOOD}
+SERVER = {'cs2-private-server-1.0.1.zip': GOOD, 'vr-addon-for-rented-servers-1.0.1.zip': GOOD, 'cs2_private_server_1_0_1.bin': GOOD, 'vr_addon_for_rented_servers_1_0_1.bin': GOOD}
 
 # --- it works ---
 if updates('a new version', lambda: github.release('v1.0.1', dict(SERVER, **{'cs2vr-1.0.1.zip': GOOD}))) is not None:
@@ -188,7 +189,10 @@ updates('a name that says nothing', lambda: github.release('1.0.1', dict(SERVER,
 updates('zipped again as a folder', lambda: github.release('1.0.1', {'cs2vr-1.0.1.zip': zipped(NEW_TREE, 'cs2vr-1.0.1/')}))
 updates('newer releases with only the server\'s files, a draft, one that is not finished', lambda: (github.release('v1.0.1', {'cs2vr-1.0.1.zip': GOOD}), github.release('v1.0.2', SERVER), github.release('v3.0.0', {'cs2vr-3.0.0.zip': GOOD}, draft=True), github.release('v4.0.0', {'cs2vr-4.0.0.zip': GOOD}, prerelease=True)))
 
+updates('the server\'s 1.0.2, which comes with the mod\'s 1.0.1', lambda: github.release('v1.0.2', dict(SERVER, **{'cs2vr-1_0_1.zip': GOOD})))
+
 # --- it leaves things as they are ---
+stays('the server\'s 1.0.1, which comes with this version of the mod', lambda: github.release('v1.0.1', dict(SERVER, **{'cs2vr-1.0.0.zip': zipped(OLD_TREE)})), 'This is the newest version')
 stays('no internet', lambda: None, 'Could not look for a new version', at='127.0.0.1:9')
 stays('a private repository', lambda: setattr(github, 'status', 404), 'may be private')
 stays('no releases yet', lambda: None, 'This is the newest version')

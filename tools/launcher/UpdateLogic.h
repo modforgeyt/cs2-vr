@@ -240,6 +240,7 @@ struct Asset {
     std::string name, url, sha256;           // the hash as GitHub worked it out; empty if it says none
     uint64_t size = 0;
     bool named = false;                      // called what the mod is called
+    Version version;                         // if its name has one
 };
 
 struct Release { Version version; std::string page; std::vector<Asset> assets; };
@@ -297,6 +298,7 @@ inline bool ReadReleases(const std::string & text, std::vector<Release> & out, c
             const std::string digest = Lower(a["digest"].text);
             if (StartsWith(digest, "sha256:") && IsSha256(digest.substr(7))) asset.sha256 = digest.substr(7);
             asset.named = LooksLikeTheMod(asset.name);
+            if (asset.named) asset.version = ParseVersion(asset.name);
             if (!asset.named && LooksLikeSomethingElse(asset.name)) continue;
             release.assets.push_back(asset);
         }
@@ -309,7 +311,9 @@ inline bool ReadReleases(const std::string & text, std::vector<Release> & out, c
 
 struct Choice { bool found = false; Release release; std::string note; };
 
-// The newest release after this version that has the mod in it. One that has only the server's
+// The newest release after this version that has the mod in it. A release also holds the files that
+// did not change, so version 1.0.2 of the server may come with cs2vr-1.0.1.zip.
+// One that has only the server's
 // files is passed over; one with a file nobody can name is looked into if there is no better.
 inline Choice Choose(const std::vector<Release> & releases, const Version & mine) {
     Choice c;
@@ -317,8 +321,17 @@ inline Choice Choose(const std::vector<Release> & releases, const Version & mine
     for (size_t i = 0; i < releases.size(); i++) {
         if (releases[i].version.Compare(mine) <= 0) break;
         if (releases[i].assets.empty()) { if (c.note.empty()) c.note = "Version " + releases[i].version.Text() + " is out, but without a file for the mod. It should be called cs2vr-" + releases[i].version.Text() + ".zip."; continue; }
-        if (releases[i].assets[0].named) { c.found = true; c.release = releases[i]; return c; }
-        if (!unsure) unsure = &releases[i];
+        if (!releases[i].assets[0].named) { if (!unsure) unsure = &releases[i]; continue; }
+        c.release = releases[i];
+        c.release.assets.clear();
+        for (size_t k = 0; k < releases[i].assets.size(); k++) {
+            // The fourth number is a phone's: it writes a second copy as 1.0.0.1.
+            Version v = releases[i].assets[k].version;
+            v.part[3] = mine.part[3];
+            if (releases[i].assets[k].named && (!v.known || v.Compare(mine) > 0)) c.release.assets.push_back(releases[i].assets[k]);
+        }
+        c.found = !c.release.assets.empty();
+        return c;
     }
     if (unsure) { c.found = true; c.release = *unsure; if (c.release.assets.size() > 3) c.release.assets.resize(3); }
     return c;
@@ -668,11 +681,11 @@ inline bool ParsePackage(const std::string & text, Package & out) {
     return out.version.known && out.Has("cs2vr.exe") && out.Has("hook/x64/AfxHookSource2.dll");
 }
 
-// Whether a downloaded zip is the mod in the version its release says, whole, and newer than
-// this one. The files come out checked.
+// Whether a downloaded zip is the mod in the version that its release or its name says, whole, and
+// newer than this one. The files come out checked.
 struct Unpacked { Package package; std::string list; std::vector<std::pair<std::string, std::string> > files; };
 
-inline bool OpenPackage(const std::string & zip, const Version & release, const Version & mine, Unpacked & out, std::string & why) {
+inline bool OpenPackage(const std::string & zip, const Version & release, const Version & mine, Unpacked & out, std::string & why, const Version & named = Version()) {
     std::vector<ZipFile> in;
     out = Unpacked();
     if (!ZipList(zip, in, why)) return false;
@@ -688,7 +701,7 @@ inline bool OpenPackage(const std::string & zip, const Version & release, const 
     const ZipFile * list = nullptr;
     for (size_t i = 0; i < in.size(); i++) if (Lower(in[i].name) == kListName) list = &in[i];
     if (!list || list->size > 1024 * 1024 || !ZipRead(zip, *list, out.list) || !ParsePackage(out.list, out.package)) { why = "it is not the mod"; return false; }
-    if (0 != out.package.version.Compare(release)) { why = "the release is called " + release.Text() + " and the file in it is version " + out.package.version.Text(); return false; }
+    if (0 != out.package.version.Compare(release) && !(named.known && 0 == out.package.version.Compare(named))) { why = "the release is called " + release.Text() + " and the file in it is version " + out.package.version.Text(); return false; }
     if (out.package.version.Compare(mine) <= 0) { why = "it is not newer"; return false; }
     if (in.size() != out.package.files.size() + 1) { why = "its files are not the ones on its list"; return false; }
     for (size_t i = 0; i < in.size(); i++) {

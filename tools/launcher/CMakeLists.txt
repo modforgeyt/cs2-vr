@@ -34,7 +34,7 @@ if(NOT WIN32)
     message(FATAL_ERROR "cs2vr is a Windows program. Its logic is tested from tests/ on any platform.")
 endif()
 
-add_executable(cs2vr main.cpp LauncherLogic.h)
+add_executable(cs2vr main.cpp LauncherLogic.h UpdateLogic.h Updater.inl)
 
 target_compile_definitions(cs2vr PRIVATE
     CS2VR_VERSION="${CS2VR_VERSION}"
@@ -48,4 +48,11 @@ if(MSVC)
     target_link_options(cs2vr PRIVATE /SUBSYSTEM:CONSOLE)
 endif()
 
-target_link_libraries(cs2vr PRIVATE advapi32 shell32 ws2_32)
+target_link_libraries(cs2vr PRIVATE advapi32 shell32 ws2_32 winhttp)
+
+# The tests' own builds, which look at a pretend GitHub on the same PC and can be stopped at any
+# step. Never put into a release; see tests/update.
+option(CS2VR_UPDATE_TEST "build for tests/update" OFF)
+if(CS2VR_UPDATE_TEST)
+    target_compile_definitions(cs2vr PRIVATE CS2VR_UPDATE_TEST)
+endif()

@@ -33,6 +33,17 @@ endif()
 
 add_test(NAME launcher-logic COMMAND test-launcher-logic)
 
+# What the updater makes of GitHub's answers and of a downloaded zip.
+add_executable(test-update-logic test-update-logic.cpp)
+
+if(MSVC)
+    target_compile_options(test-update-logic PRIVATE /W4)
+else()
+    target_compile_options(test-update-logic PRIVATE -Wall -Wextra)
+endif()
+
+add_test(NAME update-logic COMMAND test-update-logic)
+
 # The settings file, the presets and the menu inside the headset.
 add_executable(test-settings test-settings.cpp)
 

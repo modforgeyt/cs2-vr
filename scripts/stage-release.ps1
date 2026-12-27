@@ -4,7 +4,7 @@
 #                       -Launcher build\launcher\Release\cs2vr.exe `
 #                       -Version 0.1.0-alpha.1
 #
-# Used by .github/workflows/release.yml and by hand, so that what CI publishes and what is
+# Used by .github/workflows/build.yml and by hand, so that what CI publishes and what is
 # tried at a desk are made by the same lines. This is developer tooling; nothing in the
 # release itself needs PowerShell.
 #
@@ -57,7 +57,7 @@ if (-not $Cs2Build) {
     $Cs2Build = $found.Matches[0].Groups[1].Value
 }
 
-$name  = "cs2vr-$Version-early-test"
+$name  = "cs2vr-$Version"
 $stage = Join-Path $Out $name
 if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
 New-Item -ItemType Directory -Force (Join-Path $stage 'hook\x64'), (Join-Path $stage 'hook\resources'), (Join-Path $stage 'cfg') | Out-Null
@@ -137,7 +137,7 @@ Set-Content -Path (Join-Path $stage 'VERSION.txt') -Encoding utf8 -Value @(
     "cs2vr $Version",
     "made for CS2 build (ClientVersion) $Cs2Build",
     "a changed copy of https://github.com/vr-meta/cs2-vr-spectator",
-    "early test version: not yet run in CS2 or a headset"
+    "not yet run in CS2 or a headset by the people who made it"
 )
 
 # --- checks that fail the release rather than the user ----------------------------------
@@ -150,6 +150,15 @@ $machinePaths = Get-ChildItem $stage -Recurse -File -Include *.cfg, *.md, *.txt 
 if ($machinePaths) {
     $machinePaths | ForEach-Object { Write-Warning "a path from the development machine: $($_.Path):$($_.LineNumber)" }
 }
+
+# --- the list the updater goes by -------------------------------------------------------
+# What this is, and every file with its SHA-256. cs2vr.exe takes a downloaded zip for the mod
+# only if this list is in it and all of it is true. See tools/launcher/UpdateLogic.h.
+$files = Get-ChildItem $stage -Recurse -File | ForEach-Object {
+    [pscustomobject]@{ Name = $_.FullName.Substring($stage.Length + 1).Replace('\', '/'); Hash = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower() }
+} | Sort-Object Name
+$lines = @("cs2vr $Version") + @($files | ForEach-Object { "$($_.Hash)  $($_.Name)" })
+[System.IO.File]::WriteAllText((Join-Path $stage 'files.txt'), (($lines -join "`n") + "`n"), (New-Object System.Text.UTF8Encoding($false)))
 
 # --- zip and checksum -------------------------------------------------------------------
 $zip = Join-Path $Out "$name.zip"

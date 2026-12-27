@@ -148,8 +148,10 @@ void PressVrMenu(const AfxVrSettings::MenuHit & hit) {
         return;
     case kItemReset: {
         std::string server = g_Settings.server;
+        const bool autoUpdate = g_Settings.autoUpdate;       // not a VR setting
         g_Settings = Settings();
         g_Settings.server = server;
+        g_Settings.autoUpdate = autoUpdate;
         break;
     }
     default:

@@ -58,6 +58,7 @@ struct Settings {
     int sway = 2;               // how a gun wavers in one hand: 0 not at all, 3 a lot
     int knifeSwing = 2;         // 0 off; 1 only hard swings count, 2 ordinary ones, 3 light ones too
     bool boltEveryShot = false; // bolts and pumps are worked after each shot too
+    bool autoUpdate = true;     // the starter looks for a new version at every start
     bool rackWaste = true;      // pulling the slide of a loaded gun again throws a round away
     int beltDown = 62;          // centimetres from the eyes to the belt
     bool hints = true;          // what to do next, over the gun
@@ -155,9 +156,9 @@ inline std::string Serialize(const Settings & s) {
         (double)s.gunForward, (double)s.gunRight, (double)s.gunUp, (double)s.aimTilt,
         s.snapTurn, s.vibration ? 1 : 0, s.crosshair ? 1 : 0, (double)s.hudSpread);
     std::string out = text;
-    snprintf(text, sizeof(text), "belt=%d\nhandReload=%d\nboltEveryShot=%d\nbeltDown=%d\nhints=%d\nvrTag=%d\ngrenadeByHand=%d\nknifeSwing=%d\nbombByHand=%d\nshowHands=%d\nmenuRoom=%d\ngear=%d\ngameModels=%d\nbody=%d\nownArms=%d\nbodyBehind=%d\nradio=%d\nsway=%d\nrackWaste=%d\n",
+    snprintf(text, sizeof(text), "belt=%d\nhandReload=%d\nboltEveryShot=%d\nbeltDown=%d\nhints=%d\nvrTag=%d\ngrenadeByHand=%d\nknifeSwing=%d\nbombByHand=%d\nshowHands=%d\nmenuRoom=%d\ngear=%d\ngameModels=%d\nbody=%d\nownArms=%d\nbodyBehind=%d\nradio=%d\nsway=%d\nrackWaste=%d\nautoUpdate=%d\n",
         s.belt ? 1 : 0, s.handReload ? 1 : 0, s.boltEveryShot ? 1 : 0, s.beltDown, s.hints ? 1 : 0, s.vrTag ? 1 : 0,
-        s.grenadeByHand ? 1 : 0, s.knifeSwing, s.bombByHand ? 1 : 0, s.showHands ? 1 : 0, s.menuRoom ? 1 : 0, s.gear, s.gameModels ? 1 : 0, s.body ? 1 : 0, s.ownArms ? 1 : 0, s.bodyBehind ? 1 : 0, s.radio ? 1 : 0, s.sway, s.rackWaste ? 1 : 0);
+        s.grenadeByHand ? 1 : 0, s.knifeSwing, s.bombByHand ? 1 : 0, s.showHands ? 1 : 0, s.menuRoom ? 1 : 0, s.gear, s.gameModels ? 1 : 0, s.body ? 1 : 0, s.ownArms ? 1 : 0, s.bodyBehind ? 1 : 0, s.radio ? 1 : 0, s.sway, s.rackWaste ? 1 : 0, s.autoUpdate ? 1 : 0);
     out += text;
     if (!s.menuSpot.empty()) out += "menuSpot=" + s.menuSpot + "\n";
     if (!s.server.empty()) out += "server=" + s.server + "\n";
@@ -209,6 +210,7 @@ inline Settings Parse(const std::string & text) {
         else if ("knifeSwing" == key) s.knifeSwing = n;
         else if ("sway" == key) s.sway = n;
         else if ("boltEveryShot" == key) s.boltEveryShot = 0 != n;
+        else if ("autoUpdate" == key) s.autoUpdate = 0 != n;
         else if ("rackWaste" == key) s.rackWaste = 0 != n;
         else if ("beltDown" == key) s.beltDown = n;
         else if ("hints" == key) s.hints = 0 != n;

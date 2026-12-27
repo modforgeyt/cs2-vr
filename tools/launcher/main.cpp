@@ -6,6 +6,7 @@
 //   cs2vr menu                 stop at CS2's own menu, shown in the headset
 //   cs2vr watch <demo>         start CS2 straight into a demo
 //   cs2vr check                say what was found and what is wrong, and start nothing
+//   cs2vr update               look for a new version now; "off" and "on" for every start
 //
 // Every decision it makes is in LauncherLogic.h, where it is tested; this file is the part
 // that touches the machine: the registry, the process list, the file system, one question
@@ -25,6 +26,7 @@
 #include <windows.h>
 #include <tlhelp32.h>
 #include <shellapi.h>
+#include <winhttp.h>
 
 #include <stdio.h>
 #include <string>
@@ -34,6 +36,7 @@
 #include <sstream>
 
 #include "LauncherLogic.h"
+#include "UpdateLogic.h"
 #include "../../src/AfxHookSource2/MirvVrSettings.h"
 
 #ifndef CS2VR_VERSION
@@ -602,6 +605,8 @@ std::string AskForMap(const std::string & mode) {
     return answer;
 }
 
+#include "Updater.inl"
+
 // --- the command line ------------------------------------------------------------------
 
 struct Arguments {
@@ -615,7 +620,9 @@ struct Arguments {
     bool keepSteamVr = false;
     bool autostart = true;
     bool follow = true;
-    bool help = false;
+    bool help = false, version = false;
+    bool noUpdate = false;
+    std::string update;           // "", "on" or "off", after `cs2vr update`
 };
 
 bool ParseArguments(int argc, wchar_t ** argv, Arguments & a, std::string & error) {
@@ -629,6 +636,8 @@ bool ParseArguments(int argc, wchar_t ** argv, Arguments & a, std::string & erro
         };
         std::string text;
         if ("--help" == arg || "-h" == arg || "/?" == arg) a.help = true;
+        else if ("--version" == arg) a.version = true;
+        else if ("--no-update" == arg) a.noUpdate = true;
         else if ("--width" == arg)  { if (!value(text)) return false; a.options.width = atoi(text.c_str()); a.sizeGiven = true; }
         else if ("--height" == arg) { if (!value(text)) return false; a.options.height = atoi(text.c_str()); a.sizeGiven = true; }
         else if ("--fps" == arg)    { if (!value(text)) return false; a.options.fpsMax = atoi(text.c_str()); }
@@ -645,6 +654,7 @@ bool ParseArguments(int argc, wchar_t ** argv, Arguments & a, std::string & erro
         else if (1 == positional && "watch" == a.command) { a.demo = arg; positional++; }
         else if (1 == positional && "play" == a.command) { a.options.map = arg; positional++; }
         else if (1 == positional && "join" == a.command) { a.options.server = arg; positional++; }
+        else if (1 == positional && "update" == a.command && ("on" == arg || "off" == arg)) { a.update = arg; positional++; }
         else { error = "Unexpected argument " + arg + "."; return false; }
     }
     if ("watch" == a.command && a.demo.empty()) { error = "watch needs a demo: cs2vr watch <file.dem>"; return false; }
@@ -666,7 +676,7 @@ bool ParseArguments(int argc, wchar_t ** argv, Arguments & a, std::string & erro
     }
     if (!ExtraArgsAllowed(a.options.extra)) { error = "--game-args may not touch the game's security mode."; return false; }
     if ("menu" != a.command && "join" != a.command && "watch" != a.command && "play" != a.command && "check" != a.command
-        && "selftest" != a.command) {
+        && "selftest" != a.command && "update" != a.command) {
         error = "Unknown command " + a.command + ".";
         return false;
     }
@@ -769,6 +779,7 @@ void PrintHelp() {
         "  cs2vr menu             stop at CS2's own menu, shown in the headset\n"
         "  cs2vr watch <demo>     start CS2 straight into a demo\n"
         "  cs2vr check            say what was found and what is wrong; start nothing\n"
+        "  cs2vr update           look for a new version now; update off / update on for every start\n"
         "  cs2vr selftest         try the DLL-loading step on a harmless process, not the game\n"
         "\n"
         "  --mode <mode>          casual, competitive, wingman, deathmatch, armsrace, practice\n"
@@ -780,6 +791,8 @@ void PrintHelp() {
         "  --keep-steamvr         start even though SteamVR runs and another runtime was chosen\n"
         "  --no-autostart         do not start the VR session by itself (F9 in the game does)\n"
         "  --no-follow            do not print the hook's log lines after starting\n"
+        "  --no-update            do not look for a new version this time\n"
+        "  --version              only say which version this is\n"
         "  --game-args \"...\"      appended to CS2's command line\n"
         "\n"
         "The game is always started with -insecure: this loads a DLL into it. Bots, demos and\n"
@@ -794,6 +807,7 @@ int wmain(int argc, wchar_t ** argv) {
     std::string error;
     if (!ParseArguments(argc, argv, args, error)) { Say("", error); Say("", "cs2vr --help lists the options."); return 2; }
     if (args.help) { PrintHelp(); return 0; }
+    if (args.version) { printf("cs2vr %s\n", CS2VR_VERSION); return 0; }
 
     PauseAtEnd pause;
     pause.on = HaveConsoleInput() && OwnsConsoleWindow();
@@ -805,6 +819,46 @@ int wmain(int argc, wchar_t ** argv) {
     const std::string hookDir = JoinPath(JoinPath(here, "hook"), "x64");
 
     if ("selftest" == args.command) return SelfTest(hookDir);
+
+    // --- a new version, or one that was cut off ---
+    {
+        int code = 0;
+        if (RescueFrom(here, code)) return code;
+        const Places places(here);
+        const bool asked = "update" == args.command;
+        const bool pending = FileExists(places.plan);
+        const bool again = 0 != GetEnvironmentVariableW(L"CS2VR_JUST_UPDATED", nullptr, 0);
+        SetEnvironmentVariableW(L"CS2VR_JUST_UPDATED", nullptr);
+
+        const std::string file = JoinPath(JoinPath(here, "settings"), "cs2vr.ini");
+        std::string text;
+        ReadTextFile(file, text);
+        AfxVrSettings::Settings settings = AfxVrSettings::Parse(text);
+        if (!args.update.empty()) {
+            settings.autoUpdate = "on" == args.update;
+            CreateDirectoryW(Widen(JoinPath(here, "settings")).c_str(), nullptr);
+            if (!WriteTextFile(file, AfxVrSettings::Serialize(settings))) { Say("STOP  ", "Could not write to " + file + "."); return 1; }
+            Say(kUpdateTag, settings.autoUpdate ? "The mod looks for a new version at every start." : "The mod stays as it is. \"cs2vr update\" looks for a new version.");
+            return 0;
+        }
+
+        UpdateLock lock;
+        lock.Take(places.update);
+        if (lock.busy) { Say("STOP  ", "The mod is being updated in another window. Start this again when that is done."); return 1; }
+        const bool writable = INVALID_HANDLE_VALUE != lock.h;
+        if (pending && AnyProcessNamed({ L"cs2.exe" })) { Say("STOP  ", "The last update was cut off. Close CS2 so that it can be put right."); return 1; }
+        if (writable && !FinishLastUpdate(places)) return 1;
+
+        const bool wanted = asked || (settings.autoUpdate && !args.noUpdate && !again && "check" != args.command);
+        if (wanted && !writable) Say(kUpdateTag, "This folder cannot be written to, so the mod cannot be updated here.");
+        else if (wanted && AnyProcessNamed({ L"cs2.exe" })) { if (asked) Say(kUpdateTag, "CS2 is running. Close it first."); }
+        else if (wanted && LookForUpdate(places, asked)) {
+            if (asked) { DeleteFileW(Widen(places.plan).c_str()); return 0; }
+            printf("\n");
+            if (StartTheNewOne(places, lock, code)) return code;
+        }
+        if (asked) return 0;
+    }
 
     const std::string hookDll = JoinPath(hookDir, "AfxHookSource2.dll");
     const std::string cfgSource = JoinPath(here, "cfg");

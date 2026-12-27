@@ -83,3 +83,8 @@ change made here.
   the mod keeps count and holds the trigger. Fixed in reloading: when CS2 said it had finished a moment before the
   rounds were in, a second magazine could be used up; a shotgun's pump could only be worked after
   letting go of it.
+- 1.0.0: the starter updates the mod itself, from the releases of this repository and nowhere else.
+  It takes a download only if its SHA-256 is the one GitHub gives, and if it is this mod, whole and
+  newer; the old files are kept until the new ones run, and a stop halfway is undone at the next
+  start. Settings stay, nothing about the player is sent, and `cs2vr update off` turns it off. The zip
+  now has a list of its files, `files.txt`. The mod in the headset is that of 0.9.2.

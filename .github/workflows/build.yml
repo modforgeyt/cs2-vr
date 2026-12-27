@@ -133,6 +133,30 @@ jobs:
           ctest --test-dir build/tests -C Release --output-on-failure
           if ($LASTEXITCODE) { throw 'tests' }
 
+      # The finished updater, in a build of its own, against a pretend GitHub on this machine:
+      # every way it can fail or be stopped. Then once against the real one, with a repository
+      # that is not the mod's, which it has to download, check and turn down.
+      - name: Try the updater
+        working-directory: mod
+        timeout-minutes: 20
+        env:
+          PYTHONIOENCODING: utf-8
+        run: |
+          foreach ($v in '1.0.0', '1.0.1') {
+            cmake -S tools/launcher -B "build/launcher-$v" -A x64 "-DCS2VR_VERSION=$v" -DCS2VR_UPDATE_TEST=ON
+            cmake --build "build/launcher-$v" --config Release
+            if ($LASTEXITCODE) { throw 'test launcher' }
+          }
+          python tests/update/run.py --old build/launcher-1.0.0/Release/cs2vr.exe --new build/launcher-1.0.1/Release/cs2vr.exe
+          if ($LASTEXITCODE) { throw 'updater' }
+          New-Item -ItemType Directory -Force build/real | Out-Null
+          Copy-Item build/launcher-1.0.0/Release/cs2vr.exe build/real/
+          $env:CS2VR_TEST_REPO = 'KhronosGroup/OpenXR-SDK'
+          $said = & build/real/cs2vr.exe update | Out-String
+          $env:CS2VR_TEST_REPO = ''
+          $said
+          if ($said -notmatch 'The SHA-256 is right' -or $said -notmatch 'it is not the mod') { throw 'the real GitHub is not understood' }
+
       # The layout is forced: the hook finds its shaders one directory up from its own DLL
       # and finds itself by the exact name AfxHookSource2.dll.
       - name: Stage
@@ -176,12 +200,26 @@ jobs:
           $folder = (Get-ChildItem out -Directory | Select-Object -First 1).FullName
           & "$folder\cs2vr.exe" selftest
           if ($LASTEXITCODE) { throw 'selftest' }
+          # The released program knows nothing of the pretend GitHub, and says what it finds on the real one.
+          if ([System.Text.Encoding]::ASCII.GetString([System.IO.File]::ReadAllBytes("$folder\cs2vr.exe")).Contains('CS2VR_TEST')) { throw 'this is a test build' }
+          & "$folder\cs2vr.exe" update
+          Remove-Item "$folder\update" -Recurse -Force -ErrorAction SilentlyContinue
+          # Every file is on the list, as it is, and nothing else is there.
+          $list = Get-Content "$folder\files.txt"
+          if ($list[0] -ne "cs2vr $(Get-Content mod/VERSION)") { throw "files.txt begins with $($list[0])" }
+          $there = Get-ChildItem $folder -Recurse -File | Where-Object Name -ne 'files.txt' |
+                   ForEach-Object { (Get-FileHash $_.FullName).Hash.ToLower() + '  ' + $_.FullName.Substring($folder.Length + 1).Replace('\', '/') } | Sort-Object
+          if (Compare-Object $there ($list | Select-Object -Skip 1 | Sort-Object)) { throw 'files.txt is not true' }
+          $there
+          foreach ($f in 'cs2vr.exe', 'hook/x64/AfxHookSource2.dll') { "::notice::" + ($there | Where-Object { $_.EndsWith("  $f") }) }
+          "NAME=$(Split-Path -Leaf $folder)" >> $env:GITHUB_ENV
 
+      # GitHub zips the folder. What comes down is cs2vr-<version>.zip: the file for the release,
+      # as it is.
       - uses: actions/upload-artifact@v4
         with:
-          name: cs2vr-early-test
-          # The folder and not its zip: GitHub zips it, and one zip is enough to unpack.
-          path: out/cs2vr-*-early-test/
+          name: ${{ env.NAME }}
+          path: out/${{ env.NAME }}/
           retention-days: 30
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
@@ -189,3 +227,32 @@ jobs:
           name: symbols
           path: advancedfx/build/x64-release/AfxHookSource2/Release/AfxHookSource2.pdb
           retention-days: 30
+
+  # The very file that goes onto the release page, fetched as anybody would, and put in by the
+  # updater of a version before it.
+  release-file:
+    name: The finished zip
+    needs: [build]
+    runs-on: windows-2022
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - name: Put it in with the updater
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PYTHONIOENCODING: utf-8
+        run: |
+          $name = "cs2vr-$(Get-Content VERSION)"
+          $all = gh api "repos/$env:GITHUB_REPOSITORY/actions/runs/$env:GITHUB_RUN_ID/artifacts" | ConvertFrom-Json
+          $id = ($all.artifacts | Where-Object name -eq $name | Select-Object -Last 1).id
+          Invoke-WebRequest "https://api.github.com/repos/$env:GITHUB_REPOSITORY/actions/artifacts/$id/zip" -Headers @{ Authorization = "Bearer $env:GH_TOKEN" } -OutFile "$name.zip"
+          cmake -S tools/launcher -B build/launcher -A x64 -DCS2VR_VERSION=0.9.9 -DCS2VR_UPDATE_TEST=ON
+          cmake --build build/launcher --config Release
+          python tests/update/run.py --old build/launcher/Release/cs2vr.exe --zip "$name.zip"
+          if ($LASTEXITCODE) { throw 'the finished zip does not go in' }

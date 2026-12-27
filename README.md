@@ -1,10 +1,11 @@
-# CS2 in VR: early test version
+# CS2 in VR
 
 Play Counter-Strike 2 on a Valve Index through SteamVR, against bots or on a private server.
 
-**This version (0.9.2) has never been run in real CS2 or a headset by the people who made it.**
+**This version (1.0.0) has never been run in real CS2 or a headset by the people who made it.**
 It builds, and aiming, all 34 guns, holding them with one or two hands, the hand reload, the
 walkie-talkie, your body, the belt and the bomb pass against a stand-in for the game. Real CS2 is what your test is for.
+The updater was tried against a pretend GitHub.
 
 ## What it does to your PC
 
@@ -15,17 +16,42 @@ walkie-talkie, your body, the belt and the bomb pass against a stand-in for the 
   CS2 started from Steam as usual is not touched.
 - `cs2vr.exe` puts a file, `hook\x64\AfxHookSource2.dll`, into the running game. That is
   how the mod works, and it is also what some antivirus programs warn about. The programs
-  are not signed, so Windows SmartScreen may warn too. Compare the zip's SHA-256 with the
-  one you were given before you run anything, and do not turn your antivirus off.
+  are not signed, so Windows SmartScreen may warn too. GitHub shows a SHA-256 beside the zip on
+  the release page: compare it with your file's (`Get-FileHash` in PowerShell) before you run
+  anything, and do not turn your antivirus off.
+- At each start it asks GitHub whether there is a new version of the mod. See Updates below.
 
 ## Install and start
 
-1. Close CS2. Unzip the whole folder somewhere you can write to, like Documents.
+1. Close CS2. Download `cs2vr-1.0.0.zip` and unzip all of it into a folder of its own, somewhere you can write to, like Documents.
 2. Turn on the Index and start SteamVR. Wait until both controllers show as on.
 3. Run `cs2vr.exe`. Press 1 for bots, then pick a mode and a map.
 4. Put the headset on once the window says it is sending frames.
 
 `cs2vr.exe check` looks for problems without starting the game.
+
+## Updates
+
+`cs2vr.exe` updates itself. At each start it looks at the releases of
+[modforgeyt/cs2-vr](https://github.com/modforgeyt/cs2-vr/releases) on GitHub. If there is a newer
+version, it downloads that, puts it in place and goes on with it. Without internet, or if anything is
+not right, it says so in one line and starts the version you have.
+
+- **What it checks:** the download has to match the SHA-256 that GitHub gives for it, and it has to be
+  this mod, whole and newer. It never goes back to an older version, and never updates while CS2 runs.
+- **What stays:** your `settings` folder and every file you added. A file of the mod that you changed
+  yourself is replaced.
+- **If it is cut off,** by a power cut for example, the next start puts the old version back. Should
+  `cs2vr.exe` itself be missing then, run the one in `update\old` once.
+- **What it cannot check:** whoever can publish on that GitHub page can publish an update. The programs
+  are not signed, so nothing beyond GitHub proves who made them.
+- **What it sends:** the question, and nothing about you. GitHub sees your internet address, as any
+  website does.
+- **To turn it off:** `cs2vr.exe update off`, and `update on` to turn it on again. `cs2vr.exe update`
+  looks right now, and `cs2vr.exe --no-update` skips it once.
+
+Version 0.9.2 and older cannot do this. Unzip 1.0.0 into a new folder, and copy your old `settings`
+folder into it if you want to keep it.
 
 ## CS2's main menu, from the inside
 
@@ -93,7 +119,7 @@ it, wherever you hold it. Let go, and the microphone closes. No other button ope
 - The radio is for the left hand, the grenade under it for the right. A hand gets the one it is nearer to.
 - It starts on your team. **The left trigger, while you hold the radio,** switches to red and back. A
   new match or side starts on your team again.
-- **Red needs a private server with the VR add-on**, from server kit 1.4.0. Anywhere else the
+- **Red needs a private server with the VR add-on** of version 1.0.0. Anywhere else the
   radio says so and stays on your team. Who hears a team's voice there is the server's own rule.
 - The microphone also closes when you die, change side, open a menu, take the headset off or lose
   the controller. Then let go and grab the radio again.
@@ -178,7 +204,7 @@ fly out, and a line says how many are left.
 | | CS2's own bullet count |
 |---|---|
 | Bot matches | goes down with each round |
-| Private server with a VR add-on that counts rounds | goes down with each round. No kit has that add-on yet |
+| Private server with the VR add-on of version 1.0.0 | goes down with each round |
 | Any other private server | stays too high. The mod counts for you, stops the gun when it is really empty and lets you change the magazine, but CS2's screen shows the old number until the next reload |
 
 ### Knife
@@ -222,7 +248,7 @@ Friends on a normal screen plant the usual way, and pick a lying bomb up with E 
 A private server with the VR add-on is told where your two hands and your magazine are, twenty
 times a second, over the game's own connection. The mod asks first. Without an answer it sends
 nothing more than that question, three times on a map at most. The add-on comes with the private
-server kit, from version 1.2.0.
+server kit, or on its own for a rented server.
 
 ## Controllers
 
@@ -341,6 +367,8 @@ addresses, so look it over first.
 - SteamVR closed or crashed: start it again, then press `r` and Enter in the cs2vr window.
 - Game too slow: left trackpad, Graphics, Preset, Performance. That also makes the belt simpler.
   Some settings need a restart.
+- An update does not go in: the line says why. You can always download the zip by hand and unzip it
+  over this folder; `settings` stays.
 - To undo all settings: delete the `settings` folder beside `cs2vr.exe`.
 
 ## Remove it

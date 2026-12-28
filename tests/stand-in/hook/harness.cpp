@@ -663,7 +663,8 @@ static void Front(float more=0){const B::Gun*g=B::GunByIndex(facts.item);AtGun(f
 // Words stay up for a second, which a slow machine is over with before the hand has let go.
 static bool g_words;
 static void Rack(int id,int times){g_words=false;const B::Gun*g=Parts(id);const bool pump=B::IsPump(g);const float f=pump?.42f*g->length:g->cockForward,u=pump?.03f:g->cockUp,r=pump?0:g->cockRight;AtGun(f,u,r);Run(3);val[L "squeeze/force"]=1;Run(pump?8:3);
-  for(int n=0;n<times;n++){for(int i=1;i<=9;i++){AtGun(f-.01f*i,u,r);Run(1);}for(int i=8;i>=0;i--){AtGun(f-.01f*i,u,r);Run(1);if(n&&ByW(640))g_words=true;}Run(2);if(ByW(640))g_words=true;}
+  const int e=pump?3:9;/* a pump is quick, or it is a hand moving along the gun */
+  for(int n=0;n<times;n++){for(int i=1;i<=e;i++){AtGun(f-.09f/e*i,u,r);Run(1);}for(int i=e-1;i>=0;i--){AtGun(f-.09f/e*i,u,r);Run(1);if(n&&ByW(640))g_words=true;}Run(2);if(ByW(640))g_words=true;}
   val[L "squeeze/force"]=0;Run(3);}
 static int Told(const char*what){int n=0;for(size_t p=0;(p=g_log.find(what,p))!=std::string::npos;p++)n++;return n;}
 static void Load(int id,int clip,int reserve){static unsigned n=9000;Off();Gun(id,clip,reserve);facts.weaponId=++n;g_ownClip=clip;facts.shotsFired=0;Run(8);g_log.clear();}

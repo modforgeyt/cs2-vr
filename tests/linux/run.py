@@ -76,7 +76,7 @@ class World:
         self.tool("steam", self.pretend_steam())
         self.tool("proton", self.pretend_proton())
         if cachyos: self.tool("game-performance", '#!/bin/sh\necho yes > "$CS2VR_TEST_OUT/game-performance"\nexec "$@"\n')
-        shutil.copy("/bin/sleep", self.bin / "vrserver")
+        shutil.copy("/bin/bash", self.bin / "vrserver")      # a program that is called that, and waits
         if running: self.vr()
 
     def windows(self, there):
@@ -95,7 +95,7 @@ class World:
 import os, shlex, subprocess, sys, time
 out, url = {str(self.out)!r}, sys.argv[1]
 open(out + "/steam-asked", "a").write(url + "\\n")
-if url.endswith("/250820"): subprocess.Popen([{str(self.bin / "vrserver")!r}, "300"], start_new_session=True); sys.exit()
+if url.endswith("/250820"): subprocess.Popen([{str(self.bin / "vrserver")!r}, "-c", "sleep 300; true"], start_new_session=True); sys.exit()
 time.sleep(1)
 if os.path.isdir({str(self.game / "game/bin/win64")!r}): words = ["env", "reaper=1", {str(self.bin / "proton")!r}, "waitforexitandrun", {str(self.game / "game/bin/win64/cs2.exe")!r}, "-steam"]
 else: words = ["env", "reaper=1", "sh", "-c", 'umask > "$CS2VR_TEST_OUT/plain"', {str(self.game / "game/cs2.sh")!r}, "-steam"]
@@ -112,7 +112,7 @@ subprocess.Popen(["sh", "-c", line], env=env, stdin=subprocess.DEVNULL, start_ne
             return f'#!/bin/bash\n{note}export WINEPREFIX={shlex.quote(str(prefix))} WINEDEBUG=-all\ncd {shlex.quote(str(Path(args.stand_ins).resolve()))}\nexec {shlex.quote(args.wine)} steam.exe "$@"\n'
         return f'#!/bin/bash\n{note}[[ "$1" == *cs2vr.exe ]] || exit 0\nprintf "cs2vr 9.9.9 (stub)\\r\\nThe headset has a picture. Put it on.\\r\\n"\nfor ((i=0;i<300;i++)); do [[ -f "$CS2VR_TEST_OUT/end" ]] && break; sleep 0.1; done\nexit 0\n'
 
-    def vr(self): self.pids.append(subprocess.Popen([str(self.bin / "vrserver"), "300"], env=self.env))
+    def vr(self): self.pids.append(subprocess.Popen([str(self.bin / "vrserver"), "-c", "sleep 300; true"], env=self.env))
     def got(self, name):
         f = self.out / name
         return f.read_text() if f.exists() else ""
@@ -243,7 +243,7 @@ w.end_game(); t.close(); w.close()
 case("things that are wrong")
 w = World(windows=False); t = Window(w, "play", "de_dust2"); check(t.until("Press Enter when both"), "steps again", t.text); t.type(""); check(t.close() == 1 and "The Windows CS2 is not there yet" in t.text, "no Windows CS2", t.text); w.close()
 w = World(option=False); (w.mod / "settings/linux").mkdir(parents=True); (w.mod / "settings/linux/launch-option").write_text(f"{w.script}\n")
-w.tool("proton", "#!/bin/bash\nexec -a cs2.exe " + shlex.quote(str(w.bin / "cs2.exe")) + " 20\n"); shutil.copy("/bin/sleep", w.bin / "cs2.exe")
+w.tool("proton", "#!/bin/bash\nexec " + shlex.quote(str(w.bin / "cs2.exe")) + " -c 'sleep 20; true'\n"); shutil.copy("/bin/bash", w.bin / "cs2.exe")
 t = Window(w, "play", "de_dust2"); check(t.close() == 1 and "CS2 started without the mod" in t.text, "no launch option", t.text); check(not (w.mod / "settings/linux/wanted").exists(), "the request is taken back")
 w.close()
 w = World(steamvr=False, running=False); t = Window(w, "menu"); check(t.close() == 1 and "SteamVR is not installed" in t.text, "no SteamVR", t.text); w.close()

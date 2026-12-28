@@ -29,7 +29,8 @@ files — and nothing here may be used to redistribute them. The records of the 
 experiments, in `docs/experiments`, have screenshots of the running game. Counter-Strike 2 has to be installed
 from Steam by whoever runs this.
 
-The mod can show CS2's own weapon models on the belt and CS2's own character as the player's body. It opens them in the Counter-Strike 2
+The mod can show CS2's own weapon models on the belt, CS2's own character as the player's body and CS2's own icons
+in the display. It opens them in the Counter-Strike 2
 that is installed on the same PC, while the game runs, and only reads them: no copy of them is
 in this project, in a release, or left on the disk. How those files are laid out was learnt from
 [ValveResourceFormat](https://github.com/ValveResourceFormat/ValveResourceFormat) (MIT, commit

@@ -12,6 +12,7 @@
 #include "MirvVrControls.h"
 #include "MirvVrHud.h"
 #include "MirvVrGear.h"
+#include "MirvVrStage.h"
 
 namespace MirvVrText {
 
@@ -41,6 +42,16 @@ const int kNoteWidth = 448, kNoteHeight = 300;
 // Makes what takes long ahead of time, on a thread of its own.
 void Prepare();
 bool DrawNote(Picture & out);
+// The sign in front of the two sides to pick from.
+struct SignState {
+    enum Says { kHow, kAsked, kRefused };
+    AfxVrStage::Choice over = AfxVrStage::kNone;
+    bool ctOnTheLeft = false;            // as the two stand there
+    int count[2] = { 0, 0 };             // who is on T and on CT already
+    Says says = kHow;
+    bool operator==(const SignState & o) const { return over == o.over && ctOnTheLeft == o.ctOnTheLeft && count[0] == o.count[0] && count[1] == o.count[1] && says == o.says; }
+};
+bool DrawSign(const SignState & state, Picture & out);
 // One panel of the display in a match. Always from the same thread.
 bool DrawHud(int panel, const AfxVrHud::State & state, Picture & out);
 // How much of it is CS2's own, in words, for the log. From the same thread.

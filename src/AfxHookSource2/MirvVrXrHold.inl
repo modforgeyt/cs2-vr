@@ -37,7 +37,7 @@ void HoldTheGun() {
     const bool grabbed = g_FrontGrabbed, shot = g_HoldShot;
     g_FrontGrabbed = g_HoldShot = false;
     const Kind kind = KindInHand();
-    const bool playing = AfxVrMath::kVrModePlay == g_Mode.mode && !g_Mode.sheet && !g_VrMenuOpen && kNone != kind;
+    const bool playing = AfxVrMath::kVrModePlay == g_Mode.mode && !g_Mode.sheet && !g_Stage.On() && !g_VrMenuOpen && kNone != kind;
     if (!playing || !g_AimValid[1] || !g_HandValid[1]) {
         if (!playing) g_Hold.Stop();
         return;

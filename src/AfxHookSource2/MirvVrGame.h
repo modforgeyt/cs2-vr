@@ -2,6 +2,7 @@
 
 #include <string>
 #include "MirvVrScene.h"
+#include "MirvVrStage.h"
 #include "MirvVrHud.h"
 
 // What the game says about the player, read once a frame on the engine thread: enough to
@@ -9,8 +10,9 @@
 //
 // Only the local player's own entity is read. Of anyone else only what CS2 shows everybody along
 // the top of its own display: their name, their side, and whether they are alive. Never where
-// they are. The one other thing is a bomb lying at a terrorist's own feet. This must never become a thing that knows more than the
-// person wearing the headset can see.
+// they are. The two other things are a bomb lying at a terrorist's own feet, and the characters
+// CS2 puts on show for everybody while a side is picked or the teams come on. This must never
+// become a thing that knows more than the person wearing the headset can see.
 
 struct AfxVrGameFacts {
     bool valid = false;       // the rest means something
@@ -75,4 +77,11 @@ std::string AfxVr_MenuRoom();
 std::string AfxVr_ModelFolder();
 bool AfxVr_HaveMap(const std::string & map);
 void AfxVr_FindMarks(AfxVrScene::Marks & marks);
+
+// The characters CS2 has put on show in the map while a side is picked or the teams come on, and
+// which of them is the player's own. They are nobody's players: nothing in the match is where
+// they are.
+void AfxVr_FindStage(AfxVrStage::Seen & seen);
+// Whether CS2 says the teams are coming on. False when it does not say.
+bool AfxVr_TeamsComingOn(bool & known);
 float AfxVr_ReadNumber(const char * name, float lowest, float highest, float fallback);

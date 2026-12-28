@@ -200,7 +200,7 @@ void AimNow(float & yaw, float & pitch) {
 
 void EngineThread_PlaceGun(const XrPosef & head, float eyeFov) {
     const bool show = AfxVrMath::kVrModePlay == g_Mode.mode && g_PlayFrameBody && kAimHand == g_AimMethod
-        && g_GunPoseValid && (!g_Facts.valid || g_Facts.alive);
+        && g_GunPoseValid && !g_Stage.On() && (!g_Facts.valid || g_Facts.alive);
     if (!show) {
         AfxVr_SetGun(false, nullptr, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f);
         return;

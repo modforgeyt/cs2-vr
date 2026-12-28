@@ -172,6 +172,7 @@ float g_LastHeadYaw = 0.0f; // whatever the headset last reported, for Recenter
 float g_MoveOffset[3] = { 0.0f, 0.0f, 0.0f };
 
 struct { bool on = false; float at[3] = {}; float yaw = 0.0f; } g_Stand;   // see AfxVr_SetStand
+struct { bool known = false; float at[3] = {}, angles[3] = {}; } g_GameCamera;           // what the game asked for
 // The yaw the last frame was actually composed with, so a stick move goes where the
 // viewer is looking rather than where the map's X axis points.
 float g_LastViewYaw = 0.0f;
@@ -460,6 +461,8 @@ bool AfxVr_AfterViewSetup(void * pViewStruct, float & tx, float & ty, float & tz
     g_BaseOrigin[0] = tx; g_BaseOrigin[1] = ty; g_BaseOrigin[2] = tz;
     g_BaseAngles[0] = rx; g_BaseAngles[1] = ry; g_BaseAngles[2] = rz;
     g_BaseFov = fov;
+    g_GameCamera.known = AfxVrMath::CheckView(g_BaseOrigin, g_BaseAngles, g_BaseFov).ok;
+    for (int i = 0; i < 3; i++) { g_GameCamera.at[i] = g_BaseOrigin[i]; g_GameCamera.angles[i] = g_BaseAngles[i]; }
     // Only over a view that reads like one: this replaces the camera, not the check on it.
     if (g_Stand.on && AfxVrMath::CheckView(g_BaseOrigin, g_BaseAngles, g_BaseFov).ok) {
         for (int i = 0; i < 3; i++) g_BaseOrigin[i] = g_Stand.at[i];
@@ -806,6 +809,11 @@ void AfxVr_SetStand(bool on, const float at[3], float yaw) {
     if (!on) return;
     for (int i = 0; i < 3; i++) g_Stand.at[i] = at[i];
     g_Stand.yaw = yaw;
+}
+
+bool AfxVr_GetGameCamera(float at[3], float angles[3]) {
+    for (int i = 0; i < 3; i++) { at[i] = g_GameCamera.at[i]; angles[i] = g_GameCamera.angles[i]; }
+    return g_GameCamera.known;
 }
 
 AfxVrHidden g_AfxVrHidden;

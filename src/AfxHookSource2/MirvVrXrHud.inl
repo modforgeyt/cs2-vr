@@ -55,7 +55,7 @@ struct HudPainter {
 HudPainter & Painter() { static HudPainter * painter = new HudPainter; return *painter; }
 
 bool HudWanted() {
-    return g_Settings.vrHud && AfxVrMath::kVrModePlay == g_Mode.mode && !g_Mode.sheet && !g_ScoreboardUp && !g_VrMenuOpen && !LookingThroughScope() && g_Facts.valid;
+    return g_Settings.vrHud && AfxVrMath::kVrModePlay == g_Mode.mode && !g_Mode.sheet && !g_Stage.On() && !g_ScoreboardUp && !g_VrMenuOpen && !LookingThroughScope() && g_Facts.valid;
 }
 
 void EngineThread_BuildHud(const XrPosef & head, float dt) {

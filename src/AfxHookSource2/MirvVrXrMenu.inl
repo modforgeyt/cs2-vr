@@ -19,6 +19,10 @@ TextLayer g_FpsLayer = { kFpsSwapchain, kFpsWidth, kFpsHeight };
 TextLayer g_HintLayer = { kHintSwapchain, kHintWidth, kHintHeight };
 TextLayer g_PadLayer = { kPadSwapchain, AfxVrBomb::kPadWidth, AfxVrBomb::kPadHeight };
 TextLayer g_NoteLayer = { kNoteSwapchain, MirvVrText::kNoteWidth, MirvVrText::kNoteHeight };
+const float kSignWidthMetres = 0.62f;
+const float kDarkMetres = 3.2f, kDarkAway = 0.40f;
+TextLayer g_SignLayer = { kSignSwapchain, AfxVrStage::kSignWidth, AfxVrStage::kSignHeight };
+TextLayer g_DarkLayer = { kDarkSwapchain, kDarkTexels, kDarkTexels };
 
 bool g_VrMenuOpen = false;
 XrPosef g_VrMenuPose = {};
@@ -501,19 +505,31 @@ int BuildOwnQuads(ID3D11DeviceContext * pContext, const FrameRecord & frame, XrC
         if (frame.finger && FillCursorSwapchain(pContext)) out[count++] = DotQuad(frame.fingerPose, 0.010f);
     }
     if (frame.hint && ShowText(g_HintLayer, pContext)) out[count++] = TextQuad(g_HintLayer, frame.hintPose, 0.26f);
+    const auto point = [&](const CursorSnapshot & cursor, float size, float thick) {
+        // A line of light from the hand to where it points, and a dot at its end.
+        XrCompositionLayerQuad beam = DotQuad(cursor.pose, size);
+        if (BeamPose(cursor.from, cursor.pose.position, frame.renderedValid ? MiddleOf(frame.rendered).position : cursor.from, beam.pose, beam.size.height)) {
+            beam.size.width = thick;
+            out[count++] = beam;
+        }
+        out[count++] = DotQuad(cursor.pose, size);
+    };
+    if (frame.sign && ShowText(g_SignLayer, pContext)) {
+        out[count++] = TextQuad(g_SignLayer, frame.signPose, kSignWidthMetres);
+        if (frame.stageCursor.hit && FillCursorSwapchain(pContext)) point(frame.stageCursor, 0.035f, 0.007f);
+    }
     if (frame.menuOpen && ShowText(g_MenuLayer, pContext)) {
         out[count++] = TextQuad(g_MenuLayer, frame.menuPose, kVrMenuWidthMetres * frame.menuGrown);
-        if (frame.menuCursor.hit && FillCursorSwapchain(pContext)) {
-            // A line of light from the hand to where it points, and a dot at its end.
-            out[count] = DotQuad(frame.menuCursor.pose, 0.022f);
-            XrCompositionLayerQuad beam = out[count];
-            if (BeamPose(frame.menuCursor.from, frame.menuCursor.pose.position, frame.renderedValid ? MiddleOf(frame.rendered).position : frame.menuCursor.from, beam.pose, beam.size.height)) {
-                beam.size.width = 0.007f;
-                out[count++] = beam;
-                out[count] = DotQuad(frame.menuCursor.pose, 0.022f);
-            }
-            count++;
-        }
+        if (frame.menuCursor.hit && FillCursorSwapchain(pContext)) point(frame.menuCursor, 0.022f, 0.007f);
+    }
+    // Eyes closed, over everything: straight ahead of them, and wider than any headset sees.
+    if (frame.dark > 0.0f && frame.renderedValid && ShowText(g_DarkLayer, pContext)) {
+        XrPosef pose = MiddleOf(frame.rendered);
+        const XrQuaternionf q = pose.orientation;
+        float d[3];
+        AfxVrMath::QuatRotate(q.x, q.y, q.z, q.w, 0.0f, 0.0f, -kDarkAway, d[0], d[1], d[2]);
+        pose.position.x += d[0]; pose.position.y += d[1]; pose.position.z += d[2];
+        out[count++] = TextQuad(g_DarkLayer, pose, kDarkMetres);
     }
     return count;
 }

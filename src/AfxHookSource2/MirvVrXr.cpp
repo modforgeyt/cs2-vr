@@ -71,7 +71,7 @@ bool g_SessionRunning = false;
 // 0 and 1 are the eyes. 2 is the panel: the main pass's image, which still has the HUD and
 // the demo menu composited into it, carried as a flat quad in space rather than smeared
 // across both eyes at screen depth. See MirvVrXr_RenderThread_SubmitPanel.
-const int kSwapchainCount = 13;
+const int kSwapchainCount = 15;
 const int kPanelSwapchain = 2;
 // Eight pixels of solid white, for the pointer dot. Tiny and its own swapchain, because
 // pointing a quad at a corner of the sheet would draw whatever menu pixel happened to be
@@ -88,7 +88,10 @@ const int kHintWidth = 640, kHintHeight = 72;
 const int kPadSwapchain = 7;                 // the bomb's keypad
 const int kNoteSwapchain = 8;                // and the note with its code, stuck on the bomb
 const int kHudSwapchain = 9;                 // the four panels of MirvVrHud.h
-const int kMostOwnQuads = 8;
+const int kSignSwapchain = 13;               // the sign in front of the two sides, see MirvVrXrStage.inl
+const int kDarkSwapchain = 14;               // and the blink on the way there
+const int kDarkTexels = 16;
+const int kMostOwnQuads = 12;
 
 // Enough for the HUD groups the sheet is cut into, with room to add one.
 const int kMaxPanelQuads = 12;
@@ -191,6 +194,11 @@ struct FrameRecord {
 
     // The belt, what is in the left hand, and the words that go with them.
     MirvVrProps::Scene scene;
+    // CS2's scenes with characters in them: nothing of the match is shown over those.
+    bool staged = false, sign = false;
+    XrPosef signPose = {};
+    CursorSnapshot stageCursor;
+    float dark = 0.0f;
     bool hint = false;
     XrPosef hintPose = {};
     bool pad = false, finger = false, note = false;
@@ -903,6 +911,7 @@ bool g_HudFollows = false;
 
 // The bot match's own rules, run again once its map is up. See LauncherLogic.h, MatchConfig.
 bool g_MatchConfigWanted = false;
+AfxVrStage::Stage g_Stage;                     // standing in CS2's scenes; see MirvVrXrStage.inl
 AfxVrScene::Scene g_MenuRoom;                  // standing in CS2's menu; see MirvVrXrScene.inl
 bool g_SceneWanted = false, g_SceneUsed = false, g_FreeLookBeforeScene = false;
 std::string g_SceneMap;
@@ -1650,6 +1659,8 @@ bool EnsureSwapchains(ID3D11Texture2D * pTexture) {
         else if (kPadSwapchain == eye) { info.width = AfxVrBomb::kPadWidth; info.height = AfxVrBomb::kPadHeight; }
         else if (eye >= kHudSwapchain && eye < kHudSwapchain + AfxVrHud::kPanels) { info.width = AfxVrHud::PanelWidth(eye - kHudSwapchain); info.height = AfxVrHud::PanelHeight(eye - kHudSwapchain); }
         else if (kNoteSwapchain == eye) { info.width = MirvVrText::kNoteWidth; info.height = MirvVrText::kNoteHeight; }
+        else if (kSignSwapchain == eye) { info.width = AfxVrStage::kSignWidth; info.height = AfxVrStage::kSignHeight; }
+        else if (kDarkSwapchain == eye) { info.width = info.height = kDarkTexels; }
         info.faceCount = 1;
         info.arraySize = 1;
         info.mipCount = 1;
@@ -2784,6 +2795,7 @@ void StopPlaying() {
 #include "MirvVrXrMenu.inl"
 #include "MirvVrXrHud.inl"
 #include "MirvVrXrScene.inl"
+#include "MirvVrXrStage.inl"
 
 void ForgetOwnPictures() {
     g_MenuLayer.shown = 0;
@@ -2791,6 +2803,8 @@ void ForgetOwnPictures() {
     g_HintLayer.shown = 0;
     g_PadLayer.shown = 0;
     g_NoteLayer.shown = 0;
+    g_SignLayer.shown = 0;
+    g_DarkLayer.shown = 0;
     for (TextLayer & layer : g_HudLayer) layer.shown = 0;
 }
 
@@ -2904,6 +2918,12 @@ void ProcessInput(const AfxVrMath::ModeResult & mode) {
     // different layout rather than the same one with exceptions in it. While a sheet is up
     // neither applies: the pointer owns the mouse, and an absolute pointer fighting a
     // relative aim on one device is a fight the aim wins.
+    if (g_Stage.On()) {
+        ReleaseHeldKeys();
+        ReleaseGameButtons();
+        StageInput();
+        return;
+    }
     if (AfxVrMath::ModeTakesGameInput(mode)) {
         PlayingInput(dt);
         return;
@@ -3320,7 +3340,7 @@ void EngineThread_WaitAndLocate() {
 // A scope up, and a zoomed main pass to show for it.
 bool LookingThroughScope() {
     const float fov = AfxVr_BaseFovDegrees();
-    return AfxVrMath::kVrModePlay == g_Mode.mode && !g_Mode.sheet && g_Facts.valid && g_Facts.alive && g_Facts.scoped
+    return AfxVrMath::kVrModePlay == g_Mode.mode && !g_Mode.sheet && !g_Stage.On() && g_Facts.valid && g_Facts.alive && g_Facts.scoped
         && fov > 1.0f && fov < 60.0f && AfxVr_PassEntryFovDegrees() > 0.5f;
 }
 
@@ -3348,7 +3368,7 @@ void PublishFrameRecord(const XrView * rendered) {
     // for itself and g_FrameState here is a frame old.
     record.timingValid = g_LowLatency;
 
-    record.scoreboard = g_ScoreboardUp && AfxVrMath::kVrModePlay == g_Mode.mode && !g_Mode.sheet;
+    record.scoreboard = g_ScoreboardUp && AfxVrMath::kVrModePlay == g_Mode.mode && !g_Mode.sheet && !g_Stage.On();
     record.scorePose = g_ScorePose;
     record.scoreSize.width = 2.0f * g_MenuDistanceMetres * tanf(0.5f * g_MenuWidthDegrees * (float)(M_PI / 180.0));
     record.scoreSize.height = record.scoreSize.width * g_MenuAspect;
@@ -3368,6 +3388,11 @@ void PublishFrameRecord(const XrView * rendered) {
     { const float t = AfxVrSettings::ClampFloat((float)(NowSeconds() - g_VrMenuSince) / 0.18f, 0.0f, 1.0f, 1.0f); record.menuGrown = 0.35f + 0.65f * (1.0f - (1.0f - t) * (1.0f - t)); }
     record.menuCursor = g_VrMenuCursor;
     record.showFps = g_Settings.showFps;
+    record.staged = g_Stage.On();
+    record.sign = AfxVrStage::Stage::kPicking == g_Stage.state && !g_VrMenuOpen;
+    record.signPose = g_SignPose;
+    record.stageCursor = g_VrMenuOpen ? CursorSnapshot() : g_StageCursor;
+    record.dark = g_Stage.dark;
     if (!record.scoped && !g_VrMenuOpen) {
         record.scene = g_Scene;
         record.hint = !g_HintText.empty();
@@ -4292,34 +4317,6 @@ void MirvVrXr_EngineThread_Frame() {
                 g_RoomRefValid = false;
             }
 
-            // The alignment itself, at the first frame that has a camera worth aligning to.
-            //
-            // Two conditions, and both are needed. The view has to read like a camera - the
-            // same plausibility check that gates every write into the game's memory, so a
-            // loading screen's leftovers cannot be mistaken for a player. And the origin has
-            // to be somewhere: a map loads with the camera at the world origin, which is
-            // inside a wall on every competitive map and is never where anybody spawns.
-            if (g_AlignToPlayerPending && AfxVrMath::kVrModePlay == next.mode
-                && 0 != AfxVr_PlausibleViewCount()) {
-                float origin[3];
-                AfxVr_GetBaseOrigin(origin);
-                bool somewhere = (origin[0] * origin[0] + origin[1] * origin[1]
-                                + origin[2] * origin[2]) > 1.0f;
-                if (somewhere) {
-                    g_AlignToPlayerPending = false;
-
-                    float base[3];
-                    AfxVr_GetBaseAngles(base);
-                    float turn = AfxVrMath::NormalizeDegrees(base[1] - BodyForwardWorldDegrees());
-                    if (0.0f != turn) AfxVr_AddYaw(turn);
-
-                    // And stand in the body rather than beside it.
-                    g_RoomRefValid = false;
-
-                    advancedfx::Message("AFXVR: standing in your player, facing the way they face.\n");
-                }
-            }
-
             if (AfxVrMath::kVrModePlay == next.mode) {
 
                 if (!g_FreeLookWasOn) {
@@ -4347,6 +4344,36 @@ void MirvVrXr_EngineThread_Frame() {
             if (next.sheet && (!g_Mode.sheet || next.mode != g_Mode.mode)) g_MenuPlaced = false;
         }
 
+        EngineThread_Stage(next, level);
+
+        // The alignment itself, at the first frame that has a camera worth aligning to.
+        //
+        // Two conditions, and both are needed. The view has to read like a camera - the
+        // same plausibility check that gates every write into the game's memory, so a
+        // loading screen's leftovers cannot be mistaken for a player. And the origin has
+        // to be somewhere: a map loads with the camera at the world origin, which is
+        // inside a wall on every competitive map and is never where anybody spawns.
+        if (g_AlignToPlayerPending && AfxVrMath::kVrModePlay == next.mode
+            && 0 != AfxVr_PlausibleViewCount() && (int)(AfxVr_PlausibleViewCount() - g_AlignNotBefore) >= 0 && !g_Stage.On()) {
+            float origin[3];
+            AfxVr_GetBaseOrigin(origin);
+            bool somewhere = (origin[0] * origin[0] + origin[1] * origin[1]
+                            + origin[2] * origin[2]) > 1.0f;
+            if (somewhere) {
+                g_AlignToPlayerPending = false;
+
+                float base[3];
+                AfxVr_GetBaseAngles(base);
+                float turn = AfxVrMath::NormalizeDegrees(base[1] - BodyForwardWorldDegrees());
+                if (0.0f != turn) AfxVr_AddYaw(turn);
+
+                // And stand in the body rather than beside it.
+                g_RoomRefValid = false;
+
+                advancedfx::Message("AFXVR: standing in your player, facing the way they face.\n");
+            }
+        }
+
         g_ModeInputs = in;
         g_Mode = next;
         g_PlayingDemo = in.demoPlaying;
@@ -4359,12 +4386,15 @@ void MirvVrXr_EngineThread_Frame() {
     g_CpuSince = StageStart();
     EngineThread_PlaceMenu();
     // One hand, one menu: while ours is under the ray, the screen behind it is not clicked.
-    const bool ownMenu = EngineThread_PointAtVrMenu() || g_VrMenuOpen;
+    const bool vrMenu = EngineThread_PointAtVrMenu() || g_VrMenuOpen;
+    EngineThread_PointAtStage(vrMenu);
+    const bool ownMenu = vrMenu || g_Stage.On();
     EngineThread_Measure();
     EngineThread_NotePulls(!ownMenu && g_Mode.sheet && g_Mode.pointer);
     if (!ownMenu) EngineThread_PointAtMenu();
     else PublishCursor(CursorSnapshot());
     EngineThread_DrawText();
+    EngineThread_DrawStage();
 
     XrView views[2];
     bool haveViews;
@@ -4866,7 +4896,7 @@ bool BuildCrosshairQuad(ID3D11DeviceContext * pContext, XrCompositionLayerQuad &
     if (!ticket || !frame.valid || !frame.renderedValid || frame.serial != ticket) return false;
     if (AfxVrMath::kVrModePlay != frame.mode.mode || frame.mode.pointer) return false;
     // A scope has its own, and with our menu up nothing is being aimed at.
-    if (frame.scoped || frame.scoreboard || frame.menuOpen) return false;
+    if (frame.scoped || frame.scoreboard || frame.menuOpen || frame.staged) return false;
     if (XR_NULL_HANDLE == g_Swapchain[kCursorSwapchain]) return false;
     if (!g_PanelFollowValid) return false;
     if (!EnsureCursorTexture(g_pDevice, g_SwapchainFormat)) return false;
@@ -5036,7 +5066,7 @@ static void KeepTimings() {
 }
 
 static bool BuildSheetQuad(XrCompositionLayerQuad & quad, const FrameRecord & frame) {
-    if (!frame.valid || !frame.mode.sheet || !frame.sheetPlaced) return false;
+    if (!frame.valid || !frame.mode.sheet || !frame.sheetPlaced || frame.staged) return false;
     if (XR_NULL_HANDLE == g_Swapchain[kPanelSwapchain] || !g_SwapchainWidth || !g_SwapchainHeight) return false;
 
     // The whole window, with exactly the pose and size the engine hit-tested. Cutting it
@@ -5233,7 +5263,7 @@ static bool VisiblePart(UINT width, UINT height, RECT & out) {
 // what CS2 has in its window, which is its display on black. With a menu up the window stays as it
 // is, or nobody at the desk could press anything in it.
 static void ShowOnMonitor(ID3D11DeviceContext * pContext, const FrameRecord & frame) {
-    if (!g_Settings.mirror || !g_pSwapChain || !frame.mode.worldInEyes || frame.mode.sheet || frame.scoped) return;
+    if (!g_Settings.mirror || !g_pSwapChain || !frame.mode.worldInEyes || (frame.mode.sheet && !frame.staged) || frame.scoped) return;
     if (0 == g_KeptForMonitor || GetTickCount64() - g_KeptForMonitor > 500) return;
     ID3D11Texture2D * pWindow = nullptr;
     if (FAILED(g_pSwapChain->GetBuffer(0, __uuidof(ID3D11Texture2D), (void**)&pWindow)) || !pWindow) return;
@@ -5652,7 +5682,7 @@ void MirvVrXr_RenderThread_SubmitEye(int eyeIndex, ID3D11DeviceContext * pContex
             && XR_NULL_HANDLE != g_Swapchain[kPanelSwapchain]
             && g_SwapchainWidth > 0 && g_SwapchainHeight > 0;
         bool havePanel = havePanelImage && !g_SubmittedFrame.mode.sheet
-            && !g_SubmittedFrame.scoped && !g_SubmittedFrame.scoreboard
+            && !g_SubmittedFrame.scoped && !g_SubmittedFrame.scoreboard && !g_SubmittedFrame.staged
             && g_PanelEnabled && g_PanelShown && g_PanelPlaced;
         bool haveSheet = havePanelImage && g_SubmittedFrame.mode.worldInEyes
             && BuildSheetQuad(quads[quadCount], g_SubmittedFrame);

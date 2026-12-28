@@ -88,6 +88,7 @@ struct Settings {
     // --- CS2's main menu ---
     bool menuRoom = true;       // stand in the room behind it; off: the menu on its screen alone
     std::string menuSpot;       // where in it, once the player has moved
+    bool teamScenes = true;     // and in its scenes with characters: picking a side, the teams coming on
 
     // --- the private server last joined, never its password ---
     std::string server;
@@ -177,8 +178,8 @@ inline std::string Serialize(const Settings & s) {
         s.belt ? 1 : 0, s.handReload ? 1 : 0, s.boltEveryShot ? 1 : 0, s.beltDown, s.hints ? 1 : 0, s.vrTag ? 1 : 0,
         s.grenadeByHand ? 1 : 0, s.knifeSwing, s.bombByHand ? 1 : 0, s.showHands ? 1 : 0, s.menuRoom ? 1 : 0, s.gear, s.gameModels ? 1 : 0, s.body ? 1 : 0, s.ownArms ? 1 : 0, s.bodyBehind ? 1 : 0, s.radio ? 1 : 0, s.sway, s.rackWaste ? 1 : 0, s.autoUpdate ? 1 : 0);
     out += text;
-    snprintf(text, sizeof(text), "mirror=%d\nvrGun=%d\nautoReload=%d\nbots=%d\neyes=%d\nreach=%d\nseated=%d\nvrHud=%d\nhudSize=%d\nmeasureAsked=%d\n",
-        s.mirror ? 1 : 0, s.vrGun ? 1 : 0, s.autoReload ? 1 : 0, s.bots ? 1 : 0, s.eyes, s.reach, s.seated ? 1 : 0, s.vrHud ? 1 : 0, s.hudSize, s.measureAsked ? 1 : 0);
+    snprintf(text, sizeof(text), "mirror=%d\nvrGun=%d\nautoReload=%d\nbots=%d\neyes=%d\nreach=%d\nseated=%d\nvrHud=%d\nhudSize=%d\nmeasureAsked=%d\nteamScenes=%d\n",
+        s.mirror ? 1 : 0, s.vrGun ? 1 : 0, s.autoReload ? 1 : 0, s.bots ? 1 : 0, s.eyes, s.reach, s.seated ? 1 : 0, s.vrHud ? 1 : 0, s.hudSize, s.measureAsked ? 1 : 0, s.teamScenes ? 1 : 0);
     out += text;
     if (!s.menuSpot.empty()) out += "menuSpot=" + s.menuSpot + "\n";
     if (!s.server.empty()) out += "server=" + s.server + "\n";
@@ -252,6 +253,7 @@ inline Settings Parse(const std::string & text) {
         else if ("ownArms" == key) s.ownArms = 0 != n;
         else if ("bodyBehind" == key) s.bodyBehind = 0 != n;
         else if ("menuRoom" == key) s.menuRoom = 0 != n;
+        else if ("teamScenes" == key) s.teamScenes = 0 != n;
         else if ("menuSpot" == key) s.menuSpot = value.substr(0, 120);
         else if ("server" == key) s.server = value.substr(0, 260);
     }
@@ -407,7 +409,7 @@ enum Item {
     kItemGrenades, kItemKnife, kItemBomb, kItemShowHands, kItemMenuRoom,
     kItemGear, kItemGameModels,
     kItemBody, kItemOwnArms, kItemBodyBehind, kItemRadio, kItemSway, kItemWaste,
-    kItemMirror, kItemVrGun, kItemAutoReload, kItemBots, kItemMeasure, kItemSeated, kItemHud, kItemHudSize, kItemClose, kItemCount
+    kItemMirror, kItemVrGun, kItemAutoReload, kItemBots, kItemMeasure, kItemSeated, kItemTeamScenes, kItemHud, kItemHudSize, kItemClose, kItemCount
 };
 
 enum Page { kPageGraphics, kPageGun, kPageBelt, kPageBody, kPagePlay, kPageButtons, kPageCount };
@@ -471,6 +473,7 @@ inline const std::vector<MenuRow> & MenuRows() {
         { kItemVrTag,       kPagePlay, "VR by my name",         true },
         { kItemShowHands,   kPagePlay, "Show my hands to others", true },
         { kItemMenuRoom,    kPagePlay, "Main menu",             true },
+        { kItemTeamScenes,  kPagePlay, "Picking a side, side switch", true },
         { kItemRecenter,    kPagePlay, "Recenter",              false },
         { kItemCs2Settings, kPagePlay, "CS2's own menu",        false },
         { kItemJoin,        kPagePlay, "Join my server",        false },
@@ -568,6 +571,7 @@ inline void Adjust(Settings & s, int item, int direction, const std::vector<int>
     case kItemRadio:      s.radio = !s.radio; break;
     case kItemVrTag:      s.vrTag = !s.vrTag; break;
     case kItemMenuRoom:   s.menuRoom = !s.menuRoom; break;
+    case kItemTeamScenes: s.teamScenes = !s.teamScenes; break;
     default: break;
     }
     Clamp(s);
@@ -630,6 +634,7 @@ inline std::string ValueText(const Settings & s, int item, int currentRate) {
     case kItemRadio:      return s.radio ? "On my chest" : "Off";
     case kItemVrTag:      return s.vrTag ? "On" : "Off";
     case kItemMenuRoom:   return s.menuRoom ? "Stand in it" : "Screen";
+    case kItemTeamScenes: return s.teamScenes ? "Stand in it" : "Screen";
     default: return std::string();
     }
 }

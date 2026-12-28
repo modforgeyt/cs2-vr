@@ -154,6 +154,17 @@ endif()
 
 add_test(NAME scene COMMAND test-scene)
 
+# Standing in CS2's scenes with characters.
+add_executable(test-stage test-stage.cpp)
+
+if(MSVC)
+    target_compile_options(test-stage PRIVATE /W4)
+else()
+    target_compile_options(test-stage PRIVATE -Wall -Wextra)
+endif()
+
+add_test(NAME stage COMMAND test-stage)
+
 # Reading CS2's own models, with files made here. The libraries come with their own warnings.
 add_library(unpack STATIC ../src/third-party/zstddeclib.c ../src/third-party/indexcodec.cpp ../src/third-party/vertexcodec.cpp)
 add_executable(test-models test-models.cpp ../src/AfxHookSource2/MirvVrModels.cpp)

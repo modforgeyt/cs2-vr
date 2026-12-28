@@ -633,7 +633,7 @@ void EngineThread_BuildBody(const XrPosef & head, float dt) {
     }
     g_HintText.clear();
     const double now = NowSeconds();
-    const bool playing = AfxVrMath::kVrModePlay == g_Mode.mode && !g_Mode.sheet && g_Facts.valid && g_Facts.alive;
+    const bool playing = AfxVrMath::kVrModePlay == g_Mode.mode && !g_Mode.sheet && !g_Stage.On() && g_Facts.valid && g_Facts.alive;
     if (!playing) { g_Body.valid = false; for (Falling & f : g_Falling) f.on = false; StopFigure(); return; }
 
     float pitch, yaw, roll;

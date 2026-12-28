@@ -16,6 +16,7 @@
 #include <stddef.h>
 #include <string.h>
 #include <string>
+#include <unordered_map>
 
 // Defined in SchemaSystem.cpp.
 bool getOffset(ptrdiff_t * offset, std::string moduleName, std::string className, std::string fieldName);
@@ -35,6 +36,8 @@ struct Offsets {
     ptrdiff_t bombSite = 0, owner = 0, clan = 0;
     ptrdiff_t node = 0, nodeAngles = 0;
     ptrdiff_t flags = 0, arms = 0, model = 0;
+    ptrdiff_t steam = 0, whose = 0, ordinal = 0, rules = 0, comingOn = 0;
+    bool haveWhose = false, haveOrdinal = false, haveComingOn = false;
     bool haveFlags = false, haveArms = false, haveModel = false;
     bool haveNode = false;
     bool haveBombSite = false, haveOwner = false, haveClan = false;
@@ -340,6 +343,12 @@ void AfxVr_ReadGameOffsets() {
         && getOffset(&index, "client.dll", "C_EconItemView", "m_iItemDefinitionIndex");
     g_Offsets.item = manager + item + index;
 
+    g_Offsets.haveWhose = getOffset(&g_Offsets.steam, "client.dll", "CBasePlayerController", "m_steamID")
+        && getOffset(&g_Offsets.whose, "client.dll", "C_CSGO_TeamPreviewCharacterPosition", "m_xuid");
+    g_Offsets.haveOrdinal = getOffset(&g_Offsets.ordinal, "client.dll", "C_CSGO_TeamPreviewCharacterPosition", "m_nOrdinal");
+    g_Offsets.haveComingOn = getOffset(&g_Offsets.rules, "client.dll", "C_CSGameRulesProxy", "m_pGameRules")
+        && getOffset(&g_Offsets.comingOn, "client.dll", "C_CSGameRules", "m_bTeamIntroPeriod");
+
     g_Offsets.haveCarried = getOffset(&g_Offsets.services, "client.dll", "C_BasePlayerPawn", "m_pWeaponServices")
         && getOffset(&g_Offsets.carried, "client.dll", "CPlayer_WeaponServices", "m_hMyWeapons");
 }
@@ -566,6 +575,130 @@ void AfxVr_FindMarks(AfxVrScene::Marks & marks) {
             marks.cameraYaw = angles[1];
         }
     }
+}
+
+namespace {
+
+// What one of the game's things is, by its class. Its class is the same for as long as the game
+// runs, so each is looked up once.
+AfxVrStage::Kind KindOfEntity(CEntityInstance * entity) {
+    static std::unordered_map<const void *, AfxVrStage::Kind> known;
+    const void * functions = nullptr;
+    if (!ReadSafely(entity, &functions, sizeof(functions)) || !functions) return AfxVrStage::kOther;
+    const auto at = known.find(functions);
+    if (at != known.end()) return at->second;
+    char name[96];
+    AfxVrStage::Kind kind = AfxVrStage::kOther;
+    if (AfxVrStage::ClassName(ReadSafely, functions, name)) kind = AfxVrStage::KindOf(name);
+    if (AfxVrStage::kOther == kind) kind = AfxVrStage::KindOf(entity->GetClientClassName());
+    known[functions] = kind;
+    return kind;
+}
+
+// Which side a character is on, by the name of its model: 2 T, 3 CT, 0 neither.
+int SideOfModel(CEntityInstance * character) {
+    const unsigned char * node = nullptr;
+    const char * text = nullptr;
+    if (!g_Offsets.haveModel || !ReadSafely((const unsigned char *)character + g_Offsets.node, &node, sizeof(node)) || !node
+        || !ReadSafely(node + g_Offsets.model, &text, sizeof(text)) || !text) return 0;
+    char name[160] = "";
+    for (int i = 0; i + 1 < (int)sizeof(name); i++) { if (!ReadSafely(text + i, &name[i], 1)) return 0; if (!name[i]) break; }
+    if (strstr(name, "/ctm_")) return 3;
+    return strstr(name, "/tm_") ? 2 : 0;
+}
+
+// Where the animation has the eyes of a character on show. CS2 hangs things on its characters by
+// names, and these are the ones on the head; which of them a model has is up to the model.
+bool EyesOnShow(CEntityInstance * character, const float at[3], float out[3]) {
+    if (!AFXADDR_GET(cs2_client_LookupAttachment) || !AFXADDR_GET(cs2_client_GetAttachment)) return false;
+    static const char * const names[] = { "eyes", "facemask", "eyeholster", "axis_of_intent" };
+    for (const char * name : names) {
+        const uint8_t index = character->LookupAttachment(name);
+        SOURCESDK::Vector place;
+        SOURCESDK::Quaternion turn;
+        if (0 == index || !character->GetAttachment(index, place, turn)) continue;
+        const float eyes[3] = { place.x, place.y, place.z };
+        if (!AfxVrStage::SaneEyes(at, eyes)) continue;
+        for (int k = 0; k < 3; k++) out[k] = eyes[k];
+        return true;
+    }
+    return false;
+}
+
+float YawOf(CEntityInstance * entity) {
+    const unsigned char * node = nullptr;
+    float angles[3] = {};
+    if (!g_Offsets.haveNode || !ReadSafely((const unsigned char *)entity + g_Offsets.node, &node, sizeof(node)) || !node
+        || !ReadSafely(node + g_Offsets.nodeAngles, angles, sizeof(angles)) || !(angles[1] >= -720.0f && angles[1] <= 720.0f)) return 0.0f;
+    return angles[1];
+}
+
+} // namespace
+
+void AfxVr_FindStage(AfxVrStage::Seen & seen) {
+    using namespace AfxVrStage;
+    seen = Seen();
+    seen.intro = AfxVr_TeamsComingOn(seen.rulesKnown);
+
+    // Whoever is at this PC, by the number Steam knows them by.
+    unsigned long long me = 0;
+    CEntityInstance * player = g_ClientDll_GetSplitScreenPlayer ? g_ClientDll_GetSplitScreenPlayer(0) : nullptr;
+    if (!player || !g_Offsets.haveWhose || !player->IsPlayerController()
+        || !ReadSafely((const unsigned char *)player + g_Offsets.steam, &me, sizeof(me))) me = 0;
+
+    for (int i = 1; i < 0x7fff && g_pEntityList && *g_pEntityList && g_GetEntityFromIndex; i++) {
+        CEntityInstance * entity = (CEntityInstance*)g_GetEntityFromIndex(*g_pEntityList, i);
+        const Kind kind = entity ? KindOfEntity(entity) : kOther;
+        if (kOther == kind || kRules == kind) continue;
+        float at[3];
+        entity->GetOrigin(at[0], at[1], at[2]);
+        if (!Sane(at)) continue;
+        if (kCharacter == kind) {
+            if (seen.characters.size() >= 32) continue;
+            Character c;
+            for (int k = 0; k < 3; k++) c.at[k] = at[k];
+            c.yaw = YawOf(entity);
+            c.team = SideOfModel(entity);
+            c.eyesKnown = EyesOnShow(entity, at, c.eyes);
+            seen.characters.push_back(c);
+        } else {
+            if (seen.marks.size() >= 256) continue;
+            Mark m;
+            m.kind = kind;
+            for (int k = 0; k < 3; k++) m.at[k] = at[k];
+            m.yaw = YawOf(entity);
+            if (g_Offsets.haveOrdinal && !ReadSafely((const unsigned char *)entity + g_Offsets.ordinal, &m.ordinal, sizeof(m.ordinal))) m.ordinal = 0;
+            unsigned long long whose = 0;
+            m.mine = 0 != me && ReadSafely((const unsigned char *)entity + g_Offsets.whose, &whose, sizeof(whose)) && whose == me;
+            seen.marks.push_back(m);
+        }
+    }
+}
+
+bool AfxVr_TeamsComingOn(bool & known) {
+    static SOURCESDK::CS2::CBaseHandle proxy;
+    static ULONGLONG nextLook = 0;
+    known = false;
+    if (!g_Offsets.haveComingOn) return false;
+    CEntityInstance * entity = EntityOf(proxy);
+    if (!entity || AfxVrStage::kRules != KindOfEntity(entity)) {
+        const ULONGLONG now = GetTickCount64();
+        if (now < nextLook) return false;
+        nextLook = now + 1000;
+        entity = nullptr;
+        for (int i = 1; i < 0x7fff && !entity && g_pEntityList && *g_pEntityList && g_GetEntityFromIndex; i++) {
+            CEntityInstance * e = (CEntityInstance*)g_GetEntityFromIndex(*g_pEntityList, i);
+            if (e && AfxVrStage::kRules == KindOfEntity(e)) entity = e;
+        }
+        if (!entity) return false;
+        proxy = entity->GetHandle();
+    }
+    const unsigned char * rules = nullptr;
+    unsigned char on = 0;
+    if (!ReadSafely((const unsigned char *)entity + g_Offsets.rules, &rules, sizeof(rules)) || !rules
+        || !ReadSafely(rules + g_Offsets.comingOn, &on, 1) || on > 1) return false;
+    known = true;
+    return 1 == on;
 }
 
 float AfxVr_ReadNumber(const char * name, float lowest, float highest, float fallback) {

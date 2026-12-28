@@ -169,6 +169,9 @@ void AfxVr_GetBaseOrigin(float out[3]);
 void AfxVr_GetMove(float out[3]);          // what the sticks have added
 // Stand here, whatever the game's own camera does: for a map with nobody in it.
 void AfxVr_SetStand(bool on, const float at[3], float yaw);
+// Where the game itself has its camera, also while the viewer stands somewhere else. False
+// while it has none that makes sense.
+bool AfxVr_GetGameCamera(float at[3], float angles[3]);
 void AfxVr_GetEyeOffset(float out[3]);
 
 // Whether the weapon model is projected with the same frustum as the world.

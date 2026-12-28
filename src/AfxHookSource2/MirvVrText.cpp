@@ -416,6 +416,36 @@ void Prepare() { static bool once = false; if (!once) { once = true; std::thread
 
 #include "MirvVrTextHud.inl"
 
+bool DrawSign(const SignState & s, Picture & out) {
+    using namespace AfxVrStage;
+    Canvas c(kSignWidth, kSignHeight);
+    if (!c.bits) return false;
+    const wchar_t * const face = L"Bahnschrift";
+    // CS2's own two colors, and the same two a good deal darker.
+    const COLORREF light[2] = { RGB(234, 209, 138), RGB(181, 212, 238) }, back[2] = { RGB(74, 62, 32), RGB(38, 58, 82) }, over[2] = { RGB(150, 118, 44), RGB(66, 112, 160) };
+    c.Fill(0, 0, kSignWidth, kSignHeight, kSheet);
+    const char * const says[] = { "Point at one of them and pull the trigger", "One moment...", "Still here? That side may be full" };
+    c.Text("PICK YOUR SIDE", 40, 16, 420, 76, 44, DT_LEFT, kPlain, true, face);
+    c.Text(says[s.says], 440, 18, kSignWidth - 480, 76, 28, DT_RIGHT, SignState::kRefused == s.says ? kAccent : kQuiet, false, face);
+    for (int i = 0; i < 4; i++) {
+        const Box b = SignBox(i, s.ctOnTheLeft);
+        const bool hot = b.is == s.over;
+        if (i > 1) {
+            c.Fill(b.x, b.y, b.w, b.h, hot ? kOver : kButton);
+            c.Text(kAuto == b.is ? "Let CS2 pick" : "Just watch", b.x, b.y, b.w, b.h, 34, DT_CENTER, hot ? kText : kPlain, false, face);
+            continue;
+        }
+        const int side = kCt == b.is;
+        c.Fill(b.x, b.y, b.w, b.h, hot ? over[side] : back[side]);
+        c.Fill(b.x, b.y + b.h - 6, b.w, 6, light[side]);
+        c.Text(side ? "COUNTER-TERRORISTS" : "TERRORISTS", b.x, b.y + 12, b.w, 60, 35, DT_CENTER, hot ? kText : light[side], true, face);
+        const int n = s.count[side];
+        c.Text(0 == n ? std::string("nobody yet") : 1 == n ? std::string("1 player") : std::to_string(n) + " players", b.x, b.y + 72, b.w, 40, 28, DT_CENTER, hot ? kText : kPlain, false, face);
+    }
+    c.Take(out, 235);
+    return true;
+}
+
 bool DrawLine(const std::string & text, int width, int height, Picture & out) {
     Canvas c(width, height);
     if (!c.bits) return false;

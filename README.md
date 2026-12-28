@@ -3,8 +3,8 @@
 Play Counter-Strike 2 in PC VR, against bots or on a private server. For Windows 10 and 11, and for
 Linux that runs Steam and SteamVR.
 
-**Version 1.1.0 has run in a real CS2 on a Quest 3. This one, 1.2.0, has not yet.** It is what came out of
-that first run. It builds and passes its tests against a stand-in for the game; how it feels in a headset
+**Version 1.1.0 has run in a real CS2 on a Quest 3. This one, 1.3.0, has not yet.** It has what came out of
+that first run, and more. It builds and passes its tests against a stand-in for the game; how it feels in a headset
 is what your test is for. See What has been tried, below. On Linux read `LINUX.md` first: starting is a
 little different there.
 
@@ -31,8 +31,8 @@ SteamVR has to run before the mod does, or the game goes to Meta's.
 
 | | Tried | Not tried |
 |---|---|---|
-| Real CS2 | version 1.1.0, once | everything that is new in 1.2.0 |
-| Headsets | version 1.1.0 on a Quest 3; 1.2.0 on a pretend one, with Index, Quest, Vive and Windows MR controllers | an Index, a Quest 2 and all others |
+| Real CS2 | version 1.1.0, once | everything that is new since |
+| Headsets | version 1.1.0 on a Quest 3; 1.3.0 on a pretend one, with Index, Quest, Vive and Windows MR controllers | an Index, a Quest 2 and all others |
 | Windows | the starter, the updater and the unit tests, on GitHub's Windows Server 2022 and 2025, close relatives of Windows 10 and 11 | Windows 10 and 11 themselves |
 | Linux | the starter in Ubuntu 24.04's own Wine, with a pretend Steam and a pretend CS2; window sizes under KDE's, GNOME's and Sway's window managers | Proton, SteamVR on Linux, any real Linux PC |
 
@@ -57,7 +57,7 @@ SteamVR has to run before the mod does, or the game goes to Meta's.
 
 This is for Windows. For Linux see `LINUX.md`.
 
-1. Close CS2. Download `cs2vr-1.2.0.zip` and unzip all of it into a folder of its own, somewhere you can write to, like Documents.
+1. Close CS2. Download `cs2vr-1.3.0.zip` and unzip all of it into a folder of its own, somewhere you can write to, like Documents.
 2. Turn on the headset and start SteamVR. Wait until both controllers show as on.
 3. Run `cs2vr.exe`. Its window opens: pick a mode and a map, switch bots on or off, and press Start.
 4. Put the headset on once the window says that it has a picture.
@@ -97,6 +97,21 @@ not right, it says so in one line and starts the version you have.
 
 Version 0.9.2 and older cannot do this. Unzip 1.0.0 into a new folder, and copy your old `settings`
 folder into it if you want to keep it.
+
+## Picking your side
+
+CS2 shows a terrorist and a counter-terrorist while you pick. In the headset you stand right in front of
+them, life-size: they are CS2's own characters, in its own map. **Point at one and pull the trigger.** The
+sign in front of you says the same, and has "Let CS2 pick" and "Just watch".
+
+When a match starts and when the teams switch sides, CS2 shows your whole team. There you see it through
+the eyes of your own character. The view does not move by itself, because that makes people sick: a short
+blink takes you there and back, and you look around with your head.
+
+- **If CS2 has no such scene,** as on some community maps, you get its normal window on a screen.
+- **If it is not clear which character is yours,** you stand still where CS2's camera is.
+- **Turn it off:** VR menu, Play page, Picking a side, side switch: Screen.
+- Players on a normal screen see it as always.
 
 ## CS2's main menu, from the inside
 
@@ -321,9 +336,12 @@ Only you see it, in the headset:
 | | |
 |---|---|
 | Top left | the minimap, CS2's own |
-| Top right | who is still alive: a dot for each player, T and CT. It never says where anybody is |
-| Bottom left | your main gun and, smaller, your pistol |
-| Bottom right | your health |
+| Top right | who is still alive, T and CT. It never says where anybody is |
+| Bottom left | your main gun and, smaller, your pistol, then your grenades and the bomb |
+| Bottom right | your health, armor and money |
+
+It has CS2's look: its icons, opened in your installed CS2 while it runs, and the HUD color you chose there. An
+icon that cannot be read is drawn by the mod instead. The letters are Windows' own, because CS2's are sealed.
 
 VR menu, Play page: Display in a match changes between this one and CS2's own, and the two rows under it make it
 bigger and move its corners apart.
@@ -387,6 +405,9 @@ models or the mod's. **Play page:** stop showing your hands to others, or take t
 
 Start a match in Practice, first with bots off, and stop at the first check that fails.
 
+0. Picking your side: do a T and a CT stand in front of you, as big as people? Does pointing at one and
+   pulling the trigger join it?
+
 1. CS2's picture reaches the headset, and both eyes agree. Turning your head turns the view.
 2. Left stick walks where you look, right stick turns.
 3. Your hands are where your real hands are, and turn as they do. The gun sits in the hand at the right size,
@@ -416,7 +437,9 @@ Start a match in Practice, first with bots off, and stop at the first check that
     sights. Each should be steadier than the one before. Is one hand too shaky, or not enough? Do
     the same with a Glock, which should be fine in one.
 15. On your private server, ask a friend whether your name says [VR].
-16. There, grab the radio and talk to a friend on your team. Let go: they must hear nothing. With the
+16. In a match, does the display show CS2's icons for your guns, grenades, health and armor? In Competitive,
+    let the sides switch: do you see your team through your own character's eyes, and does the view hold still?
+17. On the server, grab the radio and talk to a friend on your team. Let go: they must hear nothing. With the
     VR add-on, switch to red and ask somebody on the other side.
 
 Then close the game and send back `game\csgo\console.log`. It has the frame timing, a line for

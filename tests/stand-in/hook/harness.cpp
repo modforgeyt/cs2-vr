@@ -54,6 +54,9 @@ static std::vector<AfxVrHud::Player> players; void AfxVr_ReadPlayers(std::vector
 static float g_infinite; float AfxVr_ReadNumber(const char * n, float, float, float d) { return strcmp(n,"sv_infinite_ammo") ? d : g_infinite; }
 static AfxVrScene::Marks marks; static bool g_noRoom; static std::string g_room="de_mirage_vanity";
 std::string AfxVr_MenuRoom() { return g_room; } bool AfxVr_HaveMap(const std::string & m) { return !g_noRoom; } std::string AfxVr_ModelFolder() { return std::string(); } void AfxVr_FindMarks(AfxVrScene::Marks & m) { m = marks; }
+// CS2's scenes with characters in them, and its own camera looking at them, which never keeps still
+static AfxVrStage::Seen g_show; static bool g_coming, g_comingKnown = true, g_film; static float g_filmAt[3];
+void AfxVr_FindStage(AfxVrStage::Seen & o) { o = g_show; o.intro = g_coming; o.rulesKnown = g_comingKnown; } bool AfxVr_TeamsComingOn(bool & known) { known = g_comingKnown; return known && g_coming; }
 static bool g_armsGone, g_gunGone, g_inStep; static float g_eyeZ = 64; static float camYaw = 40, camPitch = 0, kickPitch = 0; static std::deque<std::pair<int,int>> flight;
 static int leftDown, leftUp, rightDown, rightUp, wheel; static std::vector<std::pair<int,bool>> keys; static bool cursorShowing;
 UINT MockSendInput(UINT n, LPINPUT in, int) { int dx=0,dy=0; for (UINT i=0;i<n;i++) { if (in[i].type==INPUT_MOUSE) { DWORD f=in[i].mi.dwFlags; if ((f&MOUSEEVENTF_MOVE)&&!(f&MOUSEEVENTF_ABSOLUTE)) { dx+=in[i].mi.dx; dy+=in[i].mi.dy; } if (f&MOUSEEVENTF_LEFTDOWN) leftDown++; if (f&MOUSEEVENTF_LEFTUP) leftUp++; if (f&MOUSEEVENTF_RIGHTDOWN) rightDown++; if (f&MOUSEEVENTF_RIGHTUP) rightUp++; if (f&MOUSEEVENTF_WHEEL) wheel += (int)in[i].mi.mouseData; } else keys.push_back({in[i].ki.wVk?in[i].ki.wVk:-(int)in[i].ki.wScan, !(in[i].ki.dwFlags&KEYEVENTF_KEYUP)}); }
@@ -162,7 +165,7 @@ static void Frame() {
   if(g_AfxVrHidden.gun&&!g_gunGone)g_AfxVrHidden.guns++;
   float * o=(float*)(view+0x4a0), * a=(float*)(view+0x4b8), * f=(float*)(view+0x498);
   AfxVr_BeforeViewSetupRead(view);
-  float ox=100,oy=200,oz=g_eyeZ, ax=camPitch+kickPitch, ay=camYaw, az=0, fov=facts.scoped?zoomFov:90.f; if(g_noCamera){ox=ax=ay=g_noCamera;fov=0;}
+  float ox=100,oy=200,oz=g_eyeZ, ax=camPitch+kickPitch, ay=camYaw, az=0, fov=facts.scoped?zoomFov:90.f; if(g_noCamera){ox=ax=ay=g_noCamera;fov=0;} if(g_film){static float t=0;t+=.02f;ox=g_filmAt[0]+12*sinf(t);oy=g_filmAt[1]+12*cosf(t);oz=g_filmAt[2];}
   AfxVr_AfterViewSetup(view, ox,oy,oz,ax,ay,az,fov); o[0]=ox;o[1]=oy;o[2]=oz;a[0]=ax;a[1]=ay;a[2]=az;f[0]=fov;f[1]=68; onceAngles[0]=ax;onceAngles[1]=ay;onceAngles[2]=az;
   vmOff[0]=2;vmOff[1]=2;vmOff[2]=-2;vmFov=68; AfxVr_OverrideViewmodel(vmOff,&vmFov); f[1]=vmFov;
   bool passes=MirvVrXr_WantsPasses(); int n=passes?3:1; unsigned long long t=MirvVrXr_EngineThread_FrameTicket();
@@ -578,6 +581,50 @@ static void SceneRun(bool crashed,bool never){
   g_sent.clear();g_did=0;Press(AfxVrSettings::kItemMenuRoom);val[L "trackpad/force"]=1;Menu(60);val[L "trackpad/force"]=0;Menu(9000);EXPECT(Sent("disconnect")==1&&Sent("map ")==0&&last[0].kind==1,"switch does nothing");
   // a room that is not in the install
   g_noRoom=true;g_sent.clear();g_did=0;Press(AfxVrSettings::kItemMenuRoom);val[L "trackpad/force"]=1;Menu(60);val[L "trackpad/force"]=0;Menu(8000);EXPECT(Sent("map ")==0&&Sheets()==1,"loads a map that is not there");}
+// ---- in front of the two sides, and among one's own team
+static const Lay*Sign(){for(auto&l:last)if(l.kind==1&&l.r.extent.width==1024&&l.r.extent.height==400)return &l;return 0;}
+static bool Dark(){for(auto&l:last)if(l.sw==16)return true;return false;}
+static AfxVrStage::Mark Mk(AfxVrStage::Kind k,float x,float y,float yaw,int n,bool mine){AfxVrStage::Mark m;m.kind=k;m.at[0]=x;m.at[1]=y;m.at[2]=300;m.yaw=yaw;m.ordinal=n;m.mine=mine;return m;}
+static AfxVrStage::Character Ch(float x,float y,float yaw,int team){AfxVrStage::Character c;c.at[0]=x;c.at[1]=y;c.at[2]=300;c.yaw=yaw;c.team=team;return c;}
+// the hand at a place in the map, by the eyes as the game has them
+static void AimAt(float x,float y,float z){float e[3];for(int k=0;k<3;k++)e[k]=(applied[1][k]+applied[2][k])/2;const float a=AfxVr_YawOffsetDegrees()*(float)M_PI/180,m=AfxVrMath::kUnitsPerMetre,f=((x-e[0])*cosf(a)+(y-e[1])*sinf(a))/m,l=(-(x-e[0])*sinf(a)+(y-e[1])*cosf(a))/m;const float X=head.x-l-hand[1].x,Y=head.y+(z-e[2])/m-hand[1].y,Z=head.z-f-hand[1].z;hand[1].yaw=atan2f(-X,-Z)*180/(float)M_PI;hand[1].pitch=atan2f(Y,sqrtf(X*X+Z*Z))*180/(float)M_PI;}
+static void Pull(){val[R "trigger/value"]=1;Frames(5);val[R "trigger/value"]=0;Frames(5);}
+static void StageRun(){
+  using namespace AfxVrStage;
+  printf("== picking a side\n");Con("mirv_vr_pointer send");head={0,0,0,1.6f,0};hand[1]={0,0,.2f,1.3f,-.3f};g_level="";cursorShowing=true;facts=AfxVrGameFacts();facts.valid=true;Wait(400);
+  g_show.marks={Mk(kSelectT,0,50,0,1,false),Mk(kSelectCt,0,-50,0,1,false)};g_show.characters={Ch(0,50,0,2),Ch(0,-50,0,3)};g_film=true;g_filmAt[0]=300;g_filmAt[1]=0;g_filmAt[2]=370;
+  g_level="de_mirage";Frames(12);bool dark=false;for(int i=0;i<60;i++){Frame();dark|=Dark();}EXPECT(dark,"no blink on the way there");Wait(900);
+  EXPECT(!Dark(),"left in the dark");EXPECT(Sheets()==0,"CS2's window over the two");EXPECT(Sign(),"no sign");EyesAt("in front",90,0,364,180);
+  for(int i=0;i<60;i++)Frame();EyesAt("and still",90,0,364,180);
+  head.yaw=35;Frames(3);EyesAt("head free",90,0,364,-145);head.yaw=0;Frames(3);
+  // a trigger at nothing, then at each of the two, then at the sign
+  leftDown=0;g_sent.clear();hand[1].yaw=0;hand[1].pitch=60;Frames(3);Pull();EXPECT(Sent("jointeam")==0,"picked by pointing at the sky");
+  AimAt(0,50,345);Frames(3);int marks0=0;for(auto&l:last)marks0+=l.sw==32;EXPECT(marks0>=1,"no pointer");Pull();EXPECT(Sent("jointeam 2 1")==1&&Sent("jointeam")==1,"T: %d of %d",Sent("jointeam 2 1"),Sent("jointeam"));
+  AimAt(0,-50,330);Frames(3);Pull();EXPECT(Sent("jointeam 3 1")==1&&Sent("jointeam")==2,"CT: %d",Sent("jointeam 3 1"));EXPECT(leftDown==0,"clicked in CS2's window too: %d",leftDown);
+  if(const Lay*g=Sign()){const auto on=[&](float u,float v){const Lay q=*Sign();float d[3];AfxVrMath::QuatRotate(q.pose.orientation.x,q.pose.orientation.y,q.pose.orientation.z,q.pose.orientation.w,(u-.5f)*q.w,(.5f-v)*q.h,0,d[0],d[1],d[2]);const float X=q.pose.position.x+d[0]-hand[1].x,Y=q.pose.position.y+d[1]-hand[1].y,Z=q.pose.position.z+d[2]-hand[1].z;hand[1].yaw=atan2f(-X,-Z)*180/(float)M_PI;hand[1].pitch=atan2f(Y,sqrtf(X*X+Z*Z))*180/(float)M_PI;Frames(3);Pull();};
+    printf("sign at %.2f %.2f %.2f\n",g->pose.position.x,g->pose.position.y,g->pose.position.z);
+    on(.25f,.42f);EXPECT(Sent("jointeam 3 1")==2,"the sign's left is not the one on the left");on(.75f,.42f);EXPECT(Sent("jointeam 2 1")==2,"sign T");on(.25f,.75f);EXPECT(Sent("jointeam 0 1")==1,"CS2 does not pick");on(.75f,.75f);EXPECT(Sent("jointeam 1 1")==1,"cannot watch");on(.25f,.1f);EXPECT(Sent("jointeam 0 1")==1&&Sent("jointeam 1 1")==1,"the sign's title picks");}
+  // the VR menu over it has the hands
+  hand[1]={0,0,.2f,1.3f,-.3f};val[L "trackpad/force"]=1;Frames(4);val[L "trackpad/force"]=0;Frames(8);EXPECT(ByW(1024)&&!Sign(),"no VR menu there");AimAt(0,50,345);Frames(3);int had=Sent("jointeam");Pull();EXPECT(Sent("jointeam")==had,"picks through the VR menu");val[L "trackpad/force"]=1;Frames(4);val[L "trackpad/force"]=0;Frames(8);EXPECT(Sign(),"the sign does not come back");
+  // on the team, and into the match
+  printf("== picked\n");g_film=false;g_show=Seen();cursorShowing=false;camYaw=-70;facts.team=3;facts.alive=true;facts.health=100;facts.clip=30;facts.item=7;facts.weaponId=6000;strcpy(facts.weapon,"weapon_ak47");hand[1]={0,0,.2f,1.3f,-.3f};g_sent.clear();Wait(1200);
+  EXPECT(!Sign()&&!Dark()&&Sheets()==0,"still picking");EyesAt("in the match",100,200,64,-70);leftDown=0;Pull();EXPECT(leftDown==1,"cannot fire");
+  // the shop is not a scene
+  g_show.marks={Mk(kSelectT,0,50,0,1,false),Mk(kSelectCt,0,-50,0,1,false)};cursorShowing=true;Wait(600);EXPECT(Sheets()==1&&!Sign(),"no shop");cursorShowing=false;Wait(400);EXPECT(Sheets()==0,"shop stays");
+  // the teams come on, sides switched
+  printf("== side switch\n");keys.clear();g_show=Seen();for(int i=0;i<5;i++){g_show.marks.push_back(Mk(kIntroCt,1000,40.0f*i,0,i+1,i==1));g_show.characters.push_back(Ch(1000,40.0f*i,0,3));}
+  g_film=true;g_filmAt[0]=1250;g_filmAt[1]=80;g_filmAt[2]=360;g_coming=true;Frames(8);Wait(1100);EyesAt("own eyes",1009,40,364,0);for(int i=0;i<200&&Dark();i++)Frame();EXPECT(!Dark(),"dark");
+  EXPECT(!ByW(32)&&!Sign()&&Sheets()==0&&last.size()==1,"%d things over the scene",(int)last.size()-1);
+  leftDown=0;val2[L "thumbstick"]={0,1};Pull();val2[L "thumbstick"]={0,0};EXPECT(leftDown==0&&keys.empty(),"plays on in the scene");for(int i=0;i<90;i++)Frame();EyesAt("still there",1009,40,364,0);
+  val2[R "thumbstick"]={1,0};Frames(5);val2[R "thumbstick"]={0,0};Frames(5);EyesAt("turned",1009,40,364,-30);
+  g_coming=false;g_film=false;g_show=Seen();camYaw=15;Wait(1200);EyesAt("back in the match",100,200,64,15);leftDown=0;Pull();EXPECT(leftDown==1,"cannot fire after it");EXPECT(strstr(g_log.c_str(),"at the eyes of the player's own character"),"not told");
+  // nobody there is the player: CS2's view, held still
+  for(int i=0;i<3;i++){g_show.marks.push_back(Mk(kIntroCt,1000,40.0f*i,0,i+1,false));g_show.characters.push_back(Ch(1000,40.0f*i,0,3));}g_film=true;g_coming=true;Wait(1800);{float x=(applied[1][0]+applied[2][0])/2,y=(applied[1][1]+applied[2][1])/2;for(int i=0;i<60;i++)Frame();float x2=(applied[1][0]+applied[2][0])/2,y2=(applied[1][1]+applied[2][1])/2;printf("held at %.1f %.1f, %.1f %.1f\n",x,y,x2,y2);EXPECT(fabsf(x-1250)<14&&fabsf(x-x2)<.1f&&fabsf(y-y2)<.1f,"CS2's camera swings the player about");}
+  // a game that does not say so, and one that is left in the middle of it
+  g_comingKnown=false;Wait(1500);EXPECT(!ByW(32),"game does not say");g_level="";g_film=false;g_show=Seen();g_coming=false;g_comingKnown=true;cursorShowing=true;Wait(400);g_level="de_nuke";cursorShowing=false;Wait(1000);EyesAt("another map",100,200,64,camYaw);EXPECT(!Dark(),"dark in another map");
+  // switched off
+  Con("mirv_vr_xr stop");
+}
 // ---- the player's own body
 static void BodyRun(){
   printf("== body\n");g_inStep=true;Carry({7,4,42,31,44,43,45,47,48});facts.item=7;facts.weaponId=7001;facts.clip=30;facts.reserve=3;facts.feetKnown=true;facts.feetZ=0;facts.onGround=true;facts.pawnId=77;facts.armsId=88;
@@ -804,6 +851,7 @@ int main(int argc,char**argv){bool hands=argc>1;if(argc>1&&!strncmp(argv[1],"wit
   if(trouble){Trouble();printf("DONE fails=%d\n",g_fail);return g_fail?1:0;}
   if(argc>1&&!strcmp(argv[1],"bomb")){Bomb();printf("DONE fails=%d\n",g_fail);return g_fail?1:0;}
   if(argc>1&&!strcmp(argv[1],"belt")){Wait(1500);BeltRun();printf("DONE fails=%d\n",g_fail);return g_fail?1:0;}
+  if(argc>1&&!strcmp(argv[1],"stage")){StageRun();printf("DONE fails=%d\n",g_fail);return g_fail?1:0;}
   if(argc>1&&!strcmp(argv[1],"body")){Wait(800);BodyRun();printf("DONE fails=%d\n",g_fail);return g_fail?1:0;}
   if(argc>1&&!strcmp(argv[1],"hold")){Wait(800);HoldRun();printf("DONE fails=%d\n",g_fail);return g_fail?1:0;}
   if(argc>1&&!strncmp(argv[1],"rack",4)){Wait(800);RackRun(strstr(argv[1],"off"));printf("DONE fails=%d\n",g_fail);return g_fail?1:0;}

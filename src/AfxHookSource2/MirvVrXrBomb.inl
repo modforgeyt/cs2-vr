@@ -207,7 +207,7 @@ void EngineThread_TellHands() {
     using namespace AfxVrBomb;
     if (!g_Link.Live()) { g_Teller.last.clear(); return; }
     const double now = NowSeconds();
-    const bool playing = AfxVrMath::kVrModePlay == g_Mode.mode && g_Facts.valid && g_Facts.alive;
+    const bool playing = AfxVrMath::kVrModePlay == g_Mode.mode && !g_Stage.On() && g_Facts.valid && g_Facts.alive;
     bool views = false;
     const XrPosef head = HeadNow(views);
     if (!g_Settings.showHands || !playing || !views || g_AimMethod != kAimHand) {

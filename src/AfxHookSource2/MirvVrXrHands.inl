@@ -71,6 +71,7 @@ XrAction g_SqueezeAction = XR_NULL_HANDLE;
 XrAction g_PadAction = XR_NULL_HANDLE;        // where a thumb is on a trackpad
 XrAction g_PadPressAction = XR_NULL_HANDLE;   // and how hard it presses
 XrAction g_BuzzAction = XR_NULL_HANDLE;
+XrAction g_LookAction = XR_NULL_HANDLE;       // the right menu button, on controllers with one on each hand
 
 AfxVrPlay::SoftButton g_SoftTrigger[2], g_SoftSqueeze[2], g_SoftPad[2];
 
@@ -97,14 +98,49 @@ bool GetPadOf(int hand, float & x, float & y) {
     return true;
 }
 
-// The analogue controls, once a frame, right after the sync. An Index grip feels the hand
-// that merely holds it, so its button is how hard it is squeezed and not how closed it is.
+// Whether anything is behind a yes-or-no action, and what it says.
+bool GetBool(XrAction action, bool & down) {
+    if (XR_NULL_HANDLE == action) return false;
+    XrActionStateGetInfo info = { XR_TYPE_ACTION_STATE_GET_INFO };
+    info.action = action;
+    XrActionStateBoolean state = { XR_TYPE_ACTION_STATE_BOOLEAN };
+    if (XR_FAILED(xrGetActionStateBoolean_(g_Session, &info, &state)) || !state.isActive) return false;
+    down = XR_TRUE == state.currentState;
+    return true;
+}
+
+bool StickIsThere(XrAction action) {
+    XrActionStateGetInfo info = { XR_TYPE_ACTION_STATE_GET_INFO };
+    info.action = action;
+    XrActionStateVector2f state = { XR_TYPE_ACTION_STATE_VECTOR2F };
+    return XR_SUCCEEDED(xrGetActionStateVector2f_(g_Session, &info, &state)) && state.isActive;
+}
+
+// The controls that this controller has not got, made out of the ones it has.
+AfxVrControls::Thumb g_Thumb[2];
+AfxVrControls::Made g_Made[2];
+bool g_HasPad[2] = { false, false };          // a trackpad, of any kind
+bool g_PadIsButtons[2] = { false, false };    // and it stands in for buttons
+
+// The analogue controls, once a frame, right after the sync.
 void ReadSoftButtons() {
     for (int hand = 0; hand < 2; hand++) {
         float v = 0.0f;
+        AfxVrControls::Raw raw;
+        raw.pad = GetPadOf(hand, raw.padX, raw.padY);
+        raw.stick = StickIsThere(hand ? g_TurnAction : g_MoveAction);
+        bool unused = false;
+        raw.buttons = GetBool(hand ? g_PauseAction : g_PrevAction, unused);
+        raw.menu = false;
+        GetBool(hand ? g_LookAction : g_MenuButtonAction, raw.menu);
+        const bool index = raw.pad && raw.buttons;
         g_SoftTrigger[hand].Step(GetFloatOf(g_TriggerAction, hand, v) ? v : 0.0f, 0.45f, 0.30f);
-        g_SoftSqueeze[hand].Step(GetFloatOf(g_SqueezeAction, hand, v) ? v : 0.0f, 0.35f, 0.15f);
+        g_SoftSqueeze[hand].Step(GetFloatOf(g_SqueezeAction, hand, v) ? v : 0.0f, AfxVrControls::SqueezePress(index), AfxVrControls::SqueezeRelease(index));
         g_SoftPad[hand].Step(GetFloatOf(g_PadPressAction, hand, v) ? v : 0.0f, 0.30f, 0.10f);
+        raw.padDown = g_SoftPad[hand].down;
+        g_Made[hand] = g_Thumb[hand].Step(hand, raw);
+        g_HasPad[hand] = raw.pad;
+        g_PadIsButtons[hand] = raw.pad && !raw.buttons;
     }
 }
 
@@ -112,6 +148,7 @@ void ReadSoftButtons() {
 // not go on being true: a trigger down when SteamVR's own menu came up would click for ever.
 void ForgetSoftButtons() {
     for (int hand = 0; hand < 2; hand++) g_SoftTrigger[hand] = g_SoftSqueeze[hand] = g_SoftPad[hand] = AfxVrPlay::SoftButton();
+    for (int hand = 0; hand < 2; hand++) { g_Thumb[hand].Forget(); g_Made[hand] = AfxVrControls::Made(); }
 }
 
 void Buzz(int hand, float strength, float milliseconds) {

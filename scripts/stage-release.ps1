@@ -13,7 +13,7 @@
 # anywhere else, or call it anything else, and the shaders are silently not found
 # (docs/experiments/21-what-the-zip-has-to-contain.md). So:
 #
-#   cs2vr.exe
+#   cs2vr.exe  cs2vr-linux.sh
 #   hook\x64\AfxHookSource2.dll  + the DLLs it imports + openxr_loader.dll
 #   hook\resources\shaders\ ...
 #   cfg\vr*.cfg
@@ -101,6 +101,10 @@ if (0 -eq $carried) { throw "No advancedfx licence in $HookTree (LICENSE-advance
 # --- ours -------------------------------------------------------------------------------
 Copy-Item $launcherExe (Join-Path $stage 'cs2vr.exe') -Force
 
+# The Linux start file. Whatever the checkout did to it, bash wants plain line ends.
+$sh = [System.IO.File]::ReadAllText((Need (Join-Path $repo 'cs2vr-linux.sh') 'cs2vr-linux.sh')).Replace("`r`n", "`n")
+[System.IO.File]::WriteAllText((Join-Path $stage 'cs2vr-linux.sh'), $sh, (New-Object System.Text.UTF8Encoding($false)))
+
 # Only the configs a session uses. The exp*.cfg files are records of answered questions
 # and bind keys that start measurements; they are not for somebody wearing a headset.
 $cfgs = Get-ChildItem (Join-Path $repo 'scripts\cs2') -Filter 'vr*.cfg'
@@ -119,7 +123,7 @@ if ((Test-Path $images) -and (Select-String -Path (Join-Path $repo 'README.md') 
 
 # NOTICE is not optional decoration: Apache 2.0 section 4(d) requires it to travel with
 # every distribution, and a zip is a distribution.
-foreach ($doc in @('README.md', 'CHANGES.md', 'LICENSE', 'NOTICE', 'THIRD-PARTY.md')) {
+foreach ($doc in @('README.md', 'LINUX.md', 'CHANGES.md', 'LICENSE', 'NOTICE', 'THIRD-PARTY.md')) {
     $p = Join-Path $repo $doc
     if (Test-Path $p) {
         Copy-Item $p $stage -Force

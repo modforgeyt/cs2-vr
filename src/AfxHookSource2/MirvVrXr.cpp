@@ -11,6 +11,7 @@
 #include "MirvVrBomb.h"
 #include "MirvVrRadio.h"
 #include "MirvVrHold.h"
+#include "MirvVrControls.h"
 #include "MirvVrGear.h"
 #include "MirvVrProps.h"
 #include "MirvVrXrInternal.h"
@@ -35,6 +36,7 @@
 #define XR_USE_GRAPHICS_API_D3D11
 #include <openxr/openxr.h>
 #include <openxr/openxr_platform.h>
+#include "MirvVrLayers.h"
 
 // The game's D3D11 device, owned by RenderSystemDX11Hooks.cpp. The session is created on
 // it, so an eye can be submitted with a plain CopyResource.
@@ -1794,6 +1796,38 @@ bool SuggestBindings(const char * profile, const std::vector<XrActionSuggestedBi
     return Check(xrSuggestInteractionProfileBindings_(g_Instance, &suggested), profile);
 }
 
+// The runtime's extensions that this instance was made with.
+std::vector<std::string> g_Extensions;
+
+bool HaveExtension(const char * name) {
+    return std::find(g_Extensions.begin(), g_Extensions.end(), name) != g_Extensions.end();
+}
+
+// Everything that a kind of controller has, given to the action that is made for it.
+bool SuggestKind(const AfxVrControls::Kind & kind) {
+    if (kind.extension && !HaveExtension(kind.extension)) return false;
+    std::vector<XrActionSuggestedBinding> bindings;
+    for (int hand = 0; hand < 2; hand++) {
+        const std::string user = hand ? "/user/hand/right" : "/user/hand/left";
+        const XrAction actions[AfxVrControls::kInputCount] = {
+            hand ? g_TurnAction : g_MoveAction, hand ? g_RecenterAction : g_ResetAction,
+            hand ? g_PauseAction : g_PrevAction, hand ? g_SlowMoAction : g_NextAction,
+            // The analogue controls are read as numbers (ReadSoftButtons), so the four old
+            // yes-or-no actions they replace are left without a binding.
+            g_TriggerAction, g_SqueezeAction, g_PadAction, g_PadPressAction, hand ? g_LookAction : g_MenuButtonAction,
+        };
+        for (int i = 0; i < AfxVrControls::kInputCount; i++) {
+            const char * path = (hand ? kind.right : kind.left)[i];
+            if (path) bindings.push_back({ actions[i], Path((user + "/input/" + path).c_str()) });
+        }
+        // Where the hand points, and where it is: about twenty degrees of wrist apart.
+        bindings.push_back({ g_AimAction, Path((user + "/input/aim/pose").c_str()) });
+        bindings.push_back({ g_GripAction, Path((user + "/input/grip/pose").c_str()) });
+        bindings.push_back({ g_BuzzAction, Path((user + "/output/haptic").c_str()) });
+    }
+    return SuggestBindings((std::string("/interaction_profiles/") + kind.profile).c_str(), bindings);
+}
+
 bool CreateActions() {
     if (XR_NULL_HANDLE != g_ActionSet) return true;
 
@@ -1816,6 +1850,7 @@ bool CreateActions() {
     g_SeekForwardAction = MakeAction(XR_ACTION_TYPE_BOOLEAN_INPUT, "seekforward", "Seek forwards");
     g_SeekBackAction    = MakeAction(XR_ACTION_TYPE_BOOLEAN_INPUT, "seekback", "Seek backwards");
     g_MenuButtonAction  = MakeAction(XR_ACTION_TYPE_BOOLEAN_INPUT, "gamemenu", "Game menu");
+    g_LookAction        = MakeAction(XR_ACTION_TYPE_BOOLEAN_INPUT, "look", "Look the weapon over");
 
     // The pointer. Two subaction paths on one action, so left and right are the same idea.
     g_HandPath[0] = Path("/user/hand/left");
@@ -1845,52 +1880,10 @@ bool CreateActions() {
         return false;
     }
 
-    // The same idea on the same finger for both kinds of controller. The analogue controls
-    // are read as numbers (ReadSoftButtons), so the four old yes-or-no actions they replace
-    // are left without a binding.
-    std::vector<XrActionSuggestedBinding> shared = {
-        { g_MoveAction,        Path("/user/hand/left/input/thumbstick") },
-        { g_ResetAction,       Path("/user/hand/left/input/thumbstick/click") },
-        { g_TurnAction,        Path("/user/hand/right/input/thumbstick") },
-        { g_RecenterAction,    Path("/user/hand/right/input/thumbstick/click") },
-        { g_PauseAction,       Path("/user/hand/right/input/a/click") },
-        { g_SlowMoAction,      Path("/user/hand/right/input/b/click") },
-        { g_TriggerAction,     Path("/user/hand/left/input/trigger/value") },
-        { g_TriggerAction,     Path("/user/hand/right/input/trigger/value") },
-
-        // Where each hand points, and where it is: about twenty degrees of wrist apart.
-        { g_AimAction,         Path("/user/hand/left/input/aim/pose") },
-        { g_AimAction,         Path("/user/hand/right/input/aim/pose") },
-        { g_GripAction,        Path("/user/hand/left/input/grip/pose") },
-        { g_GripAction,        Path("/user/hand/right/input/grip/pose") },
-        { g_BuzzAction,        Path("/user/hand/left/output/haptic") },
-        { g_BuzzAction,        Path("/user/hand/right/output/haptic") },
-    };
-
-    std::vector<XrActionSuggestedBinding> index = shared;
-    index.push_back({ g_PrevAction,     Path("/user/hand/left/input/a/click") });
-    index.push_back({ g_NextAction,     Path("/user/hand/left/input/b/click") });
-    // How hard it is squeezed and not how closed the hand is: an Index is held by its grip.
-    index.push_back({ g_SqueezeAction,  Path("/user/hand/left/input/squeeze/force") });
-    index.push_back({ g_SqueezeAction,  Path("/user/hand/right/input/squeeze/force") });
-    index.push_back({ g_PadAction,      Path("/user/hand/left/input/trackpad") });
-    index.push_back({ g_PadAction,      Path("/user/hand/right/input/trackpad") });
-    index.push_back({ g_PadPressAction, Path("/user/hand/left/input/trackpad/force") });
-    index.push_back({ g_PadPressAction, Path("/user/hand/right/input/trackpad/force") });
-
-    std::vector<XrActionSuggestedBinding> touch = shared;
-    touch.push_back({ g_PrevAction,       Path("/user/hand/left/input/x/click") });
-    touch.push_back({ g_NextAction,       Path("/user/hand/left/input/y/click") });
-    touch.push_back({ g_SqueezeAction,    Path("/user/hand/left/input/squeeze/value") });
-    touch.push_back({ g_SqueezeAction,    Path("/user/hand/right/input/squeeze/value") });
-    touch.push_back({ g_MenuButtonAction, Path("/user/hand/left/input/menu/click") });
-
-    // One of the two is enough: a runtime need not know every controller there is.
-    const bool haveIndex = SuggestBindings("/interaction_profiles/valve/index_controller", index);
-    const bool haveTouch = SuggestBindings("/interaction_profiles/oculus/touch_controller", touch);
-    if (!haveIndex && !haveTouch) return false;
-
-    return true;
+    // One of them is enough: a runtime need not know every controller there is.
+    bool any = false;
+    for (int k = 0; k < AfxVrControls::kKindCount; k++) any = SuggestKind(AfxVrControls::kKinds[k]) || any;
+    return any;
 }
 
 void PrintControls() {
@@ -1954,7 +1947,8 @@ void PrintControls() {
         "                     anywhere else: crouch  (held)\n"
         "    A (X)            scoreboard  (held)\n"
         "    B (Y)            buy menu\n"
-        "    trackpad (menu)  the VR menu.  held: Escape\n"
+        "    trackpad         the VR menu.  held: Escape\n"
+        "                     no trackpad: the menu button, or hold the stick down\n"
         "  right hand\n"
         "    stick            left and right turn\n"
         "    stick click      magazine out.  held: drop the weapon\n"
@@ -1962,9 +1956,13 @@ void PrintControls() {
         "    grip             at the belt: take that weapon\n"
         "    A                jump\n"
         "    B                the other fire: scope, silencer, burst, stab, short throw\n"
-        "    trackpad         look the weapon over (inspect)\n"
+        "    trackpad         look the weapon over (inspect).  no trackpad: push the stick up\n"
         "  With the belt turned off in the VR menu: stick up and down and the right\n"
         "  trackpad change weapon (hold it to inspect). With the hand reload off: the stick click reloads.\n"
+        "  Vive wands: walk with a thumb on the left pad; press it left for the scoreboard, right to\n"
+        "  buy, in the middle for slow walk. Press the right pad left and right to turn, up to jump,\n"
+        "  down for the other fire, in the middle for the magazine. Right menu button: inspect.\n"
+        "  Windows MR: the left pad pressed up is A and down is B; so is the right one, else inspect.\n"
         "  aim               %s\n"
         "\n"
         "ON A SCREEN OR A MENU\n"
@@ -2028,6 +2026,9 @@ bool AttachActions() {
 }
 
 bool GetVec2(XrAction action, float & x, float & y) {
+    for (int hand = 0; hand < 2; hand++) {
+        if (g_Made[hand].hasStick && action == (hand ? g_TurnAction : g_MoveAction)) { x = g_Made[hand].x; y = g_Made[hand].y; return true; }
+    }
     XrActionStateGetInfo info = { XR_TYPE_ACTION_STATE_GET_INFO };
     info.action = action;
     XrActionStateVector2f state = { XR_TYPE_ACTION_STATE_VECTOR2F };
@@ -2044,11 +2045,17 @@ bool GetPressed(XrAction action) {
     if (action == g_FreeLookAction)    return g_SoftSqueeze[0].down;
     if (action == g_ModeAction)        return g_SoftSqueeze[1].down;
 
-    XrActionStateGetInfo info = { XR_TYPE_ACTION_STATE_GET_INFO };
-    info.action = action;
-    XrActionStateBoolean state = { XR_TYPE_ACTION_STATE_BOOLEAN };
-    if (XR_FAILED(xrGetActionStateBoolean_(g_Session, &info, &state)) || !state.isActive) return false;
-    return XR_TRUE == state.currentState;
+    // And the ones that this controller has not got, made out of its trackpad.
+    for (int hand = 0; hand < 2; hand++) {
+        const AfxVrControls::Made & made = g_Made[hand];
+        if (made.stickClick && action == (hand ? g_RecenterAction : g_ResetAction)) return true;
+        if (made.lower      && action == (hand ? g_PauseAction : g_PrevAction))     return true;
+        if (made.upper      && action == (hand ? g_SlowMoAction : g_NextAction))    return true;
+    }
+
+    bool down = false;
+    GetBool(action, down);
+    return down;
 }
 
 // The window the game presents into. Asked of the swap chain rather than remembered,
@@ -2744,7 +2751,7 @@ bool SyncActions() {
     return true;
 }
 
-AfxVrPlay::TapOrHold g_MenuTap;
+AfxVrPlay::TapOrHold g_MenuTap, g_StickTap;
 
 void ProcessInput(const AfxVrMath::ModeResult & mode) {
 
@@ -2755,7 +2762,7 @@ void ProcessInput(const AfxVrMath::ModeResult & mode) {
     if (!g_ActionsAttached || XR_SESSION_STATE_FOCUSED != g_State) {
         ReleaseHeldKeys();
         ReleaseGameButtons();
-        g_MenuTap = AfxVrPlay::TapOrHold();
+        g_MenuTap = g_StickTap = AfxVrPlay::TapOrHold();
         return;
     }
 
@@ -2780,8 +2787,11 @@ void ProcessInput(const AfxVrMath::ModeResult & mode) {
     // exists for: with a team picker or a buy menu ALREADY up, Escape dismisses the thing
     // the viewer wanted to point at.
     {
-        // An Index has no menu button that reaches a program, so it is the left trackpad.
-        switch (g_MenuTap.Step(GetPressed(g_MenuButtonAction) || g_SoftPad[0].down, NowSeconds(), 0.6)) {
+        // An Index has no menu button that reaches a program, so it is the left trackpad. And
+        // SteamVR keeps a Quest's for itself, so there the left stick, held down, does it too.
+        const bool pad = g_SoftPad[0].down && !g_PadIsButtons[0];
+        if (2 == g_StickTap.Step(!g_HasPad[0] && GetPressed(g_ResetAction), NowSeconds(), 0.6)) { OpenVrMenu(!g_VrMenuOpen); Buzz(0, 0.5f, 40.0f); }
+        switch (g_MenuTap.Step(GetPressed(g_MenuButtonAction) || pad, NowSeconds(), 0.6)) {
         case 1: OpenVrMenu(!g_VrMenuOpen); break;
         case 2:
             if (g_VrMenuOpen) OpenVrMenu(false);
@@ -2794,7 +2804,7 @@ void ProcessInput(const AfxVrMath::ModeResult & mode) {
 
     // Our own menu has the hands while it is open. The gun still follows, so that moving it
     // about can be seen.
-    if (g_VrMenuOpen) return;
+    if (g_VrMenuOpen) { g_WalkTap.fired = true; return; }      // the stick that opened it is not a step
 
     // Picking a team, without needing the pointer to work.
     //
@@ -3323,6 +3333,47 @@ void PublishFrameRecord(const XrView * rendered) {
 // look like.
 //
 // One snapshot at session start; nothing here runs per frame.
+// Linux: Proton is Valve's Wine, and Wine says so in a function Windows does not have.
+bool RunsInWine() {
+    static const bool wine = [] {
+        HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
+        return ntdll && nullptr != GetProcAddress(ntdll, "wine_get_version");
+    }();
+    return wine;
+}
+
+HWND SwapChainWindow();
+
+// Linux desktops make a window that covers the monitor a full-screen one, and that is as big
+// as the monitor and no bigger: each eye would get a low, wide picture. A window that starts
+// one dot further in covers nothing and may be any size, so it is put there.
+void KeepWindowSize() {
+    static int wanted[2] = { -1, -1 }, tries = 0;
+    static ULONGLONG next = 0;
+    if (!RunsInWine() || tries >= 20 || GetTickCount64() < next) return;
+    next = GetTickCount64() + 500;
+    if (wanted[0] < 0) {
+        int count = 0;
+        LPWSTR * words = CommandLineToArgvW(GetCommandLineW(), &count);
+        wanted[0] = wanted[1] = 0;
+        for (int i = 1; words && i + 1 < count; i++) {
+            if (0 == wcscmp(words[i], L"-w")) wanted[0] = _wtoi(words[i + 1]);
+            if (0 == wcscmp(words[i], L"-h")) wanted[1] = _wtoi(words[i + 1]);
+        }
+        if (words) LocalFree(words);
+    }
+    HWND window = SwapChainWindow();
+    if (window) window = GetAncestor(window, GA_ROOT);
+    RECT now;
+    if (!window || wanted[0] <= 0 || wanted[1] <= 0 || !GetClientRect(window, &now) || now.right <= 0) return;
+    if (now.right == wanted[0] && now.bottom == wanted[1]) return;
+    tries++;
+    advancedfx::Message("AFXVR: the desktop made the window %ix%i; asking for %ix%i again.\n", (int)now.right, (int)now.bottom, wanted[0], wanted[1]);
+    if (20 == tries) advancedfx::Warning("AFXVR: the desktop does not let the window have its size. LINUX.md says what to do.\n");
+    // Not waited for: the window belongs to another thread.
+    SetWindowPos(window, NULL, 1, 1, wanted[0], wanted[1], SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_ASYNCWINDOWPOS);
+}
+
 bool SteamVrIsRunning() {
     HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
     if (INVALID_HANDLE_VALUE == snapshot) return false;
@@ -3585,6 +3636,7 @@ bool MirvVrXr_Start() {
     PFN_xrEnumerateInstanceExtensionProperties enumerate = nullptr;
     xrGetInstanceProcAddr_(XR_NULL_HANDLE, "xrEnumerateInstanceExtensionProperties", (PFN_xrVoidFunction*)&enumerate);
     bool rates = false;
+    g_Extensions.clear();
     if (enumerate) {
         uint32_t n = 0;
         if (XR_SUCCEEDED(enumerate(nullptr, 0, &n, nullptr)) && n) {
@@ -3592,11 +3644,17 @@ bool MirvVrXr_Start() {
             if (XR_SUCCEEDED(enumerate(nullptr, n, &n, have.data()))) {
                 for (uint32_t i = 0; i < n; i++) {
                     rates = rates || 0 == strcmp(have[i].extensionName, XR_FB_DISPLAY_REFRESH_RATE_EXTENSION_NAME);
+                    // The controllers that are not in OpenXR itself.
+                    for (int k = 0; k < AfxVrControls::kKindCount; k++) {
+                        const char * name = AfxVrControls::kKinds[k].extension;
+                        if (name && 0 == strcmp(have[i].extensionName, name) && !HaveExtension(name)) g_Extensions.push_back(name);
+                    }
                 }
             }
         }
     }
     if (rates) extensions.push_back(XR_FB_DISPLAY_REFRESH_RATE_EXTENSION_NAME);
+    for (size_t i = 0; i < g_Extensions.size(); i++) extensions.push_back(g_Extensions[i].c_str());
 
     XrInstanceCreateInfo createInfo = { XR_TYPE_INSTANCE_CREATE_INFO };
     createInfo.enabledExtensionCount = (uint32_t)extensions.size();
@@ -3795,6 +3853,7 @@ void MirvVrXr_Stop() {
 void MirvVrXr_EngineThread_Frame() {
     // First, before anything this function does can be counted as part of the frame.
     SampleFrameTime();
+    KeepWindowSize();
     // CS2 keeps its own arms and legs unless the last frame had others to show for them.
     if (g_HiddenFor > 0) g_HiddenFor--; else { g_AfxVrHidden.pawnId = 0; g_AfxVrHidden.armsId = 0; }
 
@@ -5521,8 +5580,11 @@ void MirvVrXr_RenderThread_SubmitEye(int eyeIndex, ID3D11DeviceContext * pContex
         }
 
         // The world, the sheet or HUD groups, and the pointer or crosshair.
-        const XrCompositionLayerBaseHeader * layers[3 + kMaxPanelQuads + 4];
+        // The world, the panels, the pointer, the crosshair, our own, and one for Linux.
+        const int kRoom = 1 + kMaxPanelQuads + 2 + kMostOwnQuads + 1;
+        const XrCompositionLayerBaseHeader * layers[kRoom];
         int layerCount = 0;
+        XrCompositionLayerQuad tiny = {};
 
         XrFrameEndInfo endInfo = { XR_TYPE_FRAME_END_INFO };
         endInfo.displayTime = g_RtFrameState.predictedDisplayTime;
@@ -5552,6 +5614,7 @@ void MirvVrXr_RenderThread_SubmitEye(int eyeIndex, ID3D11DeviceContext * pContex
             if (haveCrosshair) layers[layerCount++] = (XrCompositionLayerBaseHeader*)&crosshair;
             for (int i = 0; i < ownCount; i++) layers[layerCount++] = (XrCompositionLayerBaseHeader*)&own[i];
         }
+        if (RunsInWine()) layerCount = AfxVrLayers::QuadBeforeWorld(layers, layerCount, kRoom, tiny);
 
         endInfo.layerCount = (uint32_t)layerCount;
         endInfo.layers = layerCount ? layers : nullptr;

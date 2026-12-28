@@ -219,7 +219,7 @@ void EngineThread_PlaceGun(const XrPosef & head, float eyeFov) {
 
 AfxVrPlay::TapOrHold g_ReloadOrDrop;
 AfxVrPlay::Flick g_WeaponFlick;
-AfxVrPlay::TapOrHold g_PadHold;
+AfxVrPlay::TapOrHold g_PadHold, g_WalkTap;
 bool g_PrevBuy = false, g_PrevPad = false;
 bool g_ScoreboardUp = false;
 XrPosef g_ScorePose = {};
@@ -480,6 +480,8 @@ void PlayingInput(float dt) {
         // Up is the weapon before, down the one after, as on a mouse wheel.
         int flick = g_WeaponFlick.Step(y, x);
         if (flick && !BeltWorks()) QueueMouseWheel(flick);
+        // A Quest has no trackpad to look the weapon over with, so there it is the stick, up.
+        else if (flick > 0 && !g_HasPad[1]) { QueueKeyTap('F'); Buzz(1, 0.3f, 15.0f); }
     }
 
     if (sentX || sentY) QueueMouseMove(sentX, sentY);
@@ -510,8 +512,10 @@ void PlayingInput(float dt) {
 
     if (g_HandsFree) FireButtons();
 
-    bool walkPress = GetPressed(g_ResetAction);              // left stick click
-    if (walkPress && !g_PrevWalkToggle) SetHeldKey(kHeldWalk, !g_HeldKey[kHeldWalk]);
+    // The left stick's click. Where holding it opens the VR menu, it counts when it is let go.
+    const bool walkPress = GetPressed(g_ResetAction);
+    const bool tapped = 1 == g_WalkTap.Step(walkPress, NowSeconds(), 0.6);
+    if (g_HasPad[0] ? walkPress && !g_PrevWalkToggle : tapped) SetHeldKey(kHeldWalk, !g_HeldKey[kHeldWalk]);
     g_PrevWalkToggle = walkPress;
 
     const bool score = GetPressed(g_PrevAction);             // left A (X)
@@ -528,12 +532,12 @@ void PlayingInput(float dt) {
 
     // The right trackpad looks the weapon over. Without the belt a press there picks a weapon,
     // and holding it looks that one over.
-    const bool pad = g_SoftPad[1].down;
+    const bool pad = g_PadIsButtons[1] ? g_Made[1].look : g_SoftPad[1].down;
     if (BeltWorks() ? pad && !g_PrevPad : 2 == g_PadHold.Step(pad, NowSeconds(), 0.6)) {
         QueueKeyTap('F');
         Buzz(1, 0.3f, 15.0f);
     }
-    if (pad && !g_PrevPad && !BeltWorks() && GetPadOf(1, x, y)) {
+    if (pad && !g_PrevPad && !BeltWorks() && !g_PadIsButtons[1] && GetPadOf(1, x, y)) {
         static const unsigned short slots[5] = { '5', '1', '2', '3', '4' };
         QueueKeyTap(slots[AfxVrPlay::PadZone(x, y)]);
         Buzz(1, 0.3f, 15.0f);

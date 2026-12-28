@@ -163,6 +163,14 @@ inline BuildCheck CheckBuild(const std::string & steamInfText, const std::string
     return c;
 }
 
+// Which graphics card a video file of CS2's was made on, or "" if it does not say. A folder
+// that was carried to another PC brings the old PC's file with it, and CS2 throws away the
+// video settings of a card that is not there.
+inline std::string CardOf(const std::string & videoFile) {
+    const std::vector<std::string> vendor = VdfValues(videoFile, "VendorID"), device = VdfValues(videoFile, "DeviceID");
+    return vendor.empty() || device.empty() ? std::string() : vendor[0] + ":" + device[0];
+}
+
 // ---------------------------------------------------------------------------------
 // The OpenXR runtime
 // ---------------------------------------------------------------------------------
@@ -178,6 +186,17 @@ inline std::string LowerAscii(const std::string & text) {
 
 inline bool IsSteamVrRuntime(const std::string & manifest) {
     return std::string::npos != LowerAscii(manifest).find("steamxr");
+}
+
+// Proton's own OpenXR, which hands everything on to SteamVR on the Linux side.
+const char * const kProtonRuntime = "C:\\openxr\\wineopenxr64.json";
+
+// Proton shows the whole Linux disk as drive Z.
+inline std::string FromLinuxPath(const std::string & path) {
+    if (path.empty() || '/' != path[0]) return path;
+    std::string out = "Z:" + path;
+    for (size_t i = 0; i < out.size(); i++) if ('/' == out[i]) out[i] = '\\';
+    return out;
 }
 
 inline bool IsMetaRuntime(const std::string & manifest) {
@@ -488,6 +507,7 @@ inline std::string PlainLine(const std::string & line) {
 }
 
 struct Machine {
+    bool onLinux = false;         // in Proton; Steam and SteamVR run outside, on the Linux side
     bool cs2Running = false;
     bool steamVrRunning = false;
     bool metaServiceRunning = false;
@@ -512,7 +532,10 @@ inline std::vector<Problem> Preflight(const Machine & m, const std::string & run
                             " zip and keep its folders as they are. If it was there and has gone,"
                             " your antivirus took it." });
     }
-    if (!m.cs2Found) {
+    if (!m.cs2Found && m.onLinux) {
+        p.push_back({ true, "The Windows CS2 is not there. On Linux start cs2vr-linux.sh and not this program:"
+                            " it finds CS2 and says what Steam needs. See LINUX.md." });
+    } else if (!m.cs2Found) {
         p.push_back({ true, "Counter-Strike 2 was not found in any Steam library. Pass --cs2 <folder> if"
                             " it is somewhere Steam does not know about." });
     }
@@ -524,14 +547,24 @@ inline std::vector<Problem> Preflight(const Machine & m, const std::string & run
         p.push_back({ true, "CS2 is already running. Close it first: the VR part has to be there from the"
                             " start, and this launch must be the one with -insecure." });
     }
+    if (m.onLinux) {
+        // Proton asks SteamVR what it needs before CS2 starts, and only then.
+        if (!m.steamVrRunning) p.push_back({ true, "SteamVR is not running. Start it, wait for the headset and the controllers, then start this again." });
+        if (runtimeManifest.empty()) p.push_back({ true, "This Proton has no OpenXR in it. Pick Proton 10 for CS2 in Steam. See LINUX.md." });
+        return p;
+    }
     const bool steamVrRuntime = IsSteamVrRuntime(runtimeManifest);
     if (m.steamVrRunning && !runtimeManifest.empty() && !steamVrRuntime) {
         p.push_back({ !keepSteamVr, "SteamVR is running but the game would be given another VR runtime, and"
                                     " two of them fight over the headset until the game freezes. Close"
                                     " SteamVR, or add --runtime steamvr." });
     }
+    if (IsMetaRuntime(runtimeManifest) && !m.steamVrRunning) {
+        p.push_back({ false, "The game gets Meta's own link to the headset. If your Quest comes in over Steam Link or"
+                             " Virtual Desktop, connect it and start SteamVR first, then start this again." });
+    }
     if (steamVrRuntime && !m.steamVrRunning) {
-        p.push_back({ false, "SteamVR is not running yet. Start it and put the Index on; the game keeps"
+        p.push_back({ false, "SteamVR is not running yet. Start it and put the headset on; the game keeps"
                              " looking for the headset for about half a minute." });
     }
     if (runtimeManifest.empty()) {

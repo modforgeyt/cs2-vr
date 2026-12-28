@@ -88,3 +88,9 @@ change made here.
   newer; the old files are kept until the new ones run, and a stop halfway is undone at the next
   start. Settings stay, nothing about the player is sent, and `cs2vr update off` turns it off. The zip
   now has a list of its files, `files.txt`. The mod in the headset is that of 0.9.2.
+- 1.1.0: Linux, through Proton: `cs2vr-linux.sh` stands in CS2's launch options and starts the mod only when it is
+  asked to, `cs2vr.exe` knows Proton's OpenXR, Steam and SteamVR on the Linux side, a quad goes in front of the
+  world so that Proton 11.0 does not spoil the frame, and the window gets its size back from desktops that shrink it.
+  Layouts for Quest without a trackpad, Vive wands, Windows Mixed Reality, Odyssey, Reverb G2, Cosmos, Focus 3 and
+  Pico. The grip of controllers other than the Index has to be pressed further, so a resting finger is no crouch.
+  A folder carried to another PC starts again from that PC's video settings. Fixed: room for one more layer in a frame.

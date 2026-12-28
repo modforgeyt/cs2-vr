@@ -78,10 +78,12 @@ static std::map<std::string,float> val; // input path -> value
 static std::map<std::string,std::pair<float,float>> val2;
 template<class H> static uint64_t U(H h) { return (uint64_t)h; }
 static const char * S(XrPath p) { return p<paths.size()?paths[p].c_str():"?"; }
-static int g_instances;
+static int g_instances, g_led; static const bool g_wine = nullptr != GetProcAddress(GetModuleHandleA("ntdll.dll"), "wine_get_version");
+static const bool g_quest = nullptr != getenv("QUEST");
+static std::string g_with = "index";   // the controllers in the pretend player's hands
 #define F(ret,name) static ret XRAPI_CALL name
 F(XrResult,xrCreateInstance_m)(const XrInstanceCreateInfo*c, XrInstance*i){ EXPECT(c->type==XR_TYPE_INSTANCE_CREATE_INFO,"type"); for(uint32_t k=0;k<c->enabledExtensionCount;k++) printf("ext %s\n",c->enabledExtensionNames[k]); *i=(XrInstance)1; g_instances++; return XR_SUCCESS; }
-F(XrResult,xrEnumerateInstanceExtensionProperties_m)(const char*,uint32_t cap,uint32_t*n,XrExtensionProperties*p){ *n=2; if(cap){ strcpy(p[0].extensionName,XR_KHR_D3D11_ENABLE_EXTENSION_NAME); strcpy(p[1].extensionName,XR_FB_DISPLAY_REFRESH_RATE_EXTENSION_NAME);} return XR_SUCCESS; }
+F(XrResult,xrEnumerateInstanceExtensionProperties_m)(const char*,uint32_t cap,uint32_t*n,XrExtensionProperties*p){ static const char*const e[]={XR_KHR_D3D11_ENABLE_EXTENSION_NAME,XR_FB_DISPLAY_REFRESH_RATE_EXTENSION_NAME,XR_EXT_SAMSUNG_ODYSSEY_CONTROLLER_EXTENSION_NAME,XR_EXT_HP_MIXED_REALITY_CONTROLLER_EXTENSION_NAME,XR_BD_CONTROLLER_INTERACTION_EXTENSION_NAME}; *n=5; if(cap) for(int i=0;i<5;i++) strcpy(p[i].extensionName,e[i]); return XR_SUCCESS; }
 F(XrResult,ok1)(void*){return XR_SUCCESS;}
 // trouble: SteamVR gone, no room for the pictures, a controller switched off
 static bool g_lost, g_noPictures, g_leftOff, g_rightOff; static int g_asked;
@@ -111,15 +113,16 @@ struct Lay { int kind; XrPosef pose; float w,h; int sw; XrRect2Di r; XrFovf fov[
 static std::vector<Lay> last;
 static void CheckSub(const XrSwapchainSubImage & s){auto it=scs.find(U(s.swapchain));if(it==scs.end()){EXPECT(0,"dead swapchain in layer");return;}EXPECT(it->second.released>=0,"never released %dx%d",it->second.w,it->second.h);auto&r=s.imageRect;EXPECT(r.offset.x>=0&&r.offset.y>=0&&r.extent.width>0&&r.extent.height>0&&r.offset.x+r.extent.width<=it->second.w&&r.offset.y+r.extent.height<=it->second.h,"rect %d %d %d %d in %d %d",r.offset.x,r.offset.y,r.extent.width,r.extent.height,it->second.w,it->second.h);EXPECT(s.imageArrayIndex==0,"array");}
 static void CheckQ(const XrQuaternionf&q){float n=q.x*q.x+q.y*q.y+q.z*q.z+q.w*q.w;EXPECT(fabsf(n-1)<0.01f,"quat %f",n);}
-F(XrResult,xrEndFrame_m)(XrSession,const XrFrameEndInfo*e){ends++;EXPECT(ends==begins,"end w/o begin");EXPECT(e->displayTime>0,"time");EXPECT(e->layerCount<=16,"layers %u",e->layerCount);last.clear();for(uint32_t i=0;i<e->layerCount;i++){auto*l=e->layers[i];if(l->type==XR_TYPE_COMPOSITION_LAYER_PROJECTION){auto*p=(const XrCompositionLayerProjection*)l;Lay x={0};EXPECT(p->viewCount==2,"views");for(int k=0;k<2;k++){CheckSub(p->views[k].subImage);CheckQ(p->views[k].pose.orientation);x.fov[k]=p->views[k].fov;x.eye[k]=p->views[k].pose;}EXPECT(spaces.count(U(p->space)),"space");last.push_back(x);}else if(l->type==XR_TYPE_COMPOSITION_LAYER_QUAD){auto*q=(const XrCompositionLayerQuad*)l;Lay x={1};CheckSub(q->subImage);CheckQ(q->pose.orientation);EXPECT(q->size.width>0&&q->size.height>0&&q->size.width<100,"size %f %f",q->size.width,q->size.height);EXPECT(spaces.count(U(q->space)),"space");x.pose=q->pose;x.w=q->size.width;x.h=q->size.height;x.sw=scs[U(q->subImage.swapchain)].w;x.r=q->subImage.imageRect;x.sc=(int)U(q->subImage.swapchain);last.push_back(x);}else EXPECT(0,"layer type");}return XR_SUCCESS;}
-F(XrResult,xrLocateViews_m)(XrSession,const XrViewLocateInfo*,XrViewState*s,uint32_t,uint32_t*n,XrView*v){*n=2;s->viewStateFlags=XR_VIEW_STATE_POSITION_VALID_BIT|XR_VIEW_STATE_ORIENTATION_VALID_BIT;for(int e=0;e<2;e++){float side=e?1.f:-1.f;/* eyes canted 5 degrees outwards, like an Index */ XrQuaternionf q=Q(head.yaw,head.pitch);XrQuaternionf c=Q(-side*5,0);XrQuaternionf r={q.w*c.x+q.x*c.w+q.y*c.z-q.z*c.y,q.w*c.y-q.x*c.z+q.y*c.w+q.z*c.x,q.w*c.z+q.x*c.y-q.y*c.x+q.z*c.w,q.w*c.w-q.x*c.x-q.y*c.y-q.z*c.z};v[e].pose.orientation=r;float d[3];AfxVrMath::QuatRotate(q.x,q.y,q.z,q.w,side*.032f,0,0,d[0],d[1],d[2]);v[e].pose.position={head.x+d[0],head.y+d[1],head.z+d[2]};float in=45.f*M_PI/180,out=50.f*M_PI/180;v[e].fov={e?-in:-out,e?out:in,.9f,-.9f};}return XR_SUCCESS;}
+F(XrResult,xrEndFrame_m)(XrSession,const XrFrameEndInfo*e){ends++;EXPECT(ends==begins,"end w/o begin");EXPECT(e->displayTime>0,"time");EXPECT(e->layerCount<=16,"layers %u",e->layerCount);last.clear();uint32_t from=0;/* on Linux a quad too small to see goes in front of the world, for Proton */if(g_wine&&e->layerCount>1&&(e->layers[0]->type==XR_TYPE_COMPOSITION_LAYER_PROJECTION||e->layers[1]->type==XR_TYPE_COMPOSITION_LAYER_PROJECTION)){auto*q=(const XrCompositionLayerQuad*)e->layers[0];EXPECT(q->type==XR_TYPE_COMPOSITION_LAYER_QUAD&&q->size.width<=.001f,"nothing in front of the world");if(q->type==XR_TYPE_COMPOSITION_LAYER_QUAD){CheckSub(q->subImage);from=1;g_led++;}}
+ for(uint32_t i=from;i<e->layerCount;i++){auto*l=e->layers[i];if(l->type==XR_TYPE_COMPOSITION_LAYER_PROJECTION){auto*p=(const XrCompositionLayerProjection*)l;Lay x={0};EXPECT(p->viewCount==2,"views");for(int k=0;k<2;k++){CheckSub(p->views[k].subImage);CheckQ(p->views[k].pose.orientation);x.fov[k]=p->views[k].fov;x.eye[k]=p->views[k].pose;}EXPECT(spaces.count(U(p->space)),"space");last.push_back(x);}else if(l->type==XR_TYPE_COMPOSITION_LAYER_QUAD){auto*q=(const XrCompositionLayerQuad*)l;Lay x={1};CheckSub(q->subImage);CheckQ(q->pose.orientation);EXPECT(q->size.width>0&&q->size.height>0&&q->size.width<100,"size %f %f",q->size.width,q->size.height);EXPECT(spaces.count(U(q->space)),"space");x.pose=q->pose;x.w=q->size.width;x.h=q->size.height;x.sw=scs[U(q->subImage.swapchain)].w;x.r=q->subImage.imageRect;x.sc=(int)U(q->subImage.swapchain);last.push_back(x);}else EXPECT(0,"layer type");}return XR_SUCCESS;}
+F(XrResult,xrLocateViews_m)(XrSession,const XrViewLocateInfo*,XrViewState*s,uint32_t,uint32_t*n,XrView*v){*n=2;s->viewStateFlags=XR_VIEW_STATE_POSITION_VALID_BIT|XR_VIEW_STATE_ORIENTATION_VALID_BIT;for(int e=0;e<2;e++){float side=e?1.f:-1.f;/* eyes canted 5 degrees outwards, like an Index */ XrQuaternionf q=Q(head.yaw,head.pitch);XrQuaternionf c=Q(-side*5,0);XrQuaternionf r={q.w*c.x+q.x*c.w+q.y*c.z-q.z*c.y,q.w*c.y-q.x*c.z+q.y*c.w+q.z*c.x,q.w*c.z+q.x*c.y-q.y*c.x+q.z*c.w,q.w*c.w-q.x*c.x-q.y*c.y-q.z*c.z};v[e].pose.orientation=r;float d[3];AfxVrMath::QuatRotate(q.x,q.y,q.z,q.w,side*.032f,0,0,d[0],d[1],d[2]);v[e].pose.position={head.x+d[0],head.y+d[1],head.z+d[2]};float in=45.f*M_PI/180,out=50.f*M_PI/180;v[e].fov={e?-in:-out,e?out:in,.9f,-.9f};if(g_quest){/* flat eyes, that see further down than up */v[e].pose.orientation=q;in=40.f*M_PI/180;out=54.f*M_PI/180;v[e].fov={e?-in:-out,e?out:in,.77f,-.96f};}}return XR_SUCCESS;}
 F(XrResult,xrStringToPath_m)(XrInstance,const char*s,XrPath*p){for(size_t i=1;i<paths.size();i++)if(paths[i]==s){*p=i;return XR_SUCCESS;}paths.push_back(s);*p=paths.size()-1;return XR_SUCCESS;}
 F(XrResult,xrCreateActionSet_m)(XrInstance,const XrActionSetCreateInfo*,XrActionSet*s){*s=(XrActionSet)9;return XR_SUCCESS;}
 F(XrResult,xrCreateAction_m)(XrActionSet,const XrActionCreateInfo*c,XrAction*a){Act x{c->actionType,c->actionName};for(char ch:x.name)EXPECT((ch>='a'&&ch<='z')||(ch>='0'&&ch<='9')||ch=='-'||ch=='_'||ch=='.',"action name %s",c->actionName);EXPECT(localized.insert(c->localizedActionName).second,"dup %s",c->localizedActionName);for(auto&k:acts)EXPECT(k.second.name!=x.name,"dup name %s",c->actionName);for(uint32_t i=0;i<c->countSubactionPaths;i++)x.subs.push_back(c->subactionPaths[i]);acts[++nextH]=x;*a=(XrAction)nextH;return XR_SUCCESS;}
 F(XrResult,xrSuggestInteractionProfileBindings_m)(XrInstance,const XrInteractionProfileSuggestedBinding*s){std::string p=S(s->interactionProfile);printf("profile %s, %u bindings\n",p.c_str(),s->countSuggestedBindings);
  static const std::set<std::string> idx={"system/click","system/touch","a/click","a/touch","b/click","b/touch","squeeze/value","squeeze/force","trigger/click","trigger/value","trigger/touch","thumbstick","thumbstick/x","thumbstick/y","thumbstick/click","thumbstick/touch","trackpad","trackpad/x","trackpad/y","trackpad/force","trackpad/touch","grip/pose","aim/pose"};
  static const std::set<std::string> tl={"x/click","y/click","menu/click"},tr={"a/click","b/click"},tb={"squeeze/value","trigger/value","thumbstick","thumbstick/click","grip/pose","aim/pose"};
- for(uint32_t i=0;i<s->countSuggestedBindings;i++){std::string b=S(s->suggestedBindings[i].binding);EXPECT(acts.count(U(s->suggestedBindings[i].action)),"unknown action");bool left=b.find("/user/hand/left/")==0;std::string r=b.substr(left?16:17);Act&a=acts[U(s->suggestedBindings[i].action)];if(r=="output/haptic"){EXPECT(a.type==XR_ACTION_TYPE_VIBRATION_OUTPUT,"haptic type");continue;}EXPECT(r.find("input/")==0,"path %s",b.c_str());r=r.substr(6);bool good=p.find("index")!=std::string::npos?idx.count(r):(tb.count(r)||(left?tl:tr).count(r));EXPECT(good,"unsupported %s %s",p.c_str(),b.c_str());bool isPose=r.find("pose")!=std::string::npos;EXPECT(isPose==(a.type==XR_ACTION_TYPE_POSE_INPUT),"pose type %s",b.c_str());bool isV2=r=="thumbstick"||r=="trackpad";EXPECT(isV2==(a.type==XR_ACTION_TYPE_VECTOR2F_INPUT),"vec type %s",b.c_str());if(p.find("index")!=std::string::npos)bound[U(s->suggestedBindings[i].action)].insert(b);}return XR_SUCCESS;}
+ for(uint32_t i=0;i<s->countSuggestedBindings;i++){std::string b=S(s->suggestedBindings[i].binding);EXPECT(acts.count(U(s->suggestedBindings[i].action)),"unknown action");bool left=b.find("/user/hand/left/")==0;std::string r=b.substr(left?16:17);Act&a=acts[U(s->suggestedBindings[i].action)];if(r=="output/haptic"){EXPECT(a.type==XR_ACTION_TYPE_VIBRATION_OUTPUT,"haptic type");continue;}EXPECT(r.find("input/")==0,"path %s",b.c_str());r=r.substr(6);bool good=p.find("index")!=std::string::npos?idx.count(r):p.find("oculus")!=std::string::npos?(tb.count(r)||(left?tl:tr).count(r)):/* test-controls has the others */true;EXPECT(good,"unsupported %s %s",p.c_str(),b.c_str());bool isPose=r.find("pose")!=std::string::npos;EXPECT(isPose==(a.type==XR_ACTION_TYPE_POSE_INPUT),"pose type %s",b.c_str());bool isV2=r=="thumbstick"||r=="trackpad";EXPECT(isV2==(a.type==XR_ACTION_TYPE_VECTOR2F_INPUT),"vec type %s",b.c_str());if(p.find(g_with)!=std::string::npos)bound[U(s->suggestedBindings[i].action)].insert(b);}return XR_SUCCESS;}
 F(XrResult,xrAttachSessionActionSets_m)(XrSession,const XrSessionActionSetsAttachInfo*){return XR_SUCCESS;}
 F(XrResult,xrSyncActions_m)(XrSession,const XrActionsSyncInfo*){return focused?XR_SUCCESS:XR_SESSION_NOT_FOCUSED;}
 static bool Find(const XrActionStateGetInfo*g,std::string&out){auto it=acts.find(U(g->action));if(it==acts.end()){EXPECT(0,"state of unknown action");return false;}if(g->subactionPath){bool has=false;for(auto s:it->second.subs)has|=s==g->subactionPath;EXPECT(has,"subpath not declared for %s",it->second.name.c_str());}for(auto&b:bound[U(g->action)])if(!g->subactionPath||b.find(S(g->subactionPath))==0){out=b;return true;}return false;}
@@ -681,7 +684,46 @@ static void HoldRun(){
   printf("== hold, no left controller\n");Ak();facts.weaponId=6009;Off();RunFor(500);EXPECT(Worst(2500)>1,"nothing to compare with");g_leftOff=true;RunFor(3200);w=Worst(1500);EXPECT(w<.15f,"shakes without a left controller: %.2f",w);g_leftOff=false;
   printf("== hold, a knife is not a gun\n");strcpy(facts.weapon,"weapon_knife");facts.item=42;facts.weaponId=6003;facts.clip=-1;RunFor(900);w=Worst(1500);EXPECT(w<.15f,"the knife shakes: %.2f",w);
 }
-int main(int argc,char**argv){bool hands=argc>1;bool trouble=argc>1&&!strcmp(argv[1],"trouble"),knife=argc>1&&!strncmp(argv[1],"knife",5);g_plain=argc>1&&strstr(argv[1],"plain");
+// The other controllers: everything a player does, with each one's own buttons.
+static bool g_withBelt; static void With() {
+  const bool touch=g_with=="oculus",wand=g_with=="vive_controller"; auto pad=[&](const char*h,float x,float y,int d){val2[std::string(h)+"trackpad"]={x,y};val[std::string(h)+"trackpad/click"]=(float)d;};
+  auto up=[&]{val.clear();val2.clear();Frames(8);}; auto sheet=[&]{int full=0;for(auto&l:last)if(l.kind==1&&l.r.extent.height==560)full++;return full;};
+  wheel=0;if(g_withBelt){Carry({7,1,42});Wait(300);   // looking the weapon over is another button where the belt has the weapons
+    keys.clear();if(touch)val2[R "thumbstick"]={0,1};else val[R "menu/click"]=1;Frames(5);up();EXPECT(keys.size()==2&&IsKey(keys[0].first,'F'),"inspect %d",(int)keys.size());
+    if(g_with=="microsoft"){keys.clear();pad(R,0,0,1);Frames(5);up();EXPECT(keys.size()==2&&IsKey(keys[0].first,'F'),"inspect with the pad %d",(int)keys.size());}
+    keys.clear();if(touch)val2[R "thumbstick"]={0,-1};else pad(R,0,-.9f,0);Frames(5);up();EXPECT(keys.empty()&&!wheel,"something else %d",(int)keys.size());return;}
+  // walk
+  keys.clear();if(wand)val2[L "trackpad"]={0,1};else val2[L "thumbstick"]={0,1};Frames(5);EXPECT(KeyDown('W'),"walk");up();EXPECT(!KeyDown('W'),"walk stop");
+  // turn
+  float off=AfxVr_YawOffsetDegrees();if(wand)pad(R,.9f,0,1);else val2[R "thumbstick"]={1,0};Frames(5);up();EXPECT(Diff(AfxVr_YawOffsetDegrees(),off)>10,"turn");
+  if(wand){off=AfxVr_YawOffsetDegrees();pad(R,.9f,0,0);Frames(5);up();EXPECT(Diff(AfxVr_YawOffsetDegrees(),off)<1,"a resting thumb turned");}
+  // jump
+  keys.clear();if(touch)val[R "a/click"]=1;else pad(R,0,.9f,1);Frames(4);EXPECT(KeyDown(VK_SPACE),"jump");up();EXPECT(!KeyDown(VK_SPACE),"jump up");
+  // the other fire
+  rightDown=0;if(touch)val[R "b/click"]=1;else pad(R,0,-.9f,1);Frames(4);EXPECT(rightDown==1,"other fire %d",rightDown);up();
+  // fire and use
+  leftDown=0;val[R "trigger/value"]=1;Frames(4);EXPECT(leftDown==1,"fire");up();keys.clear();val[L "trigger/value"]=1;Frames(4);EXPECT(KeyDown('E'),"use");up();
+  // crouch: a finger that rests is not a grip
+  const char*sq=touch?L "squeeze/value":L "squeeze/click";
+  if(touch){val[sq]=.4f;Frames(4);EXPECT(!KeyDown(VK_CONTROL),"a resting finger crouched");}
+  val[sq]=1;Frames(4);EXPECT(KeyDown(VK_CONTROL),"crouch");up();EXPECT(!KeyDown(VK_CONTROL),"crouch stop");
+  // magazine out: with the hand reload off this is the reload key
+  keys.clear();if(wand)pad(R,0,0,1);else val[R "thumbstick/click"]=1;Frames(5);up();EXPECT(keys.size()==2&&IsKey(keys[0].first,'R'),"reload %d",(int)keys.size());
+  // scoreboard, buy
+  if(touch)val[L "x/click"]=1;else if(wand)pad(L,-.9f,0,1);else pad(L,0,.9f,1);Frames(4);EXPECT(sheet()==1,"scoreboard");up();EXPECT(sheet()==0,"scoreboard away");
+  keys.clear();if(touch)val[L "y/click"]=1;else if(wand)pad(L,.9f,0,1);else pad(L,0,-.9f,1);Frames(4);up();{int b=0;for(auto&k:keys)b+=IsKey(k.first,'B')?1:0;EXPECT(b==2,"buy %d of %d",b,(int)keys.size());}/* a wand walks where it is pressed */
+  // slow walk: a tap
+  auto stick=[&](int d){if(wand)pad(L,0,0,d);else val[L "thumbstick/click"]=(float)d;};
+  keys.clear();stick(1);Frames(4);up();EXPECT(KeyDown(VK_SHIFT),"slow walk");stick(1);Frames(4);up();EXPECT(!KeyDown(VK_SHIFT),"slow walk off");
+  // the VR menu: the menu button, and on a Quest the left stick held, which is no step
+  auto menu=[&]{return nullptr!=ByW(1024);};EXPECT(!menu(),"menu already up");
+  val[L "menu/click"]=1;Frames(4);up();Frames(20);EXPECT(menu(),"menu button");val[L "menu/click"]=1;Frames(4);up();EXPECT(!menu(),"menu button again");
+  if(touch){for(int i=0;i<2;i++){stick(1);Wait(900);up();Frames(20);EXPECT(menu()==!i,"held stick %d",i);EXPECT(!KeyDown(VK_SHIFT),"held stick walked slowly");}}
+  else if(!wand){stick(1);Wait(900);up();EXPECT(!menu(),"held stick with a pad");if(KeyDown(VK_SHIFT)){stick(1);Frames(4);up();}}
+  printf("with %s: %d frames had the quad in front\n",g_with.c_str(),g_led);
+}
+
+int main(int argc,char**argv){bool hands=argc>1;if(argc>1&&!strncmp(argv[1],"with-",5)){g_with=argv[1]+5;if(g_with.back()=='+'){g_with.pop_back();g_withBelt=true;}else hands=false;}bool trouble=argc>1&&!strcmp(argv[1],"trouble"),knife=argc>1&&!strncmp(argv[1],"knife",5);g_plain=argc>1&&strstr(argv[1],"plain");
   setvbuf(stdout,0,_IONBF,0);
   char me[MAX_PATH];GetModuleFileNameA(0,me,MAX_PATH);SetEnvironmentVariableA("AFXVR_OPENXR_LOADER",me);bool scene=argc>1&&!strncmp(argv[1],"scene",5);SetEnvironmentVariableA("AFXVR_MATCH",scene?"0":"1");SetEnvironmentVariableA("AFXVR_MENU_ROOM",scene?"1":"0");
   CreateDirectoryA("set",0);FILE*mk=fopen("set\\starting","w");fclose(mk);SetEnvironmentVariableA("AFXVR_SETTINGS","set");remove("set\\cs2vr.ini");remove("set\\menu-room");if(scene&&strstr(argv[1],"crash")){FILE*f=fopen("set\\menu-room","w");fclose(f);}{FILE*f=fopen("set\\cs2vr.ini","w");/* a detailed belt takes a tenth of a second a frame without a graphics card */if(!getenv("DETAIL"))fputs("gear=0\n",f);if(strcmp(argc>1?argv[1]:"","body")&&!getenv("BODY"))fputs("body=0\n",f);if(strcmp(argc>1?argv[1]:"","hold"))fputs("sway=0\n",f);if(argc>1&&!strcmp(argv[1],"rack-off"))fputs("rackWaste=0\n",f);if(!hands||g_plain)fputs(g_plain?"grenadeByHand=0\nknifeSwing=0\n":"belt=0\nhandReload=0\n",f);fclose(f);}
@@ -696,7 +738,7 @@ int main(int argc,char**argv){bool hands=argc>1;bool trouble=argc>1&&!strcmp(arg
   if(scene){SceneRun(strstr(argv[1],"crash"),strstr(argv[1],"never"));printf("DONE fails=%d\n",g_fail);return g_fail?1:0;}
   printf("== map, team menu\n");g_level="de_dust2";facts.valid=true;facts.team=0;cursorShowing=true;Wait(400);
   EXPECT(last.size()&&last[0].kind==0,"no world");for(auto&l:last)printf("  layer %d sw %d\n",l.kind,l.sw);
-  val[L "b/click"]=1;Frames(3);val[L "b/click"]=0;Frames(5);bool j=false;for(auto&s:g_sent)j|=s=="jointeam 3";EXPECT(j,"jointeam");
+  if(g_with!="index"){const bool w=g_with[0]=='v';val[L "y/click"]=val[L "trackpad/click"]=1;val2[L "trackpad"]={w?.9f:0,w?0:-.9f};}val[L "b/click"]=1;Frames(3);val.clear();val2.clear();Frames(5);bool j=false;for(auto&s:g_sent)j|=s=="jointeam 3";EXPECT(j,"jointeam");
   facts.team=3;facts.alive=true;facts.health=100;facts.clip=30;strcpy(facts.weapon,"weapon_ak47");cursorShowing=false;Wait(400);
   printf("== playing\n");for(auto&l:last)printf("  layer %d sw %d %.2f %.2f %.2f size %.2f %.2f rect %d %d %d %d\n",l.kind,l.sw,l.pose.position.x,l.pose.position.y,l.pose.position.z,l.w,l.h,l.r.offset.x,l.r.offset.y,l.r.extent.width,l.r.extent.height);
   strcpy(facts.name,"Gr;e\"g");
@@ -707,6 +749,7 @@ int main(int argc,char**argv){bool hands=argc>1;bool trouble=argc>1&&!strcmp(arg
   if(argc>1&&!strcmp(argv[1],"hold")){Wait(800);HoldRun();printf("DONE fails=%d\n",g_fail);return g_fail?1:0;}
   if(argc>1&&!strncmp(argv[1],"rack",4)){Wait(800);RackRun(strstr(argv[1],"off"));printf("DONE fails=%d\n",g_fail);return g_fail?1:0;}
   if(argc>1&&!strcmp(argv[1],"radio")){Wait(800);RadioRun();printf("DONE fails=%d\n",g_fail);return g_fail?1:0;}
+  if(argc>1&&!strncmp(argv[1],"with-",5)){With();printf("DONE fails=%d\n",g_fail);return g_fail?1:0;}
   if(knife){Knife();printf("DONE fails=%d\n",g_fail);return g_fail?1:0;}
   if(hands){Hands();printf("DONE fails=%d\n",g_fail);return g_fail?1:0;}
   // aim

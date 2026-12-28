@@ -132,6 +132,26 @@ bool IsAbsolutePath(const std::string & path) {
         || (path.size() >= 2 && '\\' == path[0] && '\\' == path[1]);
 }
 
+// --- Linux -------------------------------------------------------------------------------
+
+// There this program runs in Proton, Valve's Wine, started by cs2vr-linux.sh. Wine says so in a
+// function that Windows does not have.
+bool OnLinux() {
+    static const bool wine = [] {
+        HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
+        return ntdll && nullptr != GetProcAddress(ntdll, "wine_get_version");
+    }();
+    return wine;
+}
+
+// What cs2vr-linux.sh knows and Proton does not show: read once, and not handed on to the game.
+std::string TakeFromLinux(const wchar_t * name) {
+    wchar_t text[4096];
+    const DWORD n = GetEnvironmentVariableW(name, text, 4096);
+    SetEnvironmentVariableW(name, nullptr);
+    return n && n < 4096 ? Narrow(std::wstring(text, n)) : std::string();
+}
+
 // --- the registry ----------------------------------------------------------------------
 
 bool RegString(HKEY root, const wchar_t * key, const wchar_t * value, std::string & out) {
@@ -177,7 +197,10 @@ bool AnyProcessNamed(const std::vector<std::wstring> & names) {
 
 // --- finding the game ------------------------------------------------------------------
 
+std::string g_LinuxSteam;             // the real Steam folder; the one in Proton is a stand-in
+
 std::string SteamFolder() {
+    if (!g_LinuxSteam.empty()) return g_LinuxSteam;
     std::string steam;
     if (!RegString(HKEY_CURRENT_USER, L"Software\\Valve\\Steam", L"SteamPath", steam)
         && !RegString(HKEY_LOCAL_MACHINE, L"SOFTWARE\\WOW6432Node\\Valve\\Steam", L"InstallPath", steam)) {
@@ -196,7 +219,7 @@ std::vector<std::string> SteamLibraries() {
     if (ReadTextFile(JoinPath(JoinPath(steam, "steamapps"), "libraryfolders.vdf"), vdf)
         || ReadTextFile(JoinPath(JoinPath(steam, "config"), "libraryfolders.vdf"), vdf)) {
         std::vector<std::string> listed = VdfValues(vdf, "path");
-        libraries.insert(libraries.end(), listed.begin(), listed.end());
+        for (size_t i = 0; i < listed.size(); i++) libraries.push_back(FromLinuxPath(listed[i]));
     }
     return libraries;
 }
@@ -308,22 +331,31 @@ FILETIME WriteTime(const std::string & path) {
 }
 
 // The video file VR starts with. The first time it is a copy of the player's own, because
-// the game knows that one: it carries this PC's graphics card and driver in it.
+// the game knows that one: it carries this PC's graphics card and driver in it. The first
+// time on another PC as well: then the player's own file names another card than it did.
 bool PrepareVideoFile(const std::string & vrCfg, const std::vector<std::string> & folders,
                       const AfxVrSettings::Settings & settings) {
-    const std::string ours = JoinPath(vrCfg, "cs2_video.txt");
-    std::string text;
-    if (!ReadTextFile(ours, text) || text.empty()) {
-        std::string newest;
-        FILETIME best = {};
-        for (size_t i = 0; i < folders.size(); i++) {
-            std::string theirs = JoinPath(folders[i], "cs2_video.txt");
-            if (!FileExists(theirs)) continue;
-            FILETIME t = WriteTime(theirs);
-            if (newest.empty() || CompareFileTime(&t, &best) > 0) { newest = theirs; best = t; }
-        }
-        if (newest.empty() || !ReadTextFile(newest, text)) return false;
+    const std::string ours = JoinPath(vrCfg, "cs2_video.txt"), cardFile = JoinPath(vrCfg, "card.txt");
+    std::string newest, theirs;
+    FILETIME best = {};
+    for (size_t i = 0; i < folders.size(); i++) {
+        std::string file = JoinPath(folders[i], "cs2_video.txt");
+        if (!FileExists(file)) continue;
+        FILETIME t = WriteTime(file);
+        if (newest.empty() || CompareFileTime(&t, &best) > 0) { newest = file; best = t; }
     }
+    if (!newest.empty()) ReadTextFile(newest, theirs);
+
+    std::string text, before;
+    const std::string card = CardOf(theirs);
+    const bool have = ReadTextFile(ours, text) && !text.empty();
+    const bool moved = !card.empty() && ReadTextFile(cardFile, before) && before != card;
+    if (moved) Say("note  ", "Another graphics card than last time. The VR video settings start again from this PC's own.");
+    if (!have || moved) {
+        if (theirs.empty()) return false;
+        text = theirs;
+    }
+    if (!card.empty()) WriteTextFile(cardFile, card);
     AfxVrSettings::ApplyToVideoFile(text, settings);
     return WriteTextFile(ours, text);
 }
@@ -607,6 +639,28 @@ std::string AskForMap(const std::string & mode) {
 
 #include "Updater.inl"
 
+// --- orders from the Linux window ----------------------------------------------------------
+
+// One command to a line, until the game has gone.
+void FollowOrders(const std::string & path, HANDLE process) {
+    DeleteFileW(Widen(path).c_str());        // from an earlier game
+    while (WAIT_OBJECT_0 != WaitForSingleObject(process, 500)) {
+        std::string text;
+        if (!ReadTextFile(path, text) || text.empty()) continue;
+        DeleteFileW(Widen(path).c_str());
+        std::istringstream lines(text);
+        std::string line;
+        while (std::getline(lines, line)) {
+            line = PlainLine(line);
+            if (line.empty() || line.size() > 400) continue;
+            std::string refused;
+            if (SendToSession(line, refused)) Say("  sent  ", line + "   (the answer is in console.log)");
+            else Say("  no    ", refused);
+        }
+    }
+    Say("", "CS2 has exited.");
+}
+
 // --- the command line ------------------------------------------------------------------
 
 struct Arguments {
@@ -860,6 +914,11 @@ int wmain(int argc, wchar_t ** argv) {
         if (asked) return 0;
     }
 
+    // After the update, because a new version that was started there needs them as well.
+    const std::string linuxSteamVr = OnLinux() ? TakeFromLinux(L"CS2VR_STEAMVR") : std::string();
+    const std::string linuxPassword = OnLinux() ? TakeFromLinux(L"CS2VR_PASSWORD") : std::string();
+    if (OnLinux()) g_LinuxSteam = FromLinuxPath(TakeFromLinux(L"CS2VR_STEAM"));
+
     const std::string hookDll = JoinPath(hookDir, "AfxHookSource2.dll");
     const std::string cfgSource = JoinPath(here, "cfg");
 
@@ -870,6 +929,8 @@ int wmain(int argc, wchar_t ** argv) {
     machine.hookPresent = FileExists(hookDll);
     machine.cs2Running = AnyProcessNamed({ L"cs2.exe" });
     machine.steamVrRunning = AnyProcessNamed({ L"vrserver.exe", L"vrmonitor.exe", L"vrcompositor.exe" });
+    machine.onLinux = OnLinux();
+    if (machine.onLinux) machine.steamVrRunning = "1" == linuxSteamVr;
     machine.metaServiceRunning = AnyProcessNamed({ L"OVRServer_x64.exe" });
     machine.steamRunning = AnyProcessNamed({ L"steam.exe" });
 
@@ -883,12 +944,13 @@ int wmain(int argc, wchar_t ** argv) {
         Say(kBuildMatches == build.verdict ? "build     " : "build  !  ", build.message);
     }
 
-    std::vector<std::string> runtimes = RegValueNames(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Khronos\\OpenXR\\1\\AvailableRuntimes");
+    std::vector<std::string> runtimes = machine.onLinux ? std::vector<std::string>() : RegValueNames(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Khronos\\OpenXR\\1\\AvailableRuntimes");
     std::string activeRuntime;
-    RegString(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Khronos\\OpenXR\\1", L"ActiveRuntime", activeRuntime);
+    if (!machine.onLinux) RegString(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Khronos\\OpenXR\\1", L"ActiveRuntime", activeRuntime);
+    else if (FileExists(kProtonRuntime)) runtimes.push_back(activeRuntime = kProtonRuntime);
     // SteamVR that has never been made the machine's runtime is not in that list. It is
     // still there on the disk, in one of the libraries that were just read.
-    bool steamListed = false;
+    bool steamListed = machine.onLinux;
     for (size_t i = 0; i < runtimes.size(); i++) steamListed = steamListed || IsSteamVrRuntime(runtimes[i]);
     if (!steamListed) {
         std::vector<std::string> libraries = SteamLibraries();
@@ -981,6 +1043,8 @@ int wmain(int argc, wchar_t ** argv) {
         }
         if (HaveConsoleInput() && (info.password || !info.valid)) {
             args.options.password = AskHidden("  Password (Enter for none): ");
+        } else if (!linuxPassword.empty()) {
+            args.options.password = linuxPassword;       // cs2vr-linux.sh asked for it
         }
         if (!IsPlainPassword(args.options.password)) {
             Say("STOP  ", "The password can only have letters, digits, dots, dashes and underscores,"
@@ -1151,6 +1215,10 @@ int wmain(int argc, wchar_t ** argv) {
             }
         }
     }
+
+    // Steam takes the game for closed when this program ends, and nobody can type into it. The
+    // window that cs2vr-linux.sh runs in leaves what was typed there in a file.
+    if (OnLinux()) FollowOrders(JoinPath(JoinPath(settingsDir, "linux"), "orders.txt"), child.hProcess);
 
     // Not waited for: closing this window early leaves the game running, and the settings
     // it uses are not the player's own anyway.

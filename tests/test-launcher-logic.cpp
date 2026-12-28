@@ -323,6 +323,31 @@ static void TestQuoteArg() {
     CHECK_STR(QuoteArg("say \"hi\"").c_str(), "\"say \\\"hi\\\"\"");
 }
 
+static void TestLinux() {
+    check::Case("Linux paths, as Proton shows them");
+    CHECK_STR(FromLinuxPath("/home/g/My Games/cs2vr").c_str(), "Z:\\home\\g\\My Games\\cs2vr");
+    CHECK_STR(FromLinuxPath("/").c_str(), "Z:\\");
+    CHECK_STR(FromLinuxPath("").c_str(), "");
+    CHECK_STR(FromLinuxPath("D:\\Steam").c_str(), "D:\\Steam");
+
+    check::Case("may it start on Linux");
+    Machine m;
+    m.onLinux = m.steamRunning = m.hookPresent = m.cs2Found = m.steamVrRunning = true;
+    CHECK(Preflight(m, kProtonRuntime, false).empty());
+    m.steamVrRunning = false;                              // Proton asks SteamVR before CS2 starts
+    CHECK(1 == Preflight(m, kProtonRuntime, false).size() && Preflight(m, kProtonRuntime, true)[0].blocking);
+    m.steamVrRunning = true;
+    CHECK(1 == Preflight(m, "", false).size() && Preflight(m, "", false)[0].blocking);
+    m.cs2Found = false;                                    // started by hand and not by the script
+    CHECK(1 == Preflight(m, kProtonRuntime, false).size() && std::string::npos != Preflight(m, kProtonRuntime, false)[0].text.find("cs2vr-linux.sh"));
+    CHECK(!IsSteamVrRuntime(kProtonRuntime) && !IsMetaRuntime(kProtonRuntime));
+
+    check::Case("the graphics card a video file is from");
+    CHECK_STR(CardOf("\"video.cfg\"\n{\n\t\"Version\"\t\t\"15\"\n\t\"VendorID\"\t\t\"4318\"\n\t\"DeviceID\"\t\t\"9988\"\n}").c_str(), "4318:9988");
+    CHECK_STR(CardOf("\"video.cfg\"\n{\n\t\"VendorID\"\t\t\"4318\"\n}").c_str(), "");
+    CHECK_STR(CardOf("").c_str(), "");
+}
+
 static void TestPreflight() {
     check::Case("each reason not to start is said, with why it matters");
 
@@ -342,7 +367,7 @@ static void TestPreflight() {
     Machine early = ready; early.steamVrRunning = false;
     p = Preflight(early, steam, false);
     CHECK(1 == p.size() && !p[0].blocking);
-    CHECK(Preflight(early, meta, false).empty());
+    CHECK(1 == Preflight(early, meta, false).size() && !Preflight(early, meta, false)[0].blocking);     // a Quest over Steam Link needs SteamVR first
 
     Machine running = ready; running.cs2Running = true;
     p = Preflight(running, steam, false);
@@ -385,6 +410,7 @@ static void RunTests() {
     TestBuildGameArgs();
     TestQuoteArg();
     TestPreflight();
+    TestLinux();
 }
 
 CHECK_MAIN()

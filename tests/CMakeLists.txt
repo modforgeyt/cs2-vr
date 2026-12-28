@@ -121,6 +121,28 @@ endif()
 
 add_test(NAME hold COMMAND test-hold)
 
+# Every controller there is a layout for.
+add_executable(test-controls test-controls.cpp)
+
+if(MSVC)
+    target_compile_options(test-controls PRIVATE /W4)
+else()
+    target_compile_options(test-controls PRIVATE -Wall -Wextra)
+endif()
+
+add_test(NAME controls COMMAND test-controls)
+
+# The order of the layers in a frame, on Linux.
+add_executable(test-layers test-layers.cpp)
+
+if(MSVC)
+    target_compile_options(test-layers PRIVATE /W4)
+else()
+    target_compile_options(test-layers PRIVATE -Wall -Wextra)
+endif()
+
+add_test(NAME layers COMMAND test-layers)
+
 # Standing in CS2's main menu.
 add_executable(test-scene test-scene.cpp)
 

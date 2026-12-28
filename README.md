@@ -1,11 +1,40 @@
 # CS2 in VR
 
-Play Counter-Strike 2 on a Valve Index through SteamVR, against bots or on a private server.
+Play Counter-Strike 2 in PC VR, against bots or on a private server. For Windows 10 and 11, and for
+Linux that runs Steam and SteamVR.
 
-**This version (1.0.0) has never been run in real CS2 or a headset by the people who made it.**
+**This version (1.1.0) has never been run in real CS2 or a headset by the people who made it.**
 It builds, and aiming, all 34 guns, holding them with one or two hands, the hand reload, the
 walkie-talkie, your body, the belt and the bomb pass against a stand-in for the game. Real CS2 is what your test is for.
-The updater was tried against a pretend GitHub.
+See What has been tried, below. On Linux read `LINUX.md` first: starting is a little different there.
+
+## Headsets
+
+Any headset that SteamVR runs. The mod is a PC program: a Quest shows it over a link and does not
+run it by itself.
+
+| Headset | How | Buttons |
+|---|---|---|
+| Valve Index | SteamVR | its own layout |
+| Quest 2, 3, 3S, Pro | Steam Link or Virtual Desktop with SteamVR; on Windows also Meta's own Link | its own layout |
+| Vive, Vive Pro | SteamVR | its own layout, on the wands' trackpads |
+| Vive Cosmos, Focus 3 | SteamVR | the Quest's |
+| Windows Mixed Reality, Odyssey, Reverb G2 | SteamVR | their own layout |
+| Pico 4, Neo 3 | SteamVR | the Quest's |
+| PS VR2 with the PC adapter, Steam Frame, others | SteamVR | SteamVR fits them to one of these by itself, or you do it in SteamVR's controller settings |
+
+**A Quest over Steam Link:** put the headset on, open Steam Link and connect to the PC. SteamVR comes up
+by itself. Then start the mod. Use a cable or 5 GHz Wi-Fi with the PC on a cable. If Meta's own Link is on the PC too,
+SteamVR has to run before the mod does, or the game goes to Meta's.
+
+## What has been tried
+
+| | Tried | Not tried |
+|---|---|---|
+| Real CS2 | nothing yet | everything |
+| Headsets | a pretend one, with Index, Quest, Vive and Windows MR controllers | every real one |
+| Windows | the starter, the updater and the unit tests, on GitHub's Windows Server 2022 and 2025, close relatives of Windows 10 and 11 | Windows 10 and 11 themselves |
+| Linux | the starter in Ubuntu 24.04's own Wine, with a pretend Steam and a pretend CS2; window sizes under KDE's, GNOME's and Sway's window managers | Proton, SteamVR on Linux, any real Linux PC |
 
 ## What it does to your PC
 
@@ -19,16 +48,24 @@ The updater was tried against a pretend GitHub.
   are not signed, so Windows SmartScreen may warn too. GitHub shows a SHA-256 beside the zip on
   the release page: compare it with your file's (`Get-FileHash` in PowerShell) before you run
   anything, and do not turn your antivirus off.
+- On Windows 11, Smart App Control blocks programs that are not signed, and has no exception for single
+  ones. Where it is on, the mod does not start. New PCs often have it on: Windows Security, App &
+  browser control shows it. Whether to turn it off is your decision, and it protects more than this.
 - At each start it asks GitHub whether there is a new version of the mod. See Updates below.
 
 ## Install and start
 
-1. Close CS2. Download `cs2vr-1.0.0.zip` and unzip all of it into a folder of its own, somewhere you can write to, like Documents.
-2. Turn on the Index and start SteamVR. Wait until both controllers show as on.
+This is for Windows. For Linux see `LINUX.md`.
+
+1. Close CS2. Download `cs2vr-1.1.0.zip` and unzip all of it into a folder of its own, somewhere you can write to, like Documents.
+2. Turn on the headset and start SteamVR. Wait until both controllers show as on.
 3. Run `cs2vr.exe`. Press 1 for bots, then pick a mode and a map.
 4. Put the headset on once the window says it is sending frames.
 
 `cs2vr.exe check` looks for problems without starting the game.
+
+**On another PC:** unzip it there as well. If you copy the whole folder, your VR settings come along, and
+the graphics settings start again from that PC's own card.
 
 ## Updates
 
@@ -252,6 +289,8 @@ server kit, or on its own for a rented server.
 
 ## Controllers
 
+This is the Index. The others come after it.
+
 | | Left | Right |
 |---|---|---|
 | Stick | walk, the way you look | turn |
@@ -262,6 +301,25 @@ server kit, or on its own for a rented server.
 | A | scoreboard while held | jump |
 | B | buy menu | second fire: scope, silencer, stab, short throw |
 | Trackpad press | VR menu; hold for Escape | look at your weapon (inspect) |
+
+**Quest, Pico, Reverb G2, Cosmos, Focus 3:** the same, with X and Y for the left A and B. Two things are
+elsewhere, because they have no trackpad:
+
+- **VR menu:** hold the left stick down. The left menu button does it too, where SteamVR does not keep it.
+- **Look at your weapon:** push the right stick up.
+
+**Vive wands** have no stick and no A or B, so the trackpads do it all:
+
+| | Left | Right |
+|---|---|---|
+| Thumb on the pad | walk | |
+| Pad pressed left / right | scoreboard / buy menu | turn |
+| Pad pressed up / down | | jump / second fire |
+| Pad pressed in the middle | slow walk on / off | old magazine out; hold to drop the gun |
+| Menu button | VR menu; hold for Escape | look at your weapon |
+
+**Windows Mixed Reality and Odyssey** have the sticks, and no A or B: press the trackpad up for A and down for
+B. The left menu button is the VR menu. The right one, or the right trackpad's middle, looks at your weapon.
 
 On a CS2 screen, point with the right hand and pull the trigger. While you have no team,
 left A joins T and left B joins CT.
@@ -297,7 +355,7 @@ Then start a bot match in Practice and stop at the first check that fails.
    and Glock four times. Three rounds should fly out, and CS2's own number should go down by three.
    Pump a loaded Nova the same way. Fire with your left hand on the gun: nothing may fly out.
 9. Take the knife: a swing slashes once, a thrust stabs once, and walking or reaching for the
-   belt does nothing. Press the right trackpad to inspect it.
+   belt does nothing. Press the right trackpad (Quest: right stick up) to inspect it.
 10. Pull a grenade's pin and throw it. Light a molotov and throw that. Without the pin or the
    flame, the trigger must do nothing.
 11. Equip a weapon skin and a knife you own in normal CS2. See whether both show in a bot match,
@@ -319,6 +377,8 @@ addresses, so look it over first.
 ## Known limits
 
 - Every CS2 update can break this. It was made for the 16 December 2026 build (2000955).
+- The picture is made at the Index's size and shape, 2016 x 2240 for each eye at 100%. On another headset SteamVR
+  fits it; Resolution in the VR menu makes it finer or lighter.
 - 80 fps is a target. Nobody has measured it yet.
 - Spread is off in bot matches the starter program sets up (`weapon_accuracy_nospread 1`),
   so shots go where the gun points. The gun still climbs.
@@ -363,9 +423,10 @@ addresses, so look it over first.
 
 ## If something goes wrong
 
-- Nothing in the headset: close CS2, check SteamVR shows the Index, run `cs2vr.exe check`.
+- Nothing in the headset: close CS2, check SteamVR shows the headset, run `cs2vr.exe check`.
 - SteamVR closed or crashed: start it again, then press `r` and Enter in the cs2vr window.
-- Game too slow: left trackpad, Graphics, Preset, Performance. That also makes the belt simpler.
+- Game too slow: VR menu, Graphics, Preset, Performance. That also makes the belt simpler. It starts on
+  Balanced on every card. An RTX 3090 has less to spare than an RTX 4080, so try Performance there first if it stutters.
   Some settings need a restart.
 - An update does not go in: the line says why. You can always download the zip by hand and unzip it
   over this folder; `settings` stays.

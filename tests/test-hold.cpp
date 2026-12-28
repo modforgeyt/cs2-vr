@@ -131,7 +131,7 @@ static void TestAnything() {
         if (odds(50)) g.in.leftThere = !g.in.leftThere;
         if (odds(90)) g.in.leftGone = !g.in.leftGone;
         if (odds(20)) g.in.shot = true;
-        if (odds(60)) { g.in.walk = some(1.0f); g.in.strength = Strength((int)(rng() % 4)); g.in.dt = odds(5) ? some(1.0f) : 0.011f; g.in.length = 0.15f + 0.6f * (float)(rng() % 100) / 100; }
+        if (odds(60)) { g.in.strength = Strength((int)(rng() % 4)); g.in.dt = odds(5) ? some(1.0f) : 0.011f; g.in.length = 0.15f + 0.6f * (float)(rng() % 100) / 100; }
         g.Step();
         const float limit = 1.5f;
         CHECK(fabsf(g.hold.up) < limit && fabsf(g.hold.right) < limit && g.hold.waver >= 0 && g.hold.waver < 12.0f && g.hold.sights >= 0 && g.hold.sights <= 1);

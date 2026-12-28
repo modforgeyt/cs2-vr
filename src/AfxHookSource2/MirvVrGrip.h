@@ -168,7 +168,7 @@ inline bool LyingIn(int what, const V3 & half, Lying & out) {
 
 // Where the middle of a thrown thing is in the hand. A bottle is held by its lower half.
 inline V3 ThrownAt(const V3 & half) { return Vec(half.y > 0.080f ? 0.045f : half.y > 0.060f ? 0.010f : 0.004f, 0.020f, kPalmAt - half.z); }
-const float kKnifeLean = 0.26f;      // a knife points this far ahead of the thumb, in radians
+const float kKnifeLean = 0.45f;      // a knife points this far ahead of the thumb, in radians
 
 // The left hand on a pistol: its palm on the side of the grip that the right hand leaves free, its
 // fingers round the front of the right one's. From the grip, seen along the gun: right, up, back.

@@ -20,6 +20,7 @@
 struct AfxVrHidden {
     std::atomic<unsigned> pawnId{ 0 }, armsId{ 0 };      // entity handles; 0 for nothing
     std::atomic<unsigned> gun{ 0 };                      // 1: whatever it draws as the gun in the hand
+    std::atomic<int> item{ 0 };                          // and which that is, by its number, once it is there
     std::atomic<unsigned> legs{ 0 }, arms{ 0 }, guns{ 0 };       // how many times
 };
 extern AfxVrHidden g_AfxVrHidden;

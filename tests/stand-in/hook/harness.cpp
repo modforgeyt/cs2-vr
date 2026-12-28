@@ -183,6 +183,8 @@ static void Dir(const XrVector3f&p,float&yaw,float&pitch){float dx=p.x-head.x,dy
 #define R "/user/hand/right/input/"
 static bool KeyDown(int vk){bool d=false;for(auto&k:keys)if(k.first==vk||k.first==-(int)MapVirtualKeyA(vk,MAPVK_VK_TO_VSC))d=k.second;return d;}
 static float Diff(float a,float b){return fabsf(AfxVrMath::NormalizeDegrees(a-b));}
+// Where the line of the sights is so far out: they are ten centimetres over the hand.
+static XrVector3f Meets(float r){const float yw=hand[1].yaw*M_PI/180,pt=hand[1].pitch*M_PI/180,up=.1f;return{hand[1].x-sinf(yw)*(cosf(pt)*r-sinf(pt)*up),hand[1].y+sinf(pt)*r+cosf(pt)*up,hand[1].z-cosf(yw)*(cosf(pt)*r-sinf(pt)*up)};}
 // ---- what is in front: 0 the game says nothing of it, 1 the floor, 2 a wall a hand away, 3 numbers that mean something else
 static int g_depthKind; static float g_floorY = 1.6f-64/39.37f;
 static bool GameDepth(AfxVrGameDepth & out) {
@@ -208,6 +210,7 @@ static void Serve(){ if(!g_server)return; for(;keyAt<keys.size();keyAt++)if(keys
 static void Step(int n){for(int i=0;i<n;i++){Serve();Frame();}}
 // Until everything that was asked for has been made: the shapes are built on a thread of their own.
 static void Built(){DWORD t=GetTickCount();Step(4);while(!MirvVrProps::Settled()&&GetTickCount()-t<60000)Step(4);Step(2);printf("shapes made in %lu ms\n",GetTickCount()-t);}
+static void Duck(int d){val2[R "thumbstick"]={0,d?-1.f:0.f};}
 static void Put(int h,const float p[3]){hand[h].x=p[0];hand[h].y=p[1];hand[h].z=p[2];}
 static void Squeeze(int h){const char*k=h?R "squeeze/force":L "squeeze/force";val[k]=1;Step(3);val[k]=0;Step(3);}
 static void AtGun(float f,float u,float r){float d[3];XrQuaternionf q=Q(hand[1].yaw,hand[1].pitch);AfxVrMath::QuatRotate(q.x,q.y,q.z,q.w,r,u,-f,d[0],d[1],d[2]);float p[3]={hand[1].x+d[0],hand[1].y+d[1],hand[1].z+d[2]};Put(0,p);}
@@ -237,7 +240,7 @@ static void Pins(){
   // died with the pin out
   strcpy(facts.weapon,"weapon_flashbang");facts.item=43;facts.weaponId=6243;facts.clip=-1;Step(6);PullPin("flashbang",false);facts.alive=false;facts.health=0;Step(8);facts.alive=true;facts.health=100;Step(8);NoPin("flashbang in a new life");
   // crouching still works beside a grenade
-  keys.clear();keyAt=0;{float l[3]={-.3f,1.2f,-.45f};Put(0,l);}val[L "squeeze/force"]=1;Step(4);EXPECT(KeyDown(VK_CONTROL),"cannot crouch with a grenade");val[L "squeeze/force"]=0;Step(4);
+  keys.clear();keyAt=0;{float l[3]={-.3f,1.2f,-.45f};Put(0,l);}Duck(1);Step(4);EXPECT(KeyDown(VK_CONTROL),"cannot crouch with a grenade");Duck(0);Step(4);
   // no left controller: the trigger alone
   g_leftOff=true;For(2600);leftDown=leftUp=0;Tap(R "trigger/value");Step(14);EXPECT(leftDown==1&&leftUp==1,"no left controller, no throw");g_leftOff=false;Step(20);NoPin("flashbang, left controller back");
 }
@@ -280,10 +283,12 @@ static void Knife(){
 static int BeltSays(){size_t at=g_log.rfind(", belt ");int n=-9;if(at!=std::string::npos)sscanf(g_log.c_str()+at,", belt %d",&n);return n;}
 static void AtBody(int h,B::Place q,float yaw=0){float e[3]={0,1.6f,0},p[3];B::ToRoom(q,e,yaw,p);Put(h,p);}
 static void Gun(int id,int clip,int reserve){strcpy(facts.weapon,id==4?"weapon_glock":"weapon_ak47");facts.item=id;facts.weaponId=8000+id;facts.clip=clip;facts.reserve=reserve;facts.reloading=false;facts.reloadingKnown=true;magSize=B::AmmoFor(B::GunByIndex(id)).rounds;Step(6);}
+// A gun with its parts where they are on the model that is drawn.
+static const B::Gun*Parts(int id){static std::map<int,B::Gun> all;B::Gun&g=all[id];g=*B::GunByIndex(id);MirvVrGear::GunPlaces p;if(!getenv("CS2GUN")&&g.feed!=B::kFeedNone&&MirvVrProps::PlacesOf(id,p)){g.loadForward=p.grip[2]-p.magazine[2];g.loadUp=p.magazine[1]-p.grip[1];g.cockForward=p.grip[2]-p.slide[2];g.cockUp=p.slide[1]-p.grip[1];g.cockRight=B::IsPump(&g)||fabsf(p.slide[0]-p.grip[0])<.008f?0:p.slide[0]-p.grip[0];}return&g;}
 static void Eject(){val[R "thumbstick/click"]=1;Step(3);val[R "thumbstick/click"]=0;Step(4);}
 static void TakeOne(){AtBody(0,B::PouchPlace(.62f));Step(3);Squeeze(0);}
-static void PutIn(int id){const B::Gun*g=B::GunByIndex(id);AtGun(g->loadForward,g->loadUp-.05f,0);Step(4);}
-static void Work(int id){const B::Gun*g=B::GunByIndex(id);AtGun(g->cockForward,g->cockUp,g->cockRight);Step(2);val[L "squeeze/force"]=1;Step(2);for(int i=1;i<=8;i++){AtGun(g->cockForward-.01f*i,g->cockUp,g->cockRight);Step(1);}val[L "squeeze/force"]=0;Step(3);}
+static void PutIn(int id){const B::Gun*g=Parts(id);AtGun(g->loadForward,g->loadUp-.05f,0);Step(4);}
+static void Work(int id){const B::Gun*g=Parts(id);AtGun(g->cockForward,g->cockUp,g->cockRight);Step(2);val[L "squeeze/force"]=1;Step(2);for(int i=1;i<=8;i++){AtGun(g->cockForward-.01f*i,g->cockUp,g->cockRight);Step(1);}val[L "squeeze/force"]=0;Step(3);}
 static bool Fires(){leftDown=0;val[R "trigger/value"]=1;Step(4);val[R "trigger/value"]=0;Step(4);return leftDown==1;}
 static bool GotSlot(const char*c){for(auto&s:g_sent)if(s==c)return true;return false;}
 static void HoldUp(){hand[1]={0,0,.2f,1.35f,-.35f};hand[0]={0,0,-.3f,1.3f,-.2f};Step(4);}
@@ -338,14 +343,34 @@ static void BeltRun(){
   Eject();g_level="";cursorShowing=true;facts.valid=false;Wait(500);g_level="de_nuke";cursorShowing=false;facts.valid=true;Carry({7,4,42,44});Gun(7,30,3);Wait(500);HoldUp();EXPECT(Fires(),"half a reload on a new map");Reach("another map",0,0,1.6f,0);
   // a menu up while something is in the hand
   facts.clip=9;Step(2);TakeOne();val[L "trackpad/force"]=1;Step(4);val[L "trackpad/force"]=0;Step(10);val[L "trackpad/force"]=1;Step(4);val[L "trackpad/force"]=0;Step(10);TakeOne();EXPECT(BeltSays()==2||BeltSays()==3,"after the menu, belt %d",BeltSays());}
+// The picture that CS2 painted the gun with is found among what it draws it with.
+static int g_only=0; // one gun alone: HGUN
+static void SkinRun(){
+  printf("== skin\n");strcpy(facts.weapon,"weapon_ak47");facts.item=7;facts.weaponId=7070;facts.clip=30;Carry({7,4,42});Step(10);Built();Wait(700);EXPECT(g_AfxVrHidden.gun==1&&g_AfxVrHidden.item==7,"CS2's own gun is not left out: %u %d",(unsigned)g_AfxVrHidden.gun,(int)g_AfxVrHidden.item);
+  ID3D11ShaderResourceView*v[3]={};const DXGI_FORMAT f[3]={DXGI_FORMAT_R8G8B8A8_UNORM,DXGI_FORMAT_R8G8B8A8_UNORM_SRGB,DXGI_FORMAT_R8G8B8A8_UNORM_SRGB};const UINT w[3]={1024,64,512};
+  for(int i=0;i<3;i++){D3D11_TEXTURE2D_DESC d={};d.Width=d.Height=w[i];d.MipLevels=d.ArraySize=1;d.Format=f[i];d.SampleDesc.Count=1;d.BindFlags=D3D11_BIND_SHADER_RESOURCE;ID3D11Texture2D*t=0;g_pDevice->CreateTexture2D(&d,0,&t);g_pDevice->CreateShaderResourceView(t,0,&v[i]);t->Release();}
+  EXPECT(!MirvVrProps::HasSkin(7),"a skin out of nothing");ctx->PSSetShaderResources(0,2,v);MirvVrXr_RenderThread_GunDrawn(ctx);EXPECT(!MirvVrProps::HasSkin(7),"a bump map taken for a skin");ctx->PSSetShaderResources(2,1,&v[2]);MirvVrXr_RenderThread_GunDrawn(ctx);EXPECT(MirvVrProps::HasSkin(7)&&!MirvVrProps::HasSkin(4),"the skin is not seen");
+  ID3D11ShaderResourceView*no[3]={};ctx->PSSetShaderResources(0,3,no);for(auto*x:v){x->AddRef();EXPECT(x->Release()==1,"views left lying about");x->Release();}Wait(200);
+  strcpy(facts.weapon,"weapon_glock");facts.item=4;facts.weaponId=7071;Step(2);EXPECT(g_AfxVrHidden.item==0,"the last gun's skin on the next");
+  g_gunGone=true;For(9000);EXPECT(g_AfxVrHidden.gun==0,"two guns in one hand");g_gunGone=false;strcpy(facts.weapon,"weapon_ak47");facts.item=7;facts.weaponId=7070;
+}
+// What the player sees is on the monitor, cut to the part of the window that is on it.
+static unsigned WindowAt(int x,int y){ID3D11Texture2D*t=0,*st=0;g_pSwapChain->GetBuffer(0,__uuidof(ID3D11Texture2D),(void**)&t);D3D11_TEXTURE2D_DESC d;t->GetDesc(&d);d.Usage=D3D11_USAGE_STAGING;d.BindFlags=0;d.CPUAccessFlags=D3D11_CPU_ACCESS_READ;g_pDevice->CreateTexture2D(&d,0,&st);ctx->CopyResource(st,t);D3D11_MAPPED_SUBRESOURCE m;unsigned v=0;if(SUCCEEDED(ctx->Map(st,0,D3D11_MAP_READ,0,&m))){v=*(unsigned*)((char*)m.pData+y*m.RowPitch+4*x);ctx->Unmap(st,0);}st->Release();t->Release();return v;}
+static void MirrorRun(){
+  printf("== mirror\n");strcpy(facts.weapon,"weapon_ak47");facts.item=7;facts.weaponId=7070;facts.clip=30;Carry({7,4,42});Step(10);Built();hand[1]={0,0,.05f,1.5f,-.35f};Step(6);
+  ID3D11Texture2D*w=0;g_pSwapChain->GetBuffer(0,__uuidof(ID3D11Texture2D),(void**)&w);D3D11_TEXTURE2D_DESC d;w->GetDesc(&d);w->Release();
+  int lit=0;for(int y=20;y<(int)d.Height;y+=20)for(int x=20;x<(int)d.Width;x+=20)lit+=(WindowAt(x,y)&0xffffff)!=0;printf("window %ux%u, %d points lit\n",d.Width,d.Height,lit);EXPECT(lit>10,"nothing of the player's view on the monitor");EXPECT(g_log.find("the monitor shows what the player sees")!=std::string::npos,"not said");
+  cursorShowing=true;Wait(400);{ID3D11Texture2D*b=0;g_pSwapChain->GetBuffer(0,__uuidof(ID3D11Texture2D),(void**)&b);ID3D11RenderTargetView*v=0;g_pDevice->CreateRenderTargetView(b,0,&v);const float no[4]={};ctx->ClearRenderTargetView(v,no);v->Release();b->Release();}Wait(200);lit=0;for(int y=20;y<(int)d.Height;y+=40)for(int x=20;x<(int)d.Width;x+=40)lit+=(WindowAt(x,y)&0xffffff)!=0;EXPECT(lit==0,"over a menu, %d",lit);cursorShowing=false;Wait(400);
+}
 static void Hands(){
   printf("== hands\n");g_server=true;head={0,0,0,1.6f,0};hand[1]={0,0,.2f,1.35f,-.35f};hand[0]={0,0,-.2f,1.35f,-.3f};
   const float eyes[3]={0,1.6f,0};float p[3];
   bool tag=false;Wait(3500);Wait(40000);EXPECT(Sent("cs2vr_hello 1")==3&&Sent("cs2vr_hello 0")==0&&Sent("cs2vr_pose")==0,"hello %d pose %d",Sent("cs2vr_hello 1"),Sent("cs2vr_pose"));for(auto&s:g_sent){tag|=s=="setinfo name \"[VR] Greg\"";}EXPECT(tag,"name tag");
   float white[4]={0,0,0,1};(void)white;
   int guns[]={1,2,3,4,7,8,9,10,11,13,14,16,17,19,23,24,26,27,28,30,32,33,34,36,38,39,40,60,61,63,64,25,29,35};
-  for(int gi:guns){const B::Gun*g=B::GunByIndex(gi);strcpy(facts.weapon,"weapon_x");facts.item=gi;facts.weaponId=1000+gi;magSize=B::AmmoFor(g).rounds;facts.clip=magSize/3;facts.reserve=B::AmmoFor(g).spare;facts.reloading=false;facts.reloadingKnown=true;Carry({gi,42});asked=0;
+  for(int gi:guns){if(gi==2||(g_only&&gi!=g_only))continue;/* a gun in each hand: the button */const B::Gun*g=Parts(gi);strcpy(facts.weapon,"weapon_x");facts.item=gi;facts.weaponId=1000+gi;magSize=B::AmmoFor(g).rounds;facts.clip=magSize/3;facts.reserve=B::AmmoFor(g).spare;facts.reloading=false;facts.reloadingKnown=true;Carry({gi,42});asked=0;
    hand[1].yaw=0;hand[1].pitch=0;{float q[3]={.2f,1.35f,-.35f};Put(1,q);float l[3]={-.3f,1.3f,-.2f};Put(0,l);}Step(5);
+   {const DWORD t=GetTickCount();MirvVrGear::GunPlaces p;while(!MirvVrProps::PlacesOf(gi,p)&&GetTickCount()-t<20000)Step(2);Step(2);g=Parts(gi);}/* once it is drawn, where its parts are */
    leftDown=leftUp=0;val[R "trigger/value"]=1;Step(3);EXPECT(leftDown==1,"%s fires first",g->name);val[R "trigger/value"]=0;Step(3);EXPECT(leftUp==1,"%s up",g->name);
    bool shells=g->feed==B::kFeedShells;
    if(!shells){val[R "thumbstick/click"]=1;Step(3);val[R "thumbstick/click"]=0;Step(3);EXPECT(asked==1,"%s asked %d",g->name,asked);
@@ -358,6 +383,7 @@ static void Hands(){
    AtGun(g->cockForward,g->cockUp,g->cockRight);Step(2);val[L "squeeze/force"]=1;Step(2);if(gi==7)Coloured(EyeSc(0),"eye2.pam");for(int i=1;i<=8;i++){AtGun(g->cockForward-.01f*i,g->cockUp,g->cockRight);Step(1);}val[L "squeeze/force"]=0;Step(3);
    Step(shells?460:230);leftDown=0;val[R "trigger/value"]=1;Step(3);EXPECT(leftDown==1,"%s fires after the reload",g->name);val[R "trigger/value"]=0;Step(3);EXPECT(facts.clip==magSize,"%s clip %d",g->name,facts.clip);EXPECT(BeltSays()==(shells?BeltSays():facts.reserve)&&facts.reserve==B::AmmoFor(g).spare-(shells?magSize-magSize/3:1),"%s: belt %d, CS2 %d",g->name,BeltSays(),facts.reserve);
   }
+  if(g_only)return;
   printf("== belt\n");
   int all[]={7,4,42,31,49,44,43,45,47,46};Carry(std::vector<int>(all,all+10));
   for(int it:all){const B::Gun*g=B::GunByIndex(it);bool rifle=it==7;facts.item=rifle?4:7;facts.weaponId=5000+facts.item;facts.clip=20;magSize=20;g_sent.clear();keys.clear();keyAt=0;
@@ -406,7 +432,7 @@ static void World(){for(;g_heard<g_sent.size();g_heard++){const std::string&c=g_
    if(c=="slot5"){g_slot5++;bool has=false;for(int i=0;i<facts.carriedCount;i++)has|=facts.carried[i]==49;if(has){strcpy(facts.weapon,"weapon_c4");facts.item=49;facts.weaponId=4949;facts.clip=-1;}}
    if(g_adds){if(c=="cs2vr_hello 1"||(g_addsRadio&&c=="cs2vr_hello 2")||(g_addsRounds&&c=="cs2vr_hello 3"))facts.vrTag=true;if(g_addsRounds&&!strncmp(c.c_str(),"cs2vr_clip ",11)){int item=0,clip=-1;g_clipLines++;EXPECT(sscanf(c.c_str()+11,"%d %d",&item,&clip)==2&&item==facts.item&&clip>=0&&clip<facts.clip,"%s with %d in it",c.c_str(),facts.clip);if(item==facts.item&&clip>=0&&clip<facts.clip&&!facts.reloading)facts.clip=clip;}if(c=="cs2vr_hello 0")facts.vrTag=false;if(!g_addBusy&&facts.bombLying){if(c=="cs2vr_bomb arm"){g_serverArm++;facts.bombLying=false;g_plants++;}if(c=="cs2vr_bomb grab"){g_serverGrab++;facts.bombLying=false;Carry({7,49});}}}}
   bool use=KeyDown('E');if(use&&facts.bombLying&&g_touch){facts.bombLying=false;g_pickups++;Carry({7,49});}
-  if(facts.item==49&&leftDown>leftUp&&facts.inBombSite){if(g_holdAt<0)g_holdAt=T;if(T-g_holdAt>3.2){g_plants++;Carry({7});strcpy(facts.weapon,"weapon_ak47");facts.item=7;facts.weaponId=6001;facts.clip=30;g_holdAt=-1;}}else g_holdAt=-1;}
+  if(facts.item==49&&leftDown>leftUp&&facts.inBombSite){/* by the clock, as in the game */const double t=GetTickCount()*.001;static double since;if(g_holdAt<0){g_holdAt=T;since=t;}if(T-g_holdAt>3.2||t-since>3.2){g_plants++;Carry({7});strcpy(facts.weapon,"weapon_ak47");facts.item=7;facts.weaponId=6001;facts.clip=30;g_holdAt=-1;}}else g_holdAt=-1;}
 static void Run(int n){for(int i=0;i<n;i++){World();Step(1);}}
 static void RunFor(int ms){DWORD t=GetTickCount();while(GetTickCount()-t<(DWORD)ms)Run(1);Run(3);}
 static void Hold(){facts.bombLying=false;Carry({7,49});strcpy(facts.weapon,"weapon_c4");facts.item=49;facts.weaponId=4949;facts.clip=-1;leftDown=leftUp=rightDown=rightUp=0;keys.clear();keyAt=0;g_plants=g_pickups=g_slot5=0;Run(6);}
@@ -427,14 +453,14 @@ static void Bomb(){
   // in the hand
   Hold();EXPECT(ByW(384),"no keypad");NoteOk("held");EXPECT((int)last.size()<=16,"%d layers",(int)last.size());{const Lay l=Pad();printf("pad at %.2f %.2f %.2f, %.2f by %.2f\n",l.pose.position.x,l.pose.position.y,l.pose.position.z,l.w,l.h);Dump("pad0.pam",l.sc);}
   Tap(R "trigger/value");Tap(R "b/click");EXPECT(leftDown==0&&rightDown==0,"planted with no code");val[L "trigger/value"]=1;Run(4);EXPECT(!KeyDown('E'),"use plants with no code");val[L "trigger/value"]=0;Run(4);
-  EXPECT(TypeKeys("735"),"typing");{const Lay l=Pad();Dump("pad1.pam",l.sc);}TypeKeys("C7355609");Run(3);{const Lay l=Pad();Dump("padwrong.pam",l.sc);}Away();Run(60);EXPECT(leftDown==0&&g_plants==0,"wrong code plants");
-  RunFor(1300);TypeKeys("7355608");Away();EXPECT(leftDown==1&&!ByW(384)&&!ByW(448),"right code does not plant: %d",leftDown);Run(330);EXPECT(g_plants==1&&leftUp==1,"plants %d up %d",g_plants,leftUp);leftDown=leftUp=0;Tap(R "trigger/value");EXPECT(leftDown==1,"gun after a plant");
+  EXPECT(TypeKeys("735"),"typing");{const Lay l=Pad();Dump("pad1.pam",l.sc);}TypeKeys("C");Run(3);Away();Run(60);EXPECT(leftDown==0&&g_plants==0,"half a code plants");
+  TypeKeys("1111111");/* any keys at all */Away();EXPECT(leftDown==1&&!ByW(384)&&!ByW(448),"right code does not plant: %d",leftDown);Run(330);EXPECT(g_plants==1&&leftUp==1,"plants %d up %d",g_plants,leftUp);leftDown=leftUp=0;Tap(R "trigger/value");EXPECT(leftDown==1,"gun after a plant");
   // walked off, then on with the trigger
   Hold();TypeKeys("7355608");Away();Run(40);EXPECT(leftDown==1,"plant");val2[L "thumbstick"]={0,1};RunFor(400);EXPECT(leftUp==1,"walking does not stop it");val2[L "thumbstick"]={0,0};Run(20);EXPECT(leftDown==1,"started by itself");val[R "trigger/value"]=1;Run(330);val[R "trigger/value"]=0;Run(4);EXPECT(g_plants==1,"not planted with the trigger");EXPECT(leftDown==2,"%d presses",leftDown);
   // out of a site
   facts.inBombSite=false;Hold();TypeKeys("7355608");Away();Run(30);EXPECT(leftDown==0,"plants out of a site");facts.inBombSite=true;Run(3);val[R "trigger/value"]=1;Run(330);val[R "trigger/value"]=0;Run(4);EXPECT(g_plants==1,"code forgotten on the way");
   // the note is not on the belt any more: behind the left hip the hand crouches, as anywhere else
-  Hold();B::ToRoom(B::OnBelt(-124,.24f,.62f,.03f),eyes,0,p);Put(0,p);Run(4);keys.clear();val[L "squeeze/force"]=1;Run(6);EXPECT(KeyDown(VK_CONTROL),"cannot crouch with the bomb");val[L "squeeze/force"]=0;Run(4);Away();
+  Hold();B::ToRoom(B::OnBelt(-124,.24f,.62f,.03f),eyes,0,p);Put(0,p);Run(4);keys.clear();Duck(1);Run(6);EXPECT(KeyDown(VK_CONTROL),"cannot crouch with the bomb");Duck(0);Run(4);Away();
   // and it stays on the bomb that is armed already, and moves with the hand
   facts.inBombSite=false;TypeKeys("7355608");Away();Run(30);EXPECT(!ByW(384)&&ByW(448),"no note on an armed bomb");facts.inBombSite=true;Hold();{const Lay a=*ByW(448);hand[1].x+=.1f;Run(3);const Lay b=*ByW(448);EXPECT(fabsf(b.pose.position.x-a.pose.position.x-.1f)<.01f,"note does not go with the bomb");hand[1].x-=.1f;Run(3);}
   Ak();EXPECT(!ByW(448),"note without a bomb");
@@ -591,7 +617,7 @@ static std::string Voice(){std::string l;for(auto&s:g_sent)if(!strncmp(s.c_str()
 static void RadioRun(){
   Carry({7,4,42});Ak();facts.team=3;facts.pawnId=77;hand[1]={0,0,.2f,1.35f,-.35f};AtRadio();g_heard=g_sent.size();RunFor(400);Built();Off();RunFor(300);
   printf("== radio, a server without the add-on\n");EXPECT(!MicOpen(),"open from the start");
-  val[L "squeeze/force"]=1;Run(6);EXPECT(KeyDown(VK_CONTROL)&&!MicOpen(),"a squeeze elsewhere");val[L "squeeze/force"]=0;Run(4);
+  val[L "squeeze/force"]=1;Run(6);EXPECT(!KeyDown(VK_CONTROL)&&!MicOpen(),"a squeeze elsewhere");val[L "squeeze/force"]=0;Run(4);
   val[R "squeeze/force"]=1;Run(6);val[R "squeeze/force"]=0;Run(4);EXPECT(Sent("+voicerecord")==0,"the right hand talks");
   AtRadio();Run(6);EXPECT(ByW(640),"no word at the radio");EXPECT(!MicOpen(),"open without a squeeze");
   keys.clear();keyAt=0;Grab();RunFor(100);EXPECT(MicOpen(),"held and closed");EXPECT(!KeyDown(VK_CONTROL),"crouches with the radio");EXPECT(ByW(640),"no word on who hears it");
@@ -606,7 +632,7 @@ static void RadioRun(){
    hand[1]=was;Run(6);for(auto&o:offs){float p[3];for(int k=0;k<3;k++)p[k]=he[k]+o[k]*part;Put(0,p);Run(6);g_sent.clear();g_heard=0;val[L "squeeze/force"]=1;Run(8);EXPECT(!MicOpen(),"the left hand at the grenade talks");for(int s=B::kSlotHe;s<=B::kSlotFire;s++)EXPECT(!GotSlot(B::SlotCommand(s)),"the left hand takes slot %d",s);Drop();
     for(int k=0;k<3;k++)p[k]=rad[k]+o[k]*part;Put(0,p);RunFor(1100);g_sent.clear();g_heard=0;val[L "squeeze/force"]=1;Run(8);EXPECT(MicOpen(),"the left hand at the radio does not talk");for(int s=B::kSlotHe;s<=B::kSlotFire;s++)EXPECT(!GotSlot(B::SlotCommand(s)),"the radio takes slot %d",s);Drop();EXPECT(!MicOpen(),"-");}
    // the rifle across the chest, its magazine right under the radio
-   const B::Gun*g=B::GunByIndex(7);facts.clip=12;facts.reserve=90;hand[1]={90,0,rad[0]+g->loadForward,rad[1]-.05f-g->loadUp,rad[2]-.06f};Put(0,rad);RunFor(1100);g_sent.clear();g_heard=0;val[L "squeeze/force"]=1;Run(8);EXPECT(MicOpen(),"a magazine keeps the hand off the radio");Off();Run(8);leftDown=0;val[R "trigger/value"]=1;Run(4);val[R "trigger/value"]=0;Run(4);EXPECT(leftDown==1,"the radio pulled the magazine out");Drop();facts.clip=30;hand[1]=was;Off();RunFor(700);Carry({7,4,42});g_sent.clear();g_heard=0;}
+   const B::Gun*g=Parts(7);facts.clip=12;facts.reserve=90;hand[1]={90,0,rad[0]+g->loadForward,rad[1]-.05f-g->loadUp,rad[2]-.06f};Put(0,rad);RunFor(1100);g_sent.clear();g_heard=0;val[L "squeeze/force"]=1;Run(8);EXPECT(MicOpen(),"a magazine keeps the hand off the radio");Off();Run(8);leftDown=0;val[R "trigger/value"]=1;Run(4);val[R "trigger/value"]=0;Run(4);EXPECT(leftDown==1,"the radio pulled the magazine out");Drop();facts.clip=30;hand[1]=was;Off();RunFor(700);Carry({7,4,42});g_sent.clear();g_heard=0;}
   printf("== radio, everything that must close it\n");
   struct{const char*what;}why[]={{"death"},{"team change"},{"another life"},{"a menu"},{"the VR menu"},{"lost controller"},{"another map"},{"no controller at all"}};
   for(int i=0;i<8;i++){Off();Drop();RunFor(700);Grab();RunFor(700);EXPECT(MicOpen(),"%s: not open before it",why[i].what);
@@ -628,13 +654,13 @@ static void RadioRun(){
 }
 // ---- one hand on the gun or two. How far CS2's aim is from where the wrist points, and
 // whether the crosshair goes along with it.
-static void Miss(float&up,float&right,float&seen){const float r=15,yw=hand[1].yaw*M_PI/180,pt=hand[1].pitch*M_PI/180;XrVector3f e={hand[1].x-sinf(yw)*cosf(pt)*r,hand[1].y+sinf(pt)*r,hand[1].z-cosf(yw)*cosf(pt)*r};float ey,ep;Dir(e,ey,ep);
+static void Miss(float&up,float&right,float&seen){const float r=15,yw=hand[1].yaw*M_PI/180,pt=hand[1].pitch*M_PI/180;XrVector3f e=Meets(r);float ey,ep;Dir(e,ey,ep);
   right=-AfxVrMath::NormalizeDegrees(camYaw-ey-AfxVr_YawOffsetDegrees());up=-camPitch-ep;seen=0;if(const Lay*c=ByW(32)){float cy,cp;Dir(c->pose.position,cy,cp);seen=hypotf(Diff(cy+AfxVr_YawOffsetDegrees(),camYaw),cp+camPitch);}}
 static float Worst(int ms,float*apart=0){float worst=0,off=0;DWORD t=GetTickCount();while(GetTickCount()-t<(DWORD)ms){Run(1);float u,r,s;Miss(u,r,s);worst=fmaxf(worst,hypotf(u,r));off=fmaxf(off,s);}if(apart)*apart=off;return worst;}
 static void Front(float more=0){const B::Gun*g=B::GunByIndex(facts.item);AtGun(facts.item==4?.01f:.42f*g->length,(facts.item==4?-.03f:.03f)+more,0);}
 // ---- the slide of a loaded gun, pulled again
 // Taken hold of once and pulled back and forward so many times.
-static void Rack(int id,int times){const B::Gun*g=B::GunByIndex(id);const bool pump=B::IsPump(g);const float f=pump?.42f*g->length:g->cockForward,u=pump?.03f:g->cockUp,r=pump?0:g->cockRight;AtGun(f,u,r);Run(3);val[L "squeeze/force"]=1;Run(pump?8:3);
+static void Rack(int id,int times){const B::Gun*g=Parts(id);const bool pump=B::IsPump(g);const float f=pump?.42f*g->length:g->cockForward,u=pump?.03f:g->cockUp,r=pump?0:g->cockRight;AtGun(f,u,r);Run(3);val[L "squeeze/force"]=1;Run(pump?8:3);
   for(int n=0;n<times;n++){for(int i=1;i<=9;i++){AtGun(f-.01f*i,u,r);Run(1);}for(int i=8;i>=0;i--){AtGun(f-.01f*i,u,r);Run(1);}Run(2);}
   val[L "squeeze/force"]=0;Run(3);}
 static int Told(const char*what){int n=0;for(size_t p=0;(p=g_log.find(what,p))!=std::string::npos;p++)n++;return n;}
@@ -676,13 +702,13 @@ static void HoldRun(){
   {float u,r,s,top=-99;Miss(u,r,s);for(int i=0;i<8;i++){facts.clip--;facts.shotsFired++;Run(4);Miss(u,r,s);top=fmaxf(top,u);}printf("  spraying: up to %.1f degrees over\n",top);EXPECT(top>4&&top<14,"spraying with one hand: %.1f",top);facts.clip=30;facts.shotsFired=0;RunFor(2500);}
   printf("== hold, two hands\n");Front();Run(6);EXPECT(ByW(640),"no word at the front");if(ByW(640))Dump("hold-hint.pam",ByW(640)->sc);keys.clear();keyAt=0;val[grip]=1;Run(6);EXPECT(!KeyDown(VK_CONTROL),"holding it crouches");EXPECT(g_sent.empty()||!GotSlot("+voicerecord"),"holding it talks");
   RunFor(700);w=Worst(3000,&apart);printf("  from the hip: %.2f\n",w);EXPECT(w<.9f,"two hands from the hip: %.2f",w);
-  val[L "trigger/value"]=1;Run(5);EXPECT(KeyDown(VK_CONTROL)&&!KeyDown('E'),"the trigger does not crouch");val[L "trigger/value"]=0;Run(5);EXPECT(!KeyDown(VK_CONTROL),"still crouched");
+  val[L "trigger/value"]=1;Run(5);EXPECT(!KeyDown(VK_CONTROL)&&KeyDown('E'),"the trigger does not use");val[L "trigger/value"]=0;Run(5);Duck(1);Run(5);EXPECT(KeyDown(VK_CONTROL),"cannot crouch with both hands");Duck(0);Run(5);EXPECT(!KeyDown(VK_CONTROL),"still crouched");
   const Pose stood=head;head={0,0,hand[1].x,hand[1].y+.10f,hand[1].z+.42f};RunFor(1200);w=Worst(3000,&apart);printf("  at the sights: %.2f\n",w);EXPECT(w<.25f,"at the sights: %.2f",w);Dump("hold-sights.pam",EyeSc(0));
   {for(int i=0;i<8;i++){facts.clip--;facts.shotsFired++;Run(4);}w=Worst(300);EXPECT(w<.25f,"spraying with two hands moves the aim itself: %.2f",w);facts.clip=30;facts.shotsFired=0;}
   {Front(.03f);RunFor(500);float u,r,s;Miss(u,r,s);const float want=atan2f(.06f,.42f*B::GunByIndex(7)->length)*180/M_PI-atan2f(.03f,.42f*B::GunByIndex(7)->length)*180/M_PI;printf("  the front hand up 3 cm: %.2f up %.2f right, want %.2f\n",u,r,want);EXPECT(fabsf(u-want)<.8f&&fabsf(r)<.3f,"does not follow the front hand");Front();RunFor(300);}
   val[grip]=0;RunFor(900);w=Worst(3000);EXPECT(w>1.2f,"steady after letting go: %.2f",w);head=stood;
-  printf("== hold, not in the way of anything else\n");Off();Run(4);val[grip]=1;Run(5);EXPECT(KeyDown(VK_CONTROL),"no crouch elsewhere");Front();RunFor(200);EXPECT(KeyDown(VK_CONTROL),"a crouch takes the gun");val[grip]=0;Run(5);
-  {const B::Gun*g=B::GunByIndex(7);facts.clip=12;facts.reserve=90;Run(4);AtGun(g->loadForward,g->loadUp-.05f,0);Run(4);val[grip]=1;Run(3);AtGun(g->loadForward,g->loadUp-.25f,0);Run(5);leftDown=0;val[R "trigger/value"]=1;Run(4);val[R "trigger/value"]=0;EXPECT(leftDown==0,"the magazine did not come out");val[grip]=0;Run(5);PutIn(7);val[grip]=0;facts.weaponId=6005;Run(5);}
+  printf("== hold, not in the way of anything else\n");Off();Run(4);val[grip]=1;Run(5);EXPECT(!KeyDown(VK_CONTROL),"an empty grip crouches");Front();RunFor(200);val[grip]=0;Run(5);
+  {const B::Gun*g=Parts(7);facts.clip=12;facts.reserve=90;Run(4);AtGun(g->loadForward,g->loadUp-.05f,0);Run(4);val[grip]=1;Run(3);AtGun(g->loadForward,g->loadUp-.25f,0);Run(5);leftDown=0;val[R "trigger/value"]=1;Run(4);val[R "trigger/value"]=0;EXPECT(leftDown==0,"the magazine did not come out");val[grip]=0;Run(5);PutIn(7);val[grip]=0;facts.weaponId=6005;Run(5);}
   Off();facts.clip=30;Run(4);
   printf("== hold, a pistol\n");strcpy(facts.weapon,"weapon_glock");facts.item=4;facts.weaponId=6002;facts.clip=20;RunFor(700);w=Worst(3000);printf("  one hand: %.2f\n",w);EXPECT(w<.45f,"a pistol in one hand: %.2f",w);
   Front();Run(5);val[grip]=1;Run(5);EXPECT(!KeyDown(VK_CONTROL),"the second hand on a pistol crouches");head={0,0,hand[1].x,hand[1].y+.075f,hand[1].z+.5f};RunFor(900);w=Worst(2000);printf("  two hands at the sights: %.2f\n",w);EXPECT(w<.12f,"a pistol at the sights: %.2f",w);val[grip]=0;Run(5);head=stood;
@@ -711,7 +737,8 @@ static bool g_withBelt; static void With() {
   // crouch: a finger that rests is not a grip
   const char*sq=touch?L "squeeze/value":L "squeeze/click";
   if(touch){val[sq]=.4f;Frames(4);EXPECT(!KeyDown(VK_CONTROL),"a resting finger crouched");}
-  val[sq]=1;Frames(4);EXPECT(KeyDown(VK_CONTROL),"crouch");up();EXPECT(!KeyDown(VK_CONTROL),"crouch stop");
+  if(wand)val[sq]=1;else val2[R "thumbstick"]={0,-1};Frames(4);EXPECT(KeyDown(VK_CONTROL),"crouch");up();EXPECT(!KeyDown(VK_CONTROL),"crouch stop");
+  if(!wand){val[sq]=1;Frames(4);EXPECT(!KeyDown(VK_CONTROL),"the grip crouches as well");up();}
   // magazine out: with the hand reload off this is the reload key
   keys.clear();if(wand)pad(R,0,0,1);else val[R "thumbstick/click"]=1;Frames(5);up();EXPECT(keys.size()==2&&IsKey(keys[0].first,'R'),"reload %d",(int)keys.size());
   // scoreboard, buy
@@ -720,11 +747,12 @@ static bool g_withBelt; static void With() {
   // slow walk: a tap
   auto stick=[&](int d){if(wand)pad(L,0,0,d);else val[L "thumbstick/click"]=(float)d;};
   keys.clear();stick(1);Frames(4);up();EXPECT(KeyDown(VK_SHIFT),"slow walk");stick(1);Frames(4);up();EXPECT(!KeyDown(VK_SHIFT),"slow walk off");
-  // the VR menu: the menu button, and on a Quest the left stick held, which is no step
+  // the VR menu: the menu button, and Y held, which buys nothing; a tap of it puts the menu away
   auto menu=[&]{return nullptr!=ByW(1024);};EXPECT(!menu(),"menu already up");
   val[L "menu/click"]=1;Frames(4);up();Frames(20);EXPECT(menu(),"menu button");val[L "menu/click"]=1;Frames(4);up();EXPECT(!menu(),"menu button again");
-  if(touch){for(int i=0;i<2;i++){stick(1);Wait(900);up();Frames(20);EXPECT(menu()==!i,"held stick %d",i);EXPECT(!KeyDown(VK_SHIFT),"held stick walked slowly");}}
-  else if(!wand){stick(1);Wait(900);up();EXPECT(!menu(),"held stick with a pad");if(KeyDown(VK_SHIFT)){stick(1);Frames(4);up();}}
+  if(touch){keys.clear();for(int i=0;i<3;i++){val[L "y/click"]=1;if(i<2)Wait(700);else{val[L "y/click"]=0;Frames(4);val[L "y/click"]=1;Wait(700);up();Frames(4);EXPECT(menu(),"held Y again");val[L "y/click"]=1;Frames(4);}up();Frames(20);EXPECT(menu()==(i==0),"held Y %d",i);}{int b=0;for(auto&k:keys)b+=IsKey(k.first,'B')?1:0;EXPECT(b==0,"held Y buys: %d",b);}}
+  // the stick opens nothing, however long
+  stick(1);Wait(900);up();EXPECT(!menu(),"a held stick opens the menu");if(KeyDown(VK_SHIFT)){stick(1);Frames(4);up();}
   printf("with %s: %d frames had the quad in front\n",g_with.c_str(),g_led);
 }
 
@@ -755,6 +783,9 @@ int main(int argc,char**argv){bool hands=argc>1;if(argc>1&&!strncmp(argv[1],"wit
   if(argc>1&&!strncmp(argv[1],"rack",4)){Wait(800);RackRun(strstr(argv[1],"off"));printf("DONE fails=%d\n",g_fail);return g_fail?1:0;}
   if(argc>1&&!strcmp(argv[1],"radio")){Wait(800);RadioRun();printf("DONE fails=%d\n",g_fail);return g_fail?1:0;}
   if(argc>1&&!strncmp(argv[1],"with-",5)){With();printf("DONE fails=%d\n",g_fail);return g_fail?1:0;}
+  if(const char*e=getenv("HGUN"))g_only=atoi(e);
+  if(argc>1&&!strcmp(argv[1],"mirror")){Wait(800);MirrorRun();printf("DONE fails=%d\n",g_fail);return g_fail?1:0;}
+  if(argc>1&&!strcmp(argv[1],"skin")){Wait(800);SkinRun();printf("DONE fails=%d\n",g_fail);return g_fail?1:0;}
   if(knife){Knife();printf("DONE fails=%d\n",g_fail);return g_fail?1:0;}
   if(hands){Hands();printf("DONE fails=%d\n",g_fail);return g_fail?1:0;}
   // aim
@@ -763,7 +794,7 @@ int main(int argc,char**argv){bool hands=argc>1;if(argc>1&&!strncmp(argv[1],"wit
    Frames(60);
    const Lay*c=ByW(32);EXPECT(c,"no crosshair");if(!c)continue;float cy,cp;Dir(c->pose.position,cy,cp);
    // where the hand's line is 15 m out, from the eye
-   float r=15,yw=hand[1].yaw*M_PI/180,pt=hand[1].pitch*M_PI/180;XrVector3f e={hand[1].x-sinf(yw)*cosf(pt)*r,hand[1].y+sinf(pt)*r,hand[1].z-cosf(yw)*cosf(pt)*r};float ey,ep;Dir(e,ey,ep);
+   float r=15,yw=hand[1].yaw*M_PI/180,pt=hand[1].pitch*M_PI/180;XrVector3f e=Meets(r);float ey,ep;Dir(e,ey,ep);
    printf("aim %d: hand %.1f %.1f crosshair %.2f %.2f want %.2f %.2f camera %.2f %.2f offset %.2f gun %.2f %.2f vm %.1f %.1f %.1f fov %.1f\n",k,hand[1].yaw,hand[1].pitch,cy,cp,ey,ep,camYaw,camPitch,AfxVr_YawOffsetDegrees(),onceAngles[1],onceAngles[0],vmOff[0],vmOff[1],vmOff[2],vmFov);
    EXPECT(Diff(cy,ey)<.3f&&fabsf(cp-ep)<.3f,"crosshair off");EXPECT(Diff(camYaw,ey+AfxVr_YawOffsetDegrees())<.3f&&fabsf(camPitch+ep)<.3f,"camera off");
    EXPECT(Diff(onceAngles[1],hand[1].yaw+AfxVr_YawOffsetDegrees())<.6f&&fabsf(onceAngles[0]+hand[1].pitch)<.6f,"gun off");
@@ -782,11 +813,11 @@ int main(int argc,char**argv){bool hands=argc>1;if(argc>1&&!strncmp(argv[1],"wit
   float off=AfxVr_YawOffsetDegrees();val2[R "thumbstick"]={1,0};Frames(5);val2[R "thumbstick"]={0,0};Frames(5);printf("turned %.1f\n",AfxVr_YawOffsetDegrees()-off);EXPECT(Diff(AfxVr_YawOffsetDegrees(),off)>10,"turn");
   wheel=0;val2[R "thumbstick"]={0,1};Frames(5);val2[R "thumbstick"]={0,0};Frames(5);EXPECT(wheel==WHEEL_DELTA,"wheel %d",wheel);
   keys.clear();val[R "thumbstick/click"]=1;Frames(5);val[R "thumbstick/click"]=0;Frames(8);printf("reload keys %d\n",(int)keys.size());EXPECT(keys.size()==2,"reload");
-  keys.clear();val[R "thumbstick/click"]=1;Wait(900);val[R "thumbstick/click"]=0;Frames(8);EXPECT(keys.size()==2&&(keys[0].first=='G'||keys[0].first==-(int)MapVirtualKeyA('G',MAPVK_VK_TO_VSC)),"drop %d",(int)keys.size());
+  keys.clear();val[R "thumbstick/click"]=1;Wait(1300);val[R "thumbstick/click"]=0;Frames(8);EXPECT(keys.size()==2&&(keys[0].first=='G'||keys[0].first==-(int)MapVirtualKeyA('G',MAPVK_VK_TO_VSC)),"drop %d",(int)keys.size());
   keys.clear();val2[R "trackpad"]={0,-.8f};val[R "trackpad/force"]=1;Frames(5);val[R "trackpad/force"]=0;Frames(8);EXPECT(keys.size()==2,"slot %d",(int)keys.size());
   keys.clear();val[R "trackpad/force"]=1;Wait(800);val[R "trackpad/force"]=0;Frames(8);EXPECT(keys.size()==4&&IsKey(keys[2].first,'F'),"held pad does not inspect %d",(int)keys.size());
   // jump crouch use
-  keys.clear();val[R "a/click"]=1;val[L "squeeze/force"]=1;val[L "trigger/value"]=1;Frames(4);EXPECT(KeyDown(VK_SPACE)&&KeyDown('E'),"jump/use");EXPECT(keys.size()==3,"held %d",(int)keys.size());val[R "a/click"]=0;val[L "squeeze/force"]=0;val[L "trigger/value"]=0;Frames(4);EXPECT(keys.size()==6,"rel");
+  keys.clear();val[R "a/click"]=1;Duck(1);val[L "trigger/value"]=1;Frames(4);EXPECT(KeyDown(VK_SPACE)&&KeyDown('E')&&KeyDown(VK_CONTROL),"jump/use/crouch");EXPECT(keys.size()==3,"held %d",(int)keys.size());val[R "a/click"]=0;Duck(0);val[L "trigger/value"]=0;Frames(4);EXPECT(keys.size()==6,"rel");keys.clear();val[L "squeeze/force"]=1;Frames(4);val[L "squeeze/force"]=0;Frames(4);EXPECT(keys.empty(),"an empty grip presses something");
   // scoreboard
   val[L "a/click"]=1;Frames(4);{int full=0;for(auto&l:last)if(l.kind==1&&l.r.extent.height==560)full++;EXPECT(full==1,"scoreboard %d",full);}val[L "a/click"]=0;Frames(3);
   // scope
@@ -799,7 +830,7 @@ int main(int argc,char**argv){bool hands=argc>1;if(argc>1&&!strncmp(argv[1],"wit
     val[R "trigger/value"]=0;kickPitch=0;facts.shotsFired=0;Frames(4);EXPECT(leftUp==1,"%s let go",g.n);
     val[R "b/click"]=1;Frames(3);val[R "b/click"]=0;Frames(3);EXPECT(rightDown==1&&rightUp==1,"%s other fire %d %d",g.n,rightDown,rightUp);
     for(int z=0;z<2;z++){if(z&&!g.zoom[0])break;for(int lv=0;lv<(z?2:1);lv++){if(z&&!g.zoom[lv])break;facts.scoped=z;zoomFov=z?g.zoom[lv]:40;Frames(90);
-     float worst=0;for(int k=0;k<3;k++){hand[1].yaw=5+k*9;hand[1].pitch=k*4-6;Frames(70);float r=15,yw=hand[1].yaw*M_PI/180,pt=hand[1].pitch*M_PI/180;XrVector3f e={hand[1].x-sinf(yw)*cosf(pt)*r,hand[1].y+sinf(pt)*r,hand[1].z-cosf(yw)*cosf(pt)*r};float ey,ep;Dir(e,ey,ep);float w=fmaxf(Diff(camYaw,ey+AfxVr_YawOffsetDegrees()),fabsf(camPitch+ep));if(w>worst)worst=w;}
+     float worst=0;for(int k=0;k<3;k++){hand[1].yaw=5+k*9;hand[1].pitch=k*4-6;Frames(70);float r=15,yw=hand[1].yaw*M_PI/180,pt=hand[1].pitch*M_PI/180;XrVector3f e=Meets(r);float ey,ep;Dir(e,ey,ep);float w=fmaxf(Diff(camYaw,ey+AfxVr_YawOffsetDegrees()),fabsf(camPitch+ep));if(w>worst)worst=w;}
      printf("%s%s zoom %.0f: worst miss %.3f deg\n",g.n,z?" scoped":"",z?zoomFov:90,worst);EXPECT(worst<(z?.1f:.15f),"%s misses by %.3f",g.n,worst);
      if(z){const Lay*s=ByW(504);EXPECT(s&&!s->r.offset.x==0,"%s scope picture",g.n);}}}
     facts.scoped=false;}

@@ -127,6 +127,7 @@ bool StickIsThere(XrAction action) {
 AfxVrControls::Thumb g_Thumb[2];
 AfxVrControls::Made g_Made[2];
 bool g_HasPad[2] = { false, false };          // a trackpad, of any kind
+bool g_IndexInHand = false;                   // both, as only a Valve Index has them
 bool g_PadIsButtons[2] = { false, false };    // and it stands in for buttons
 
 // The analogue controls, once a frame, right after the sync.
@@ -148,6 +149,7 @@ void ReadSoftButtons() {
         g_Made[hand] = g_Thumb[hand].Step(hand, raw);
         g_HasPad[hand] = raw.pad;
         g_PadIsButtons[hand] = raw.pad && !raw.buttons;
+        if (raw.pad || raw.buttons) g_IndexInHand = raw.pad && raw.buttons;
     }
 }
 

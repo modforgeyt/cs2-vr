@@ -58,7 +58,8 @@ struct Settings {
     bool autoReload = false;    // an empty gun reloads by itself
     bool bots = true;           // a match started from here is filled with them
 
-    // --- the player, measured once: see AfxVrBody::Measure ---
+    // --- the player, measured once: see MirvVrMeasure.h ---
+    bool measureAsked = false;  // offered by itself, the first time only
     int eyes = 0;               // centimetres from the floor to the eyes, standing; 0: not measured yet
     int reach = 0;              // and from one palm to the other, arms out
     bool seated = false;
@@ -176,8 +177,8 @@ inline std::string Serialize(const Settings & s) {
         s.belt ? 1 : 0, s.handReload ? 1 : 0, s.boltEveryShot ? 1 : 0, s.beltDown, s.hints ? 1 : 0, s.vrTag ? 1 : 0,
         s.grenadeByHand ? 1 : 0, s.knifeSwing, s.bombByHand ? 1 : 0, s.showHands ? 1 : 0, s.menuRoom ? 1 : 0, s.gear, s.gameModels ? 1 : 0, s.body ? 1 : 0, s.ownArms ? 1 : 0, s.bodyBehind ? 1 : 0, s.radio ? 1 : 0, s.sway, s.rackWaste ? 1 : 0, s.autoUpdate ? 1 : 0);
     out += text;
-    snprintf(text, sizeof(text), "mirror=%d\nvrGun=%d\nautoReload=%d\nbots=%d\neyes=%d\nreach=%d\nseated=%d\nvrHud=%d\nhudSize=%d\n",
-        s.mirror ? 1 : 0, s.vrGun ? 1 : 0, s.autoReload ? 1 : 0, s.bots ? 1 : 0, s.eyes, s.reach, s.seated ? 1 : 0, s.vrHud ? 1 : 0, s.hudSize);
+    snprintf(text, sizeof(text), "mirror=%d\nvrGun=%d\nautoReload=%d\nbots=%d\neyes=%d\nreach=%d\nseated=%d\nvrHud=%d\nhudSize=%d\nmeasureAsked=%d\n",
+        s.mirror ? 1 : 0, s.vrGun ? 1 : 0, s.autoReload ? 1 : 0, s.bots ? 1 : 0, s.eyes, s.reach, s.seated ? 1 : 0, s.vrHud ? 1 : 0, s.hudSize, s.measureAsked ? 1 : 0);
     out += text;
     if (!s.menuSpot.empty()) out += "menuSpot=" + s.menuSpot + "\n";
     if (!s.server.empty()) out += "server=" + s.server + "\n";
@@ -226,6 +227,7 @@ inline Settings Parse(const std::string & text) {
         else if ("eyes" == key) s.eyes = n;
         else if ("reach" == key) s.reach = n;
         else if ("seated" == key) s.seated = 0 != n;
+        else if ("measureAsked" == key) s.measureAsked = 0 != n;
         else if ("snapTurn" == key) s.snapTurn = n;
         else if ("vibration" == key) s.vibration = 0 != n;
         else if ("crosshair" == key) s.crosshair = 0 != n;
@@ -452,7 +454,7 @@ inline const std::vector<MenuRow> & MenuRows() {
         { kItemBeltDown,    kPageBelt, "Belt lower / higher",   true },
         { kItemHints,       kPageBelt, "Reload hints",          true },
 
-        { kItemMeasure,     kPageBody, "Measure my body",       false },
+        { kItemMeasure,     kPageBody, "Calibrate my body",       false },
         { kItemSeated,      kPageBody, "I play",                true },
         { kItemBody,        kPageBody, "My body",               true },
         { kItemOwnArms,     kPageBody, "Arms on the gun",       true },

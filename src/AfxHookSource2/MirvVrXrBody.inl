@@ -621,6 +621,7 @@ XrQuaternionf Yawed(float degrees) { return QuatAxisAngle(0.0f, 1.0f, 0.0f, degr
 // with it.
 void EngineThread_BuildBody(const XrPosef & head, float dt) {
     using namespace AfxVrBody;
+    WatchTheHiding();
     g_Scene.count = 0;
     g_Scene.stamp++;
     g_Scene.yaw = g_Body.yaw;
@@ -645,7 +646,7 @@ void EngineThread_BuildBody(const XrPosef & head, float dt) {
         ToRoom(middle, eyes, g_Body.yaw, g_Scene.middle);
     }
     g_Scene.behind = g_Settings.bodyBehind;
-    const bool body = EngineThread_BuildFigure(head, eyes, dt);
+    const bool body = EngineThread_BuildFigure(head, eyes, dt) && g_Settings.body;
     FindSpots(eyes);
     if (body) { const float none[3] = {}; float rest[3]; AtRest(none, rest); OnFigure(MirvVrFigure::kPelvis, rest, g_Scene.middle); }
     const Gun * gun = GunInHand();

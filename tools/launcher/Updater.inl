@@ -346,7 +346,7 @@ bool Install(const Places & p, const Unpacked & fresh, std::string & why) {
         std::string back;
         if (!ReadTextFile(Narrow(At(p.fresh, fresh.files[i].first)), back) || back != fresh.files[i].second) { why = fresh.files[i].first + " is not there any more as it was written; a virus scanner may have taken it"; return false; }
     }
-    if (AnyProcessNamed({ L"cs2.exe" })) { why = "CS2 is running"; return false; }
+    if (GameRuns()) { why = "CS2 is running"; return false; }
 
     // What the version before had and this one has not goes away as well. The program itself is
     // the last to be moved: until then the old one is there to put everything back.

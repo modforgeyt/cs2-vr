@@ -215,7 +215,13 @@ float4 psGame(Mid i) : SV_Target {
     float2 q = float2(e.x + e.y - 1.003922, e.x - e.y);
     float3 bump = normalize(float3(q, 1.0 - abs(q.x) - abs(q.y)));
     bump.y = -bump.y;
-    return Shade(i, Seen(c.rgb) * tint.rgb, bump, clamp(i.kind.x > 0.5 ? e.z : m.r, 0.05, 1.0), m.g, gameOpen.Sample(again, i.uv).r, 1.0);
+    #ifdef MANY
+    // Out of a picture that the card itself has made linear: a skin of CS2's.
+    const float3 colour = c.rgb;
+#else
+    const float3 colour = Seen(c.rgb);
+#endif
+    return Shade(i, colour * tint.rgb, bump, clamp(i.kind.x > 0.5 ? e.z : m.r, 0.05, 1.0), m.g, gameOpen.Sample(again, i.uv).r, 1.0);
 }
 )";
 

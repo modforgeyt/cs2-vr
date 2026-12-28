@@ -29,6 +29,10 @@ void MirvVrXr_Stop();
 
 bool MirvVrXr_IsRunning();
 
+// On the render thread, before each thing that CS2 has the card draw of the skinned gun in the
+// player's own hand. See MirvVrProps::SeeSkin.
+void MirvVrXr_RenderThread_GunDrawn(ID3D11DeviceContext * pContext);
+
 // True while the session wants eyes rendered. The render pass loop asks this to decide
 // whether to produce the two extra passes.
 bool MirvVrXr_WantsPasses();

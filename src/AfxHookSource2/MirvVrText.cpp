@@ -107,8 +107,11 @@ const COLORREF kChosen = RGB(130, 216, 255), kPlain = RGB(204, 204, 204);
 
 } // namespace
 
+bool DrawMeasure(const MenuState & s, Picture & out);
+
 bool DrawMenu(const MenuState & s, Picture & out) {
     using namespace AfxVrSettings;
+    if (s.measuring) return DrawMeasure(s, out);
     Canvas c(kMenuWidth, kMenuHeight);
     if (!c.bits) return false;
     const wchar_t * const face = L"Bahnschrift";

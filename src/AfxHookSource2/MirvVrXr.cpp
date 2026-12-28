@@ -64,6 +64,7 @@ XrInstance g_Instance = XR_NULL_HANDLE;
 XrSystemId g_SystemId = XR_NULL_SYSTEM_ID;
 XrSession g_Session = XR_NULL_HANDLE;
 XrSpace g_Space = XR_NULL_HANDLE;
+XrSpace g_StageSpace = XR_NULL_HANDLE;   // on the floor, where the runtime has one; only asked where that is
 XrSessionState g_State = XR_SESSION_STATE_UNKNOWN;
 bool g_SessionRunning = false;
 
@@ -87,7 +88,7 @@ const int kHintWidth = 640, kHintHeight = 72;
 const int kPadSwapchain = 7;                 // the bomb's keypad
 const int kNoteSwapchain = 8;                // and the note with its code, stuck on the bomb
 const int kHudSwapchain = 9;                 // the four panels of MirvVrHud.h
-const int kMostOwnQuads = 7;
+const int kMostOwnQuads = 8;
 
 // Enough for the HUD groups the sheet is cut into, with room to add one.
 const int kMaxPanelQuads = 12;
@@ -122,6 +123,7 @@ XrFrameState g_RtFrameState = { XR_TYPE_FRAME_STATE };
 
 struct CursorSnapshot {
     bool hit = false;
+    XrVector3f from = {};        // the hand that points
     XrPosef pose = {};
 };
 
@@ -183,6 +185,7 @@ struct FrameRecord {
 
     bool menuOpen = false;
     XrPosef menuPose = {};
+    float menuGrown = 1.0f;
     CursorSnapshot menuCursor;
     bool showFps = false;
 
@@ -366,6 +369,7 @@ float g_IpdScale = 1.0f;
 // and grips adjust the numbers instead of their usual jobs; the sticks still fly.
 bool g_Calibrating = false;
 int g_EyesCopied = 0;
+ULONGLONG g_KeptForMonitor = 0;     // when the last picture for the monitor was put aside
 bool g_ReportedFirstSubmit = false;
 bool g_ReportedFirstMenu = false;
 
@@ -3361,6 +3365,7 @@ void PublishFrameRecord(const XrView * rendered) {
     record.hudSpread = g_PanelSpread;
     record.menuOpen = g_VrMenuOpen;
     record.menuPose = g_VrMenuPose;
+    { const float t = AfxVrSettings::ClampFloat((float)(NowSeconds() - g_VrMenuSince) / 0.18f, 0.0f, 1.0f, 1.0f); record.menuGrown = 0.35f + 0.65f * (1.0f - (1.0f - t) * (1.0f - t)); }
     record.menuCursor = g_VrMenuCursor;
     record.showFps = g_Settings.showFps;
     if (!record.scoped && !g_VrMenuOpen) {
@@ -3670,6 +3675,11 @@ bool MirvVrXr_IsRunning() {
     return XR_NULL_HANDLE != g_Instance;
 }
 
+void MirvVrXr_RenderThread_GunDrawn(ID3D11DeviceContext * pContext) {
+    const int item = g_AfxVrHidden.item.load(std::memory_order_relaxed);
+    if (item > 0) MirvVrProps::SeeSkin(pContext, item);
+}
+
 bool MirvVrXr_CaptureBeforeUi() {
     return g_CaptureBeforeUi;
 }
@@ -3680,7 +3690,8 @@ bool MirvVrXr_WantsPanel() {
     // work at all - has to run at a desk with no headset in the building.
     // A sheet needs the main pass whether or not the HUD panel is on: over a map it
     // carries the team picker just as it carries the whole picture at the main menu.
-    return g_PanelEnabled || g_Mode.sheet;
+    // And what the player sees goes onto the monitor after it.
+    return g_PanelEnabled || g_Mode.sheet || (g_Settings.mirror && g_Mode.worldInEyes);
 }
 
 bool MirvVrXr_WantsPasses() {
@@ -3851,6 +3862,8 @@ bool MirvVrXr_SessionStart() {
         MirvVrXr_SessionStop();
         return false;
     }
+    spaceInfo.referenceSpaceType = XR_REFERENCE_SPACE_TYPE_STAGE;
+    if (XR_FAILED(xrCreateReferenceSpace_(g_Session, &spaceInfo, &g_StageSpace))) g_StageSpace = XR_NULL_HANDLE;     // seated: nothing is lost
 
     if (CreateActions()) AttachActions();
 
@@ -3898,6 +3911,8 @@ void MirvVrXr_SessionStop() {
 
     if (wasRunning && xrEndSession_) xrEndSession_(g_Session);
     DestroySwapchains();
+    if (XR_NULL_HANDLE != g_StageSpace && xrDestroySpace_) xrDestroySpace_(g_StageSpace);
+    g_StageSpace = XR_NULL_HANDLE;
     if (XR_NULL_HANDLE != g_Space && xrDestroySpace_) { xrDestroySpace_(g_Space); g_Space = XR_NULL_HANDLE; }
     if (XR_NULL_HANDLE != g_Session && xrDestroySession_) { xrDestroySession_(g_Session); g_Session = XR_NULL_HANDLE; }
     g_State = XR_SESSION_STATE_UNKNOWN;
@@ -4187,7 +4202,7 @@ void MirvVrXr_EngineThread_Frame() {
                 const int current = 10 * (int)AfxVr_ReadNumber("game_type", 0.0f, 9.0f, 0.0f)
                                        + (int)AfxVr_ReadNumber("game_mode", 0.0f, 9.0f, 0.0f);
                 if (kind < 0) kind = current;
-                if (kind == current && g_MatchConfigWanted) QueueCommand("exec cs2vr/match");
+                if (kind == current && g_MatchConfigWanted) { QueueCommand("exec cs2vr/match"); if (!g_Settings.bots) ApplyBots(); }
             }
             TellTheServer(now.c_str());
         }
@@ -4345,6 +4360,7 @@ void MirvVrXr_EngineThread_Frame() {
     EngineThread_PlaceMenu();
     // One hand, one menu: while ours is under the ray, the screen behind it is not clicked.
     const bool ownMenu = EngineThread_PointAtVrMenu() || g_VrMenuOpen;
+    EngineThread_Measure();
     EngineThread_NotePulls(!ownMenu && g_Mode.sheet && g_Mode.pointer);
     if (!ownMenu) EngineThread_PointAtMenu();
     else PublishCursor(CursorSnapshot());
@@ -5184,8 +5200,67 @@ static void RenderThread_MenuFrame(ID3D11DeviceContext * pContext, ID3D11Texture
     }
 }
 
+// The window is as large as an eye's picture, which is higher than most monitors. This is the part
+// of it that can be seen, in its own pixels.
+static bool VisiblePart(UINT width, UINT height, RECT & out) {
+    static RECT part = {};
+    static ULONGLONG next = 0;
+    static UINT forWidth = 0, forHeight = 0;
+    const ULONGLONG now = GetTickCount64();
+    if (now >= next || width != forWidth || height != forHeight) {
+        next = now + 500;
+        forWidth = width; forHeight = height;
+        SetRect(&part, 0, 0, (int)width, (int)height);
+        const HWND window = SwapChainWindow();
+        MONITORINFO monitor = {};
+        monitor.cbSize = sizeof(monitor);
+        RECT client;
+        POINT corner = { 0, 0 };
+        if (window && GetClientRect(window, &client) && client.right > 0 && client.bottom > 0 && ClientToScreen(window, &corner)
+            && GetMonitorInfoW(MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST), &monitor)) {
+            RECT on = { corner.x, corner.y, corner.x + client.right, corner.y + client.bottom }, seen;
+            if (IntersectRect(&seen, &on, &monitor.rcMonitor)) {
+                const float x = (float)width / (float)client.right, y = (float)height / (float)client.bottom;
+                SetRect(&part, (int)((float)(seen.left - corner.x) * x), (int)((float)(seen.top - corner.y) * y), (int)((float)(seen.right - corner.x) * x), (int)((float)(seen.bottom - corner.y) * y));
+            }
+        }
+    }
+    out = part;
+    return part.right > part.left && part.bottom > part.top;
+}
+
+// What the player sees, on the monitor as well: the last finished picture of their right eye, over
+// what CS2 has in its window, which is its display on black. With a menu up the window stays as it
+// is, or nobody at the desk could press anything in it.
+static void ShowOnMonitor(ID3D11DeviceContext * pContext, const FrameRecord & frame) {
+    if (!g_Settings.mirror || !g_pSwapChain || !frame.mode.worldInEyes || frame.mode.sheet || frame.scoped) return;
+    if (0 == g_KeptForMonitor || GetTickCount64() - g_KeptForMonitor > 500) return;
+    ID3D11Texture2D * pWindow = nullptr;
+    if (FAILED(g_pSwapChain->GetBuffer(0, __uuidof(ID3D11Texture2D), (void**)&pWindow)) || !pWindow) return;
+    D3D11_TEXTURE2D_DESC desc = {};
+    pWindow->GetDesc(&desc);
+    RECT part;
+    const bool drawn = VisiblePart(desc.Width, desc.Height, part) && MirvVrProps::DrawOnMonitor(pContext, pWindow, part);
+    pWindow->Release();
+    static bool told = false;
+    if (!told) {
+        told = true;
+        advancedfx::Message(drawn ? "AFXVR: the monitor shows what the player sees, %ix%i of %ux%u.\n" : "AFXVR: the player's view could not be put on the monitor (%ix%i of %ux%u).\n",
+            (int)(part.right - part.left), (int)(part.bottom - part.top), desc.Width, desc.Height);
+    }
+}
+
+static void SubmitPanel(ID3D11DeviceContext * pContext, ID3D11Texture2D * pTexture, unsigned long long ticket);
+
 void MirvVrXr_RenderThread_SubmitPanel(ID3D11DeviceContext * pContext, ID3D11Texture2D * pTexture,
                                      unsigned long long ticket) {
+    SubmitPanel(pContext, pTexture, ticket);
+    FrameRecord frame;
+    // After it: the panel is a copy of what is about to be painted over.
+    if (pContext && g_SessionRunning && ReadFrameRecord(ticket, frame)) ShowOnMonitor(pContext, frame);
+}
+
+static void SubmitPanel(ID3D11DeviceContext * pContext, ID3D11Texture2D * pTexture, unsigned long long ticket) {
     g_PanelCopied = false;
     g_PanelTicket = 0;
     if (!pContext || !pTexture) return;
@@ -5522,6 +5597,10 @@ void MirvVrXr_RenderThread_SubmitEye(int eyeIndex, ID3D11DeviceContext * pContex
                     MirvVrProps::Draw(pContext, g_SwapchainImages[eyeIndex][imageIndex], (DXGI_FORMAT)g_SwapchainFormat, eye, g_SubmittedFrame.scene, depth.texture ? &depth : nullptr);
                     if (depth.texture) depth.texture->Release();
                 }
+            }
+            // The right eye's, with the player's hands and gun in it, is what the monitor gets.
+            if (1 == eyeIndex && g_Settings.mirror && g_SubmittedFrame.valid && g_EyesCopied > 0) {
+                if (MirvVrProps::KeepForMonitor(pContext, g_SwapchainImages[eyeIndex][imageIndex])) g_KeptForMonitor = GetTickCount64();
             }
             XrSwapchainImageReleaseInfo release = { XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO };
             xrReleaseSwapchainImage_(g_Swapchain[eyeIndex], &release);

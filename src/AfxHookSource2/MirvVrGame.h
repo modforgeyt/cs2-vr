@@ -26,6 +26,8 @@ struct AfxVrGameFacts {
     char weapon[40] = "";     // "weapon_ak47"
     int item = 0;             // CS2's item definition index, which tells the M4s apart
     unsigned weaponId = 0;    // this very gun
+    std::string weaponModel;  // the file of its model, as CS2 has it: a knife is the player's own
+    unsigned long long weaponShown = 0;      // and which of its bodies are drawn; 0: not known
     int reserve = -1;         // rounds not in it; -1: not known
     bool reloading = false, reloadingKnown = false;
     // The rounds in the same gun as the server has them, when the match runs in the player's

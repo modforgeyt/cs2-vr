@@ -347,8 +347,8 @@ const float kPullOut = 0.10f;       // and how far a magazine is pulled to come 
 const float kSlideReach = 0.10f, kPistolSlideReach = 0.08f, kSlideNearer = 0.015f;
 const float kRackBack = 0.035f;     // and how far forward again before it can be pulled once more
 // A pump that is held all the time: a short stroke back and forward again, in this time at most.
-const float kPumpPull = 0.045f;
-const float kPumpBack = 0.030f;
+const float kPumpPull = 0.060f;
+const float kPumpBack = 0.040f;
 const double kPumpTime = 1.2;
 
 // A pump is worked by the hand that holds the gun up.
@@ -884,7 +884,7 @@ struct HandReload {
                 // Forward again, and it can be pulled once more.
                 if (in.forward < gripEnd) gripEnd = in.forward;
                 if (in.forward - gripEnd >= kRackBack) { spent = false; gripEnd = in.forward; }
-            } else if (gripBack >= kCockPull && gripEnd - in.forward >= kRackBack && (kUncocked == s.step || aside < 0.10f)) {
+            } else if (gripBack >= kCockPull && gripEnd - in.forward >= kRackBack && (kUncocked == s.step || (aside < 0.10f && aside < 1.5f * gripBack))) {
                 events |= Pulled(s, in);
                 spent = true;
                 gripEnd = in.forward;

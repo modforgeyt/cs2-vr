@@ -26,6 +26,8 @@ namespace {
 // own list, a missing one here is not an error box: it is one convenience less.
 struct Offsets {
     ptrdiff_t scoped = 0, defusing = 0, shotsFired = 0, clip = 0;
+    ptrdiff_t shown = 0;
+    bool haveShown = false;
     ptrdiff_t armour = 0, moneyServices = 0, money = 0, lives = 0, connected = 0;
     bool haveArmour = false, haveMoney = false, haveLives = false, haveConnected = false;
     bool haveScoped = false, haveDefusing = false, haveShots = false, haveClip = false;
@@ -123,6 +125,34 @@ void ReadCharacter(CEntityInstance * pawn, char (&out)[160]) {
         }
     }
     memcpy(out, now, sizeof(now));
+}
+
+// Which model the weapon in the player's own hand has, and which of its bodies CS2 draws.
+void ReadWeaponModel(CEntityInstance * weapon, AfxVrGameFacts & facts) {
+    const unsigned char * node = nullptr;
+    const char * text = nullptr;
+    if (!g_Offsets.haveModel || !ReadSafely((const unsigned char *)weapon + g_Offsets.node, &node, sizeof(node)) || !node) return;
+    static unsigned whose = 0;
+    static ULONGLONG nextLook = 0;
+    static std::string name;
+    const ULONGLONG now = GetTickCount64();
+    if (whose != facts.weaponId || now >= nextLook) {
+        whose = facts.weaponId;
+        nextLook = now + 500;
+        name.clear();
+        if (ReadSafely(node + g_Offsets.model, &text, sizeof(text)) && text) {
+            for (int i = 0; i < 160; i++) {
+                char c = 0;
+                if (!ReadSafely((const unsigned char *)text + i, &c, 1) || (c && (c < 33 || c > 126)) || (!c && i < 20) || (c && 159 == i)) { name.clear(); break; }
+                if (!c) break;
+                name += c;
+            }
+            if (0 != name.compare(0, 15, "weapons/models/") || name.size() < 21 || 0 != name.compare(name.size() - 5, 5, ".vmdl") || std::string::npos != name.find("..")) name.clear();
+        }
+    }
+    facts.weaponModel = name;
+    unsigned long long shown = 0;
+    if (g_Offsets.haveShown && ReadSafely(node + g_Offsets.shown, &shown, sizeof(shown))) facts.weaponShown = shown;
 }
 
 // The short tag beside the player's name. Letter by letter, since only its start is known.
@@ -284,6 +314,9 @@ void AfxVr_ReadGameOffsets() {
     ptrdiff_t state = 0, modelName = 0;
     g_Offsets.haveModel = 0 != node && getOffset(&state, "client.dll", "CSkeletonInstance", "m_modelState") && getOffset(&modelName, "client.dll", "CModelState", "m_ModelName");
     g_Offsets.model = state + modelName;
+    ptrdiff_t mask = 0;
+    g_Offsets.haveShown = g_Offsets.haveModel && getOffset(&mask, "client.dll", "CModelState", "m_MeshGroupMask");
+    g_Offsets.shown = state + mask;
     g_Offsets.haveArmour = getOffset(&g_Offsets.armour, "client.dll", "C_CSPlayerPawn", "m_ArmorValue");
     g_Offsets.haveMoney = getOffset(&g_Offsets.moneyServices, "client.dll", "CCSPlayerController", "m_pInGameMoneyServices")
         && getOffset(&g_Offsets.money, "client.dll", "CCSPlayerController_InGameMoneyServices", "m_iAccount");
@@ -352,6 +385,7 @@ void AfxVr_ReadGameFacts(AfxVrGameFacts & facts) {
                 if (g_Offsets.haveClip) facts.clip = *(const int *)(w + g_Offsets.clip);
                 facts.item = AfxVrBody::Identify(ItemOf(weapon), name);
                 facts.weaponId = (unsigned)pawn->GetActiveWeaponHandle().ToInt();
+                ReadWeaponModel(weapon, facts);
 
                 // Only a gun has these two; a knife is a shorter thing.
                 const AfxVrBody::Gun * gun = AfxVrBody::GunByIndex(facts.item);

@@ -79,7 +79,94 @@ void ApplyLiveSettings() {
     }
 }
 
+// --- bots, or none ----------------------------------------------------------------------
+
+// Only does anything in a match that this PC hosts: CS2 takes these from nobody else.
+void ApplyBots() {
+    char text[16] = "";
+    const DWORD n = GetEnvironmentVariableA("AFXVR_MATCH_PLAYERS", text, sizeof(text));
+    const int players = n > 0 && n < sizeof(text) ? AfxVrSettings::ClampInt(atoi(text), 2, 20) : 10;
+    if (g_Settings.bots) {
+        QueueCommand("bot_quota_mode fill");
+        QueueCommand(("bot_quota " + std::to_string(players)).c_str());
+    } else {
+        QueueCommand("bot_quota_mode normal");
+        QueueCommand("bot_quota 0");
+        QueueCommand("bot_kick all", 2);
+    }
+}
+
+// --- the body calibration ---------------------------------------------------------------
+
+AfxVrMeasure::Measure g_Measure;
+double g_MeasureSeen = -1.0;       // since when both hands are there, for offering it the first time
+
+void OpenVrMenu(bool open);
+bool MeasureInputNow(AfxVrMeasure::Input & in) {
+    bool valid = false;
+    const XrPosef head = HeadNow(valid);
+    in.now = NowSeconds();
+    in.valid = valid && g_HandValid[0] && g_HandValid[1];
+    in.seated = g_Settings.seated;
+    if (!in.valid) return false;
+    float pitch, yaw, roll;
+    XrQuatToSourceAngles(head.orientation, pitch, yaw, roll);
+    in.lookDown = pitch;
+    in.head[0] = head.position.x; in.head[1] = head.position.y; in.head[2] = head.position.z;
+    for (int h = 0; h < 2; h++) {
+        in.hand[h][0] = g_HandPose[h].position.x; in.hand[h][1] = g_HandPose[h].position.y; in.hand[h][2] = g_HandPose[h].position.z;
+        in.trigger[h] = g_SoftTrigger[h].down;
+    }
+    // Where the runtime believes the floor to be, if it has been told.
+    XrSpaceLocation floor = { XR_TYPE_SPACE_LOCATION };
+    if (XR_NULL_HANDLE != g_StageSpace && xrLocateSpace_ && XR_SUCCEEDED(xrLocateSpace_(g_StageSpace, g_Space, g_FrameState.predictedDisplayTime, &floor)) && (floor.locationFlags & XR_SPACE_LOCATION_POSITION_VALID_BIT)) {
+        in.floorKnown = true;
+        in.floor = floor.pose.position.y;
+    }
+    return true;
+}
+
+void StartMeasuring() {
+    g_Measure.Start();
+    g_Settings.measureAsked = true;
+    g_VrMenuDirty = true;
+}
+
+void EngineThread_Measure() {
+    AfxVrMeasure::Input in;
+    const bool seen = MeasureInputNow(in);
+    if (!g_Measure.on) {
+        // Once by itself, as soon as somebody stands there with both controllers in their hands
+        // and is not in the middle of a match.
+        if (g_Settings.measureAsked || g_Settings.eyes || AfxVrMath::kVrModeMenu != g_Mode.mode || g_VrMenuOpen || kAimHand != g_AimMethod || !seen) { g_MeasureSeen = -1.0; return; }
+        if (g_MeasureSeen < 0.0) g_MeasureSeen = in.now;
+        if (in.now - g_MeasureSeen < 2.5) return;
+        OpenVrMenu(true);
+        if (g_VrMenuOpen) StartMeasuring();
+        return;
+    }
+    if (!g_VrMenuOpen) { g_Measure.Stop(); return; }
+    if (AfxVrMeasure::kDone == g_Measure.say) {
+        if (in.now - g_Measure.doneAt > 4.0) { g_Measure.Stop(); g_VrMenuPage = AfxVrSettings::kPageBody; g_VrMenuDirty = true; }
+        return;
+    }
+    const int say = g_Measure.say;
+    const float held = g_Measure.held;
+    if (g_Measure.Step(in)) {
+        g_Settings.eyes = g_Measure.eyes;
+        g_Settings.reach = g_Measure.reach;
+        g_Settings.beltDown = AfxVrMeasure::BeltDown(g_Measure.eyes, g_Settings.seated);
+        SaveSettings();
+        Buzz(0, 1.0f, 60.0f);
+        Buzz(1, 1.0f, 60.0f);
+        advancedfx::Message("AFXVR: measured: %s; the belt is %i cm under the eyes.\n", AfxVrMeasure::Outcome(g_Measure.eyes, g_Measure.reach).c_str(), g_Settings.beltDown);
+    }
+    if (say != g_Measure.say || fabsf(held - g_Measure.held) > 0.05f) g_VrMenuDirty = true;
+}
+
 // --- opening, closing, pressing ---------------------------------------------------------
+
+double g_VrMenuSince = 0.0;        // it grows out of nothing in a moment: that is what the eye follows
 
 void OpenVrMenu(bool open) {
     if (open) {
@@ -93,6 +180,8 @@ void OpenVrMenu(bool open) {
         SaveSettings();
     }
     g_VrMenuOpen = open;
+    g_VrMenuSince = NowSeconds();
+    g_Measure.Stop();
     g_VrMenuCursor = CursorSnapshot();
     // Whatever was held belongs to the game, and the game is not being played now.
     ReleaseHeldKeys();
@@ -120,7 +209,10 @@ void PressVrMenu(const AfxVrSettings::MenuHit & hit) {
     if (hit.item < 0) return;
     g_VrMenuDirty = true;
 
+    if (kItemClose == hit.item) { OpenVrMenu(false); return; }
+    if (g_Measure.on) return;
     switch (hit.item) {
+    case kItemMeasure: StartMeasuring(); return;
     case kItemRecenter:
         AfxVr_Recenter();
         g_RoomRefValid = false;
@@ -147,11 +239,18 @@ void PressVrMenu(const AfxVrSettings::MenuHit & hit) {
         OpenVrMenu(false);
         return;
     case kItemReset: {
+        const Settings was = g_Settings;
         std::string server = g_Settings.server;
         const bool autoUpdate = g_Settings.autoUpdate;       // not a VR setting
         g_Settings = Settings();
         g_Settings.server = server;
         g_Settings.autoUpdate = autoUpdate;
+        // The player is no other than before.
+        g_Settings.eyes = was.eyes;
+        g_Settings.reach = was.reach;
+        g_Settings.measureAsked = true;
+        if (was.eyes) g_Settings.beltDown = AfxVrMeasure::BeltDown(was.eyes, false);
+        if (was.bots != g_Settings.bots) ApplyBots();
         break;
     }
     default:
@@ -159,6 +258,8 @@ void PressVrMenu(const AfxVrSettings::MenuHit & hit) {
         break;
     }
     if (kItemRefresh == hit.item) ApplyRate();
+    if (kItemBots == hit.item) ApplyBots();
+    if (kItemSeated == hit.item && g_Settings.eyes) g_Settings.beltDown = AfxVrMeasure::BeltDown(g_Settings.eyes, g_Settings.seated);
     ApplyLiveSettings();
     SaveSettings();
 }
@@ -187,12 +288,14 @@ bool EngineThread_PointAtVrMenu() {
 
             on = true;
             hover = AfxVrSettings::HitMenu(g_VrMenuPage, u, v);
+            if (g_Measure.on && AfxVrSettings::kItemClose != hover.item) hover = AfxVrSettings::MenuHit();
             cursor.hit = true;
             cursor.pose.orientation = g_VrMenuPose.orientation;
             t -= 0.01f;                     // a centimetre this side of it
             cursor.pose.position.x = origin[0] + d[0] * t;
             cursor.pose.position.y = origin[1] + d[1] * t;
             cursor.pose.position.z = origin[2] + d[2] * t;
+            cursor.from = g_AimPose[h].position;
 
             const bool pressed = g_SoftTrigger[h].down || GetPressed(1 == h ? g_SeekForwardAction : g_SeekBackAction);
             if (pressed && !g_VrMenuPressed) {
@@ -243,10 +346,15 @@ void EngineThread_DrawText() {
     state.page = g_VrMenuPage;
     state.hover = g_VrMenuHover;
     state.settings = g_Settings;
+    state.measuring = g_Measure.on;
+    state.measure = g_Measure;
+    state.index = g_IndexInHand;
+    state.menuButton = !g_IndexInHand;
     state.currentRate = g_CurrentRate;
     state.needsRestart = AfxVrSettings::NeedsRestart(g_StartedWith, g_Settings);
     state.status = AfxVrSettings::kPagePlay == g_VrMenuPage
         ? (g_Settings.server.empty() ? "No server yet: join one from cs2vr.exe first." : "My server: " + g_Settings.server)
+        : AfxVrSettings::kPageBody == g_VrMenuPage ? AfxVrMeasure::Outcome(g_Settings.eyes, g_Settings.reach) + (g_Settings.eyes ? "" : ". Calibrate my body does it in two seconds.")
         : SpeedLine();
     MirvVrText::Picture picture;
     if (MirvVrText::DrawMenu(state, picture)) {
@@ -357,6 +465,22 @@ XrCompositionLayerQuad DotQuad(const XrPosef & pose, float size) {
     return dot;
 }
 
+// A strip from `a` to `b`, its flat side to the eyes. It begins a little way from the hand.
+bool BeamPose(const XrVector3f & a, const XrVector3f & b, const XrVector3f & eyes, XrPosef & pose, float & length) {
+    using namespace MirvVrFigure;
+    const V3 to = Vec(b.x, b.y, b.z), way = Unit(to - Vec(a.x, a.y, a.z), Vec(0, 0, -1)), from = Vec(a.x, a.y, a.z) + way * 0.06f;
+    length = Long(to - from);
+    if (!(length > 0.10f && length < 5.0f) || Dot(to - from, way) < 0.0f) return false;
+    const V3 middle = (from + to) * 0.5f;
+    const V3 seen = Vec(eyes.x, eyes.y, eyes.z) - middle, out = seen - way * Dot(seen, way);
+    if (!(Long(out) > 0.02f)) return false;
+    const V3 z = Unit(out, Vec(0, 1, 0));
+    Turn3 turn = { Cross(way, z), way, z };
+    pose.orientation = TurnOf(turn);
+    pose.position = { middle.x, middle.y, middle.z };
+    return true;
+}
+
 // The menu, its pointer and the counter, on top of everything else. Returns how many.
 int BuildOwnQuads(ID3D11DeviceContext * pContext, const FrameRecord & frame, XrCompositionLayerQuad out[kMostOwnQuads]) {
     int count = 0;
@@ -378,9 +502,17 @@ int BuildOwnQuads(ID3D11DeviceContext * pContext, const FrameRecord & frame, XrC
     }
     if (frame.hint && ShowText(g_HintLayer, pContext)) out[count++] = TextQuad(g_HintLayer, frame.hintPose, 0.26f);
     if (frame.menuOpen && ShowText(g_MenuLayer, pContext)) {
-        out[count++] = TextQuad(g_MenuLayer, frame.menuPose, kVrMenuWidthMetres);
+        out[count++] = TextQuad(g_MenuLayer, frame.menuPose, kVrMenuWidthMetres * frame.menuGrown);
         if (frame.menuCursor.hit && FillCursorSwapchain(pContext)) {
-            out[count++] = DotQuad(frame.menuCursor.pose, 0.022f);
+            // A line of light from the hand to where it points, and a dot at its end.
+            out[count] = DotQuad(frame.menuCursor.pose, 0.022f);
+            XrCompositionLayerQuad beam = out[count];
+            if (BeamPose(frame.menuCursor.from, frame.menuCursor.pose.position, frame.renderedValid ? MiddleOf(frame.rendered).position : frame.menuCursor.from, beam.pose, beam.size.height)) {
+                beam.size.width = 0.007f;
+                out[count++] = beam;
+                out[count] = DotQuad(frame.menuCursor.pose, 0.022f);
+            }
+            count++;
         }
     }
     return count;

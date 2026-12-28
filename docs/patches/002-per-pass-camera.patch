@@ -101,7 +101,7 @@ index 05682a16..b82f2345 100644
      }
  }
 diff --git a/AfxHookSource2/RenderSystemDX11Hooks.cpp b/AfxHookSource2/RenderSystemDX11Hooks.cpp
-index ddfd2529..e2021ae2 100644
+index ddfd2529..479b5d06 100644
 --- a/AfxHookSource2/RenderSystemDX11Hooks.cpp
 +++ b/AfxHookSource2/RenderSystemDX11Hooks.cpp
 @@ -8,6 +8,8 @@
@@ -190,7 +190,73 @@ index ddfd2529..e2021ae2 100644
              ID3D11RenderTargetView* pRenderTargetViews[1] = {nullptr};
              pDeviceContext->OMGetRenderTargets(1, &pRenderTargetViews[0], nullptr);
              if (pRenderTargetViews[0]) {
-@@ -2935,6 +2986,36 @@ void Before_Present() {
+@@ -2652,6 +2703,38 @@ private:
+ };
+ 
+ 
++// cs2-vr-spectator: between two of these the card is told to draw the player's own gun, with the
++// skin that CS2 has painted on it. It stays hidden; the mod's own gun takes the same picture.
++static bool g_bVrGunDraws = false;
++class CAfxRenderCallbackVrGunDraws : public IRenderThreadCallback
++{
++public:
++    CAfxRenderCallbackVrGunDraws(bool on) : m_On(on) {}
++    virtual void OnCallback(void) { g_bVrGunDraws = m_On; delete this; }
++private:
++    bool m_On;
++};
++bool AfxVr_WatchGunDraws(void * pCRenderContextDx11_SoftwareCommandList, bool on) {
++    auto fnQueueCallback = Get_SoftwareCommandList_QueueCallback(pCRenderContextDx11_SoftwareCommandList);
++    if (!fnQueueCallback) return false;
++    fnQueueCallback(pCRenderContextDx11_SoftwareCommandList, new CAfxRenderCallbackVrGunDraws(on));
++    return true;
++}
++
++typedef void (STDMETHODCALLTYPE * AfxVrDrawIndexed_t)(ID3D11DeviceContext* This, UINT IndexCount, UINT StartIndexLocation, INT BaseVertexLocation);
++typedef void (STDMETHODCALLTYPE * AfxVrDrawIndexedInstanced_t)(ID3D11DeviceContext* This, UINT IndexCountPerInstance, UINT InstanceCount, UINT StartIndexLocation, INT BaseVertexLocation, UINT StartInstanceLocation);
++AfxVrDrawIndexed_t g_Old_AfxVrDrawIndexed = nullptr;
++AfxVrDrawIndexedInstanced_t g_Old_AfxVrDrawIndexedInstanced = nullptr;
++
++void STDMETHODCALLTYPE New_AfxVrDrawIndexed(ID3D11DeviceContext* This, UINT IndexCount, UINT StartIndexLocation, INT BaseVertexLocation) {
++    if (g_bVrGunDraws && !g_bInOwnDraw) MirvVrXr_RenderThread_GunDrawn(This);
++    g_Old_AfxVrDrawIndexed(This, IndexCount, StartIndexLocation, BaseVertexLocation);
++}
++void STDMETHODCALLTYPE New_AfxVrDrawIndexedInstanced(ID3D11DeviceContext* This, UINT IndexCountPerInstance, UINT InstanceCount, UINT StartIndexLocation, INT BaseVertexLocation, UINT StartInstanceLocation) {
++    if (g_bVrGunDraws && !g_bInOwnDraw) MirvVrXr_RenderThread_GunDrawn(This);
++    g_Old_AfxVrDrawIndexedInstanced(This, IndexCountPerInstance, InstanceCount, StartIndexLocation, BaseVertexLocation, StartInstanceLocation);
++}
++
+ bool BlockColorDepth(void* pCRenderContextDx11_SoftwareCommandList, bool bColor, bool bDepth) {
+     if (pCRenderContextDx11_SoftwareCommandList) {
+ 		if (auto fnQueueCallback = Get_SoftwareCommandList_QueueCallback(pCRenderContextDx11_SoftwareCommandList)) {
+@@ -2816,6 +2899,8 @@ void Hook_Context(ID3D11DeviceContext * pDeviceContext) {
+         //DetourDetach(&(PVOID&)g_Old_PSSetShaderResources, New_PSSetShaderResources);
+         DetourDetach(&(PVOID&)g_Old_PSSetShader, New_PSSetShader);
+         DetourDetach(&(PVOID&)g_Old_DrawInstanced, New_DrawInstanced);
++        DetourDetach(&(PVOID&)g_Old_AfxVrDrawIndexed, New_AfxVrDrawIndexed); // cs2-vr-spectator
++        DetourDetach(&(PVOID&)g_Old_AfxVrDrawIndexedInstanced, New_AfxVrDrawIndexedInstanced); // cs2-vr-spectator
+         DetourDetach(&(PVOID&)g_Old_OMSetRenderTargets, New_OMSetRenderTargets);
+         DetourDetach(&(PVOID&)g_Old_OMSetBlendState, New_OMSetBlendState);
+         DetourDetach(&(PVOID&)g_Old_OMSetDepthStencilState, New_OMSetDepthStencilState);
+@@ -2831,6 +2916,8 @@ void Hook_Context(ID3D11DeviceContext * pDeviceContext) {
+     //g_Old_PSSetShaderResources = (PSSetShaderResources_t)vtable[8];
+     g_Old_PSSetShader = (PSSetShader_t)vtable[9];
+     g_Old_DrawInstanced = (DrawInstanced_t)vtable[21];
++    g_Old_AfxVrDrawIndexed = (AfxVrDrawIndexed_t)vtable[12]; // cs2-vr-spectator
++    g_Old_AfxVrDrawIndexedInstanced = (AfxVrDrawIndexedInstanced_t)vtable[20]; // cs2-vr-spectator
+     g_Old_OMSetRenderTargets = (OMSetRenderTargets_t)vtable[33];
+     g_Old_OMSetBlendState = (OMSetBlendState_t)vtable[35];
+     g_Old_OMSetDepthStencilState = (OMSetDepthStencilState_t)vtable[36];
+@@ -2840,6 +2927,8 @@ void Hook_Context(ID3D11DeviceContext * pDeviceContext) {
+     //DetourAttach(&(PVOID&)g_Old_PSSetShaderResources, New_PSSetShaderResources);
+     DetourAttach(&(PVOID&)g_Old_PSSetShader, New_PSSetShader);
+     DetourAttach(&(PVOID&)g_Old_DrawInstanced, New_DrawInstanced);
++    DetourAttach(&(PVOID&)g_Old_AfxVrDrawIndexed, New_AfxVrDrawIndexed); // cs2-vr-spectator
++    DetourAttach(&(PVOID&)g_Old_AfxVrDrawIndexedInstanced, New_AfxVrDrawIndexedInstanced); // cs2-vr-spectator
+     DetourAttach(&(PVOID&)g_Old_OMSetRenderTargets, New_OMSetRenderTargets);
+     DetourAttach(&(PVOID&)g_Old_OMSetBlendState, New_OMSetBlendState);
+     DetourAttach(&(PVOID&)g_Old_OMSetDepthStencilState, New_OMSetDepthStencilState);
+@@ -2935,6 +3024,36 @@ void Before_Present() {
                      pSrcResource->Release();
                  }
              }
@@ -227,7 +293,7 @@ index ddfd2529..e2021ae2 100644
          }
      }
  }
-@@ -3732,6 +3813,13 @@ public:
+@@ -3732,6 +3851,13 @@ public:
      void EngineThread_Prepare() {
          m_ExtraPassesIterator = m_ExtraPasses.begin();
  
@@ -241,7 +307,7 @@ index ddfd2529..e2021ae2 100644
          if (m_Recording || 0 != m_Preview.size()) {
              if (m_AutoForceFullReSmoke) {
                  if (!m_Restore_smoke_volume_lod_ratio_change) {
-@@ -3758,10 +3846,50 @@ public:
+@@ -3758,10 +3884,50 @@ public:
      }
  
      bool EngineThread_HasNextRenderPass() {
@@ -293,7 +359,7 @@ index ddfd2529..e2021ae2 100644
          m_LastExtraPassesIterator = m_ExtraPassesIterator;
  
          bool bPreview = false;
-@@ -3795,6 +3923,47 @@ public:
+@@ -3795,6 +3961,47 @@ public:
      }    
  
      void EngineThread_BeginMainRenderPass() {
@@ -341,7 +407,7 @@ index ddfd2529..e2021ae2 100644
          bool bPreview = false;
          for(auto it = m_MainPass.begin(); it != m_MainPass.end(); it++) {
              bPreview = bPreview || it->GetPreview();
-@@ -3803,7 +3972,10 @@ public:
+@@ -3803,7 +4010,10 @@ public:
  
          if(bPreview) EngineThread_SetupPreview(true);
       
@@ -353,7 +419,7 @@ index ddfd2529..e2021ae2 100644
      }
  
      void EngineThread_EndMainRenderPass() {
-@@ -4377,6 +4549,10 @@ private:
+@@ -4377,6 +4587,10 @@ private:
      std::multiset<CStream,RenderPassCompare>::iterator m_ExtraPassesIterator;
      std::multiset<CStream,RenderPassCompare>::iterator m_LastExtraPassesIterator;
  
@@ -365,7 +431,7 @@ index ddfd2529..e2021ae2 100644
  
      std::string m_Preview;
 diff --git a/AfxHookSource2/SceneSystem.cpp b/AfxHookSource2/SceneSystem.cpp
-index 480eff24..e776238b 100644
+index 480eff24..beef1395 100644
 --- a/AfxHookSource2/SceneSystem.cpp
 +++ b/AfxHookSource2/SceneSystem.cpp
 @@ -8,6 +8,7 @@
@@ -376,7 +442,7 @@ index 480eff24..e776238b 100644
  
  #include "../shared/StringTools.h"
  #include "../deps/release/Detours/src/detours.h"
-@@ -1176,8 +1177,50 @@ void __fastcall new_InitDrawingData(unsigned char * pDrawingData,void *pSceneVie
+@@ -1176,8 +1177,61 @@ void __fastcall new_InitDrawingData(unsigned char * pDrawingData,void *pSceneVie
  typedef void (__fastcall * DrawSceneData_t)(void * pDrawingData, CBaseSceneData * pSceneData);
  DrawSceneData_t org_DrawSceneData = nullptr;
  
@@ -384,13 +450,19 @@ index 480eff24..e776238b 100644
 +// first person view, where the mod draws them itself. The arms and the legs go by their
 +// entity. The gun is whatever is drawn in the layers for the first person gun: its stickers,
 +// its charm and what it throws out are entities of their own. Shadows stay.
-+static bool IsHiddenInVr(void * pDrawingData, const CBaseSceneData* pSceneData) {
++// `skinned` is whether it is the gun with a skin that CS2 has painted for it.
++static bool IsHiddenInVr(void * pDrawingData, const CBaseSceneData* pSceneData, bool & skinned) {
++	skinned = false;
 +	const unsigned pawn = g_AfxVrHidden.pawnId.load(std::memory_order_relaxed), arms = g_AfxVrHidden.armsId.load(std::memory_order_relaxed);
 +	if(0 != g_AfxVrHidden.gun.load(std::memory_order_relaxed)) {
 +		const char * pass = (const char*)((void**)pDrawingData)[1] + AFXADDR_GET(cs2_scenesystem_CSceneLayer_m_pszViewPass_offset);
 +		if(StringContains(pass, "ViewModel")) {
 +			if(0 != arms && arms == (unsigned)GetSceneDataEntityHandle(pSceneData).ToInt()) g_AfxVrHidden.arms.fetch_add(1, std::memory_order_relaxed);
-+			else g_AfxVrHidden.guns.fetch_add(1, std::memory_order_relaxed);
++			else {
++				g_AfxVrHidden.guns.fetch_add(1, std::memory_order_relaxed);
++				const char * material = pSceneData && pSceneData->material ? pSceneData->material->GetName() : nullptr;
++				skinned = StringContains(material, "compmat_");
++			}
 +			return true;
 +		}
 +	}
@@ -409,16 +481,21 @@ index 480eff24..e776238b 100644
 +	return true;
 +}
 +
++extern bool AfxVr_WatchGunDraws(void * pCRenderContextDx11_SoftwareCommandList, bool on);
++
  void __fastcall new_DrawSceneData(void * pDrawingData, CBaseSceneData* pSceneData) {
  
-+	if(nullptr != pDrawingData && IsHiddenInVr(pDrawingData, pSceneData)) {
++	bool skinned = false;
++	if(nullptr != pDrawingData && IsHiddenInVr(pDrawingData, pSceneData, skinned)) {
 +		void * pCommandList = ((void **)pDrawingData)[4];
 +		SceneObjectDrawPolicy passPolicy = SceneObjectDrawPolicy::Draw;
 +		if(g_bSceneFilterSystemActive) TryGetPassPolicy(pCommandList, passPolicy);
 +		org_DrawCurrentPrimitives(pDrawingData); // What is waiting is drawn as it was meant to be.
 +		BlockColorDepth(pCommandList, SceneObjectDrawPolicy::Hide);
++		if(skinned) AfxVr_WatchGunDraws(pCommandList, true);
 +		org_DrawSceneData(pDrawingData, pSceneData);
 +		org_DrawCurrentPrimitives(pDrawingData);
++		if(skinned) AfxVr_WatchGunDraws(pCommandList, false);
 +		BlockColorDepth(pCommandList, passPolicy);
 +		return;
 +	}

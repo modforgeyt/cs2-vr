@@ -281,7 +281,9 @@ void SwingTheKnife(bool & fire, bool & alt) {
     }
     const float eyes[3] = { head.position.x, head.position.y, head.position.z };
     if (in.valid) {
-        const XrQuaternionf q = HeldTurn();
+        // A little further ahead than the blade leans: a fist that is pushed forward stabs, without
+        // the wrist having to be bent as far as it goes.
+        const XrQuaternionf q = QuatMul(g_HandPose[1].orientation, QuatAxisAngle(1.0f, 0.0f, 0.0f, -0.95f));
         AfxVrMath::QuatRotate(q.x, q.y, q.z, q.w, 0.0f, 0.0f, -1.0f, in.points[0], in.points[1], in.points[2]);
         const float palm[3] = { g_HandPose[1].position.x, g_HandPose[1].position.y, g_HandPose[1].position.z };
         for (int k = 0; k < 3; k++) { in.blade[k] = palm[k] + 0.18f * in.points[k]; in.head[k] = eyes[k]; }

@@ -33,6 +33,16 @@ struct Glass {
         }
     }
     void Box(float l, float t, float r, float b, float radius, const Colour & c, float a, float line = 0.0f) { const float all[4] = { radius, radius, radius, radius }; Box(l, t, r, b, all, c, a, line); }
+    // From one point to another, thicker at one end than at the other.
+    void Limb(float ax, float ay, float ra, float bx, float by, float rb, const Colour & c, float a) {
+        const float r = std::max(ra, rb) + 1.0f, dx = bx - ax, dy = by - ay, l2 = dx * dx + dy * dy;
+        for (int y = std::max(0, (int)(std::min(ay, by) - r)); y < std::min(h, (int)(std::max(ay, by) + r) + 1); y++)
+            for (int x = std::max(0, (int)(std::min(ax, bx) - r)); x < std::min(w, (int)(std::max(ax, bx) + r) + 1); x++) {
+                const float px_ = x + 0.5f - ax, py = y + 0.5f - ay, t = l2 > 0 ? std::min(std::max((px_ * dx + py * dy) / l2, 0.0f), 1.0f) : 0.0f;
+                const float ex = px_ - dx * t, ey = py - dy * t;
+                Dot(x, y, c, a * std::min(std::max(ra + (rb - ra) * t - sqrtf(ex * ex + ey * ey) + 0.5f, 0.0f), 1.0f));
+            }
+    }
     void Disc(float cx, float cy, float r, const Colour & c, float a, float line = 0.0f) { Box(cx - r, cy - r, cx + r, cy + r, r, c, a, line); }
 
     // Words, drawn by Windows on black and once more on white: what differs is what shows through.
@@ -237,5 +247,67 @@ bool DrawHud(int panel, const AfxVrHud::State & state, Picture & out) {
     default:                DrawRing(g); break;
     }
     g.Take(out);
+    return true;
+}
+
+// The body calibration: how to stand, what is still wrong with it, and what came out.
+bool DrawMeasure(const MenuState & s, Picture & out) {
+    using namespace AfxVrSettings;
+    using namespace AfxVrMeasure;
+    Glass g(kMenuWidth, kMenuHeight);
+    const Colour sheet = { 20 / 255.0f, 28 / 255.0f, 39 / 255.0f }, body = { 0.36f, 0.43f, 0.51f }, arm = { 0.56f, 0.65f, 0.74f };
+    const Colour want = { 0.51f, 0.85f, 1.0f }, good = { 0.45f, 0.85f, 0.50f }, button = { 0.157f, 0.204f, 0.267f };
+    for (int y = 0; y < g.h; y++) for (int x = 0; x < g.w; x++) g.Dot(x, y, sheet, 1.0f);
+
+    const int say = s.measure.say;
+    const bool seated = s.settings.seated, done = kDone == say, right = kPull == say || kStill == say || done;
+    const float mid = 512, top = 330, shoulder = top + 118;
+    // Somebody standing, from the front, a little in front of the floor they stand on.
+    const float hip = shoulder + 190, foot = seated ? hip + 150 : hip + 235;
+    if (seated) { g.Box(mid - 105, hip + 6, mid + 105, hip + 40, 14, kInset, 1.0f); g.Box(mid - 88, hip + 40, mid - 72, foot + 8, 6, kInset, 1.0f); g.Box(mid + 72, hip + 40, mid + 88, foot + 8, 6, kInset, 1.0f); }
+    g.Box(mid - 300, foot + 14, mid + 300, foot + 18, 2, kInset, 1.0f);
+    for (int side = -1; side <= 1; side += 2) {
+        const float o = (float)side;
+        g.Limb(mid + o * 30, hip, 34, mid + o * 40, (hip + foot) / 2, 25, body, 1.0f);
+        g.Limb(mid + o * 40, (hip + foot) / 2, 25, mid + o * 42, foot - 4, 16, body, 1.0f);
+        g.Limb(mid + o * 42, foot, 14, mid + o * 62, foot + 2, 11, body, 1.0f);
+        g.Limb(mid + o * 58, shoulder + 18, 30, mid + o * 38, shoulder + 105, 32, body, 1.0f);
+        g.Limb(mid + o * 38, shoulder + 105, 32, mid + o * 32, hip, 36, body, 1.0f);
+    }
+    g.Limb(mid, shoulder + 30, 46, mid, hip - 10, 44, body, 1.0f);
+    g.Limb(mid, top + 70, 20, mid, shoulder + 10, 24, body, 1.0f);
+    g.Limb(mid, top + 18, 42, mid, top + 52, 32, arm, 1.0f);
+    const bool off = kSpread == say || kLevel == say || kHandsUnseen == say;
+    const Colour hand = right ? good : off ? want : arm;
+    for (int side = -1; side <= 1; side += 2) {
+        const float o = (float)side;
+        g.Limb(mid + o * 76, shoulder + 8, 25, mid + o * 190, shoulder + 10, 20, arm, 1.0f);
+        g.Limb(mid + o * 190, shoulder + 10, 20, mid + o * 300, shoulder + 10, 14, arm, 1.0f);
+        // The fist with a controller in it.
+        g.Limb(mid + o * 326, shoulder - 26, 9, mid + o * 326, shoulder + 40, 9, kInset, 1.0f);
+        g.Disc(mid + o * 324, shoulder + 8, 24, hand, 1.0f);
+        g.Disc(mid + o * 324, shoulder + 8, 38, hand, right ? 0.9f : 0.5f, 4);
+    }
+    // From one hand to the other: what is measured.
+    const float line = top - 26;
+    g.Box(mid - 324, line - 2, mid + 324, line + 2, 2, right ? good : want, 0.8f);
+    for (int side = -1; side <= 1; side += 2) g.Box(mid + side * 324 - 2, line - 14, mid + side * 324 + 2, line + 14, 2, right ? good : want, 0.8f);
+    // How long there is to hold still.
+    g.Box(212, 846, 812, 866, 10, kInset, 1.0f);
+    if (s.measure.held > 0.02f) g.Box(212, 846, 212 + 600 * s.measure.held, 866, 10, good, 1.0f);
+    const float x0 = (float)(kMenuWidth - kMenuMargin - kMenuClose);
+    const Colour over = { 58 / 255.0f, 88 / 255.0f, 116 / 255.0f };
+    g.Box(x0, 10, x0 + kMenuClose, 74, 1.0f, kItemClose == s.hover.item ? over : button, 1.0f);
+
+    g.Words([&](Canvas & k) {
+        k.Text("BODY CALIBRATION", kMenuMargin, 12, 700, 70, 44, DT_LEFT, kPlain, true, kHudFace);
+        k.Text("X", (int)x0, 10, kMenuClose, 64, 40, DT_CENTER, kText, true, kHudFace);
+        k.Text(done ? Outcome(s.measure.eyes, s.measure.reach) : Words(say, seated), 0, 124, kMenuWidth, 64, 42, DT_CENTER, right ? RGB(150, 230, 160) : kChosen, true, kHudFace);
+        k.Text(done ? "Your belt, body and arms are set to that. Do it again on the Body page." : seated ? "Sit up straight first, facing ahead." : "Stand up straight first, facing ahead.",
+            0, 192, kMenuWidth, 44, 30, DT_CENTER, kPlain, false, kHudFace);
+        k.Text(done ? "" : "Not now: press the menu button, or point at X. It stays on the Body page.", 0, 914, kMenuWidth, 44, 28, DT_CENTER, kQuiet, false, kHudFace);
+    });
+    g.Take(out);
+    for (size_t i = 3; i < out.rgba.size(); i += 4) out.rgba[i] = 255;
     return true;
 }

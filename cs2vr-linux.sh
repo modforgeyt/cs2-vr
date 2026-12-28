@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # CS2 in VR, on Linux.
 #
-#   bash cs2vr-linux.sh                    asks what to start, and starts it
-#   bash cs2vr-linux.sh play de_dust2      a match against bots; --mode competitive and so on
+#   bash cs2vr-linux.sh                    opens a window to pick from
+#   bash cs2vr-linux.sh text               asks here in the terminal instead
+#   bash cs2vr-linux.sh play de_dust2      a match; --mode competitive and so on, --no-bots
 #   bash cs2vr-linux.sh join 192.168.1.20  your own private server
 #   bash cs2vr-linux.sh menu               CS2's own menu
 #   bash cs2vr-linux.sh watch demo.dem     a demo
@@ -43,7 +44,10 @@ running() {     # one of these programs
             [[ "$name" == "$want" ]] || continue
             words=                      # one that has ended and is only still listed has none
             { IFS= read -r -d '' words < "${file%comm}cmdline"; } 2>/dev/null
-            [[ -n "$words" ]] && return 0
+            [[ -n "$words" ]] || continue
+            # A CS2 that is only a server, from the private server kit, is not in the way.
+            [[ "$name" == cs2* ]] && tr '\0' '\n' < "${file%comm}cmdline" 2>/dev/null | grep -qix -- '-dedicated' && continue
+            return 0
         done
     done
     return 1
@@ -135,7 +139,7 @@ from_steam() {
 }
 
 if (( $# )); then
-    case "$1" in play|join|menu|watch|check|setup|update|help|-h|--help) ;; *) from_steam "$@" ;; esac
+    case "$1" in play|join|menu|watch|check|setup|update|text|state|help|-h|--help) ;; *) from_steam "$@" ;; esac
 fi
 
 # --- the part that the player starts -------------------------------------------------------
@@ -196,7 +200,10 @@ ask_what() {
         pick=$(ask "$nl  A number or a map name (Enter for ${maps[0]}): ") || exit 1
         map=${pick:-${maps[0]}}
         [[ "$map" =~ ^[0-9]{1,2}$ ]] && (( 10#$map >= 1 && 10#$map <= ${#maps[@]} )) && map=${maps[$((10#$map - 1))]}
-        arguments=(play "$map" --mode "$mode") ;;
+        arguments=(play "$map" --mode "$mode")
+        last=yes; [[ "$(setting bots)" == 0 ]] && last=no
+        pick=$(ask "$nl  Bots? y or n (Enter for $last): ") || exit 1
+        case "${pick:-$last}" in [nN]*) arguments+=(--no-bots) ;; *) arguments+=(--bots) ;; esac ;;
     2)
         last=$(setting server)
         server=$(ask "$nl  The server's address, like 192.168.1.20 or 192.168.1.20:27015${last:+$nl  (Enter for $last)}: ") || exit 1
@@ -237,6 +244,7 @@ wait_for_steamvr() {
     local i
     for (( i = 0; i < 120; i++ )); do running vrserver && break; sleep 1; done
     running vrserver || stop "SteamVR did not start. Get the headset going in SteamVR first, then run this again."
+    if [[ ! -t 0 ]]; then say "Switch on the headset and both controllers. CS2 starts in 20 seconds."; sleep "${CS2VR_TEST_WAIT:-20}"; return; fi
     ask "  Turn on the headset and both controllers. Press Enter when SteamVR shows them: " >/dev/null || exit 1
 }
 
@@ -247,6 +255,7 @@ start() {
     running cs2 cs2.exe && stop "CS2 is running. Close it first."
     if [[ "$windows" == no || "$option" == no ]]; then
         steps "$(proton_to_pick)"
+        [[ -t 0 ]] || stop "There are two steps to do in Steam first."
         ask "  Press Enter when both are done and Steam has downloaded it: " >/dev/null || exit 1
         look_around
         [[ "$windows" == yes ]] || stop "The Windows CS2 is not there yet. Look at step 1 again, and at Steam's downloads."
@@ -312,7 +321,7 @@ EOF
 printf 'cs2vr for Linux%s\n\n' "$(sed -n '1s/^cs2vr */ /p' "$here/files.txt" 2>/dev/null | tr -d '\r')"
 
 case "${1:-}" in
-help|-h|--help) sed -n '2,11s/^# \{0,1\}//p' "${BASH_SOURCE[0]}"; exit 0 ;;
+help|-h|--help) sed -n '2,12s/^# \{0,1\}//p' "${BASH_SOURCE[0]}"; exit 0 ;;
 update)
     case "${2:-}" in on) want=1 ;; off) want=0 ;; *) stop "bash cs2vr-linux.sh update on, or update off. With on, the mod looks at every start." ;; esac
     mkdir -p "$here/settings"
@@ -321,7 +330,19 @@ update)
     say "Looking for a new version at every start is $2."; exit 0 ;;
 esac
 
+# The window, where there is a screen, and Python to run it. Without a browser it is asked here.
+if (( $# == 0 )) && [[ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}${CS2VR_TEST_WINDOW:-}" && -f "$here/window/starter.py" ]] && command -v python3 >/dev/null 2>&1; then
+    result=0
+    (umask "$usual_umask"; exec python3 "$here/window/starter.py") || result=$?
+    (( result == 3 )) || exit "$result"
+    say "No browser could be opened, so it is asked here."
+fi
+[[ "${1:-}" == text ]] && shift
+
 look_around
+if [[ "${1:-}" == state ]]; then      # for window/starter.py
+    printf 'windows %s\noption %s\ntool %s\nline bash "%s" %%command%%\n' "$windows" "$option" "$(proton_to_pick)" "$here/cs2vr-linux.sh"; exit 0
+fi
 if [[ "${1:-}" == setup ]]; then steps "$(proton_to_pick)"; exit 0; fi
 
 say "Steam      $steam"
@@ -345,7 +366,8 @@ fi
 for argument in "${arguments[@]}"; do [[ "$argument" == *"$nl"* ]] && stop "That does not look right."; done
 if [[ "${arguments[0]}" == join ]]; then
     [[ "${arguments[1]:-}" =~ ^[A-Za-z0-9.-]+(:[0-9]{1,5})?$ ]] || stop "That does not look like a server address."
-    if [[ -t 0 ]]; then IFS= read -r -s -p '  Password (Enter for none): ' password || exit 1; printf '\n'; fi
+    if [[ -n "${CS2VR_PASSWORD:-}" ]]; then password=$CS2VR_PASSWORD     # from the window
+    elif [[ -t 0 ]]; then IFS= read -r -s -p '  Password (Enter for none): ' password || exit 1; printf '\n'; fi
     [[ "$password" =~ ^([A-Za-z0-9_.][A-Za-z0-9_.-]{0,63})?$ ]] || stop "The password can only have letters, digits, dots, dashes and underscores."
 elif [[ "${arguments[0]}" == play ]]; then
     [[ "${arguments[1]:-}" =~ ^[A-Za-z0-9_/-]+$ ]] || stop "That does not look like a map name."

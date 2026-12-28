@@ -64,6 +64,7 @@ void UpdateTheGun() {
     g_PlacesKnown = false;
     if (!gun) { g_GunNow = AfxVrBody::Gun(); return; }
     g_GunNow = *gun;
+    MirvVrProps::UseWeapon(g_Facts.item, g_Facts.weaponModel, g_Facts.weaponShown);
     MirvVrGear::GunPlaces places;
     if (!g_Settings.vrGun || !MirvVrProps::PlacesOf(g_Facts.item, places)) return;
     g_Places = places;

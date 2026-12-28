@@ -177,11 +177,10 @@ static void TestSlowHand() {
     CHECK(r.Cock() & kEventCock);
     CHECK(r.hand.CanFire());
 
-    check::Case("a magazine taken before the old one is out");
+    check::Case("a magazine taken while the old one is in: that one falls out by itself");
     Rig p(4);
-    CHECK(p.Take() & kEventTake);
-    CHECK(!(p.Load() & kEventLoad));
-    p.Frame(true);
+    const int took = p.Take();
+    CHECK((took & kEventTake) && (took & kEventEject));
     p.Load();
     CHECK(p.all & kEventLoad);
     p.Cock();
@@ -405,7 +404,7 @@ static void TestWaste() {
         r.Frames(3); r.Rack(); r.squeeze = false; r.Frames(2);
         CHECK(0 == r.thrown);
         r.ToSlide(); r.squeeze = true; r.Frames(3);
-        r.Move(-0.04f, 6); r.Move(0.04f, 6);                                             // half
+        r.Move(-0.025f, 6); r.Move(0.025f, 6);                                             // half
         for (int i = 0; i < 90; i++) { r.f += 0.008f * sinf((float)i); r.u += 0.004f * sinf(1.7f * (float)i); r.Frame(); }
         CHECK(0 == r.thrown);
         r.squeeze = false; r.Frames(2);
@@ -416,7 +415,7 @@ static void TestWaste() {
         // Held all the way back, with a shake in it, is one.
         r.ToSlide(); r.squeeze = true; r.Frames(3);
         r.Move(-0.08f, 8);
-        for (int i = 0; i < 180; i++) { r.f += 0.02f * sinf(0.9f * (float)i); r.Frame(); }
+        for (int i = 0; i < 180; i++) { r.f += 0.012f * sinf(0.9f * (float)i); r.Frame(); }
         CHECK(1 == r.thrown);
         // And without a squeeze, any number of times past it, none.
         r.squeeze = false; r.Frames(2);

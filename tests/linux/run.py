@@ -6,7 +6,7 @@ one, a stub that writes down what it was given.
     run.py [--starter cs2vr.exe --stand-ins <folder> --wine /usr/lib/wine/wine64]
 
 Without the three only the script is tested, and that needs nothing but bash."""
-import argparse, os, pty, re, select, shlex, shutil, signal, stat, subprocess, sys, tempfile, time
+import argparse, http.client, json, os, pty, re, select, shlex, shutil, signal, stat, subprocess, sys, tempfile, time
 from pathlib import Path
 
 repo = Path(__file__).resolve().parents[2]
@@ -58,6 +58,7 @@ class World:
         self.mod = self.home / mod
         (self.mod / "hook/x64").mkdir(parents=True); (self.mod / "cfg").mkdir()
         shutil.copy(repo / "cs2vr-linux.sh", self.mod)
+        shutil.copytree(repo / "window", self.mod / "window")
         (self.mod / "files.txt").write_text("cs2vr 9.9.9\n"); (self.mod / "cfg/vr.cfg").write_text("// one\n")
         self.script = self.mod / "cs2vr-linux.sh"
         self.launch = launch if launch is not None else (f'bash "{self.script}" %command%' if option else "%command%")
@@ -173,11 +174,12 @@ check(t.until("A number (Enter for 1): "), "the first question", t.text)
 check("cs2vr for Linux 9.9.9" in t.text and "the Windows one is there" in t.text and "(running)" in t.text, "what it found", t.text)
 t.type("1"); check(t.until("Which game mode?"), "modes", t.text); t.type("4")
 check(t.until("Which map?"), "maps", t.text); t.type("3")
+check(t.until("(Enter for yes)"), "bots", t.text); t.type("n")
 check(t.until("The headset has a picture. Put it on."), "the starter's words reach the window", t.text + w.got("proton-got"))
 mod = str(w.mod)
 got = w.got("proton-got").splitlines()
 win = lambda p: "Z:" + str(p).replace("/", "\\")
-check(got == ["waitforexitandrun", mod + "/cs2vr.exe", "play", "de_inferno", "--mode", "deathmatch", "--cs2", win(w.game)], "what Proton was given", got)
+check(got == ["waitforexitandrun", mod + "/cs2vr.exe", "play", "de_inferno", "--mode", "deathmatch", "--no-bots", "--cs2", win(w.game)], "what Proton was given", got)
 env = dict(l.split("=", 1) for l in w.got("proton-env").splitlines())
 check(env["CS2VR_STEAM"] == str(w.steam) and env["CS2VR_STEAMVR"] == "1" and env["CS2VR_PASSWORD"] == "", "what the starter is told", env)
 check(env["PRESSURE_VESSEL_FILESYSTEMS_RW"] == f"{mod}:{w.steam}:{w.steam}/steamapps/common/SteamVR", "what the container may see", env)
@@ -218,6 +220,60 @@ w = World(); (w.mod / "settings/linux/wanted").write_text("999999\n\nplay\nde_du
 subprocess.run([str(w.bin / "steam"), "steam://rungameid/730"], env=w.env)
 check(w.wait_for("proton-got") and "cs2vr.exe" not in w.got("proton-got"), "no mod", w.got("proton-got"))
 w.close()
+
+case("a private server on the same PC is not in the way")
+w = World(); shutil.copy("/bin/bash", w.bin / "cs2")
+w.pids.append(subprocess.Popen([str(w.bin / "cs2"), "-c", "sleep 300; true", "-dedicated"], env=w.env)); t = Window(w, "play", "de_dust2")
+check(t.until("Put it on.", 90), "starts beside it", t.text); w.end_game(); t.close(); w.close()
+w = World(); shutil.copy("/bin/bash", w.bin / "cs2"); w.pids.append(subprocess.Popen([str(w.bin / "cs2"), "-c", "sleep 300; true", "-novid"], env=w.env)); t = Window(w, "play", "de_dust2")
+check(t.close() == 1 and "CS2 is running. Close it first." in t.text, "but a game is", t.text); w.close()
+
+case("the window")
+def ask(address, path, body=None, key="", host=None, origin=None, kind="application/json"):
+    at = address.split("/")[2]; c = http.client.HTTPConnection(at, timeout=70)
+    h = {"Host": host or at, "X-Key": key}
+    if body is not None: h["Content-Type"] = kind
+    if origin: h["Origin"] = origin
+    c.request("GET" if body is None else "POST", path, None if body is None else json.dumps(body), h)
+    a = c.getresponse(); text = a.read().decode(); code = a.status; c.close()
+    return code, (json.loads(text) if code == 200 and body is not None else text)
+for ready in (True, False):
+    w = World(windows=ready, option=ready, running=ready)
+    w.env.update(CS2VR_TEST_WINDOW="1", CS2VR_TEST_WAIT="1"); t = Window(w)
+    check(t.until("window http://127.0.0.1:") and t.until("\n", 1), "opens", t.text); t.read(1)
+    address = re.search(r"window (\S+)", t.text).group(1); ticket = address.split("#")[1]
+    if ready:
+        code, page = ask(address, "/"); check(code == 200 and "Every setting" in page and "NONCE" not in page, "the page")
+        check(ask(address, "/", host="evil.example")[0] == 404 and ask(address, "/../cs2vr-linux.sh")[0] == 404, "nothing else")
+        check(ask(address, "/api/state", {})[0] == 403 and ask(address, "/api/open", {"ticket": "0" * 32})[0] == 403, "no key, no answer")
+        check(ask(address, "/api/open", {"ticket": ticket}, origin="https://evil.example")[0] == 403 and ask(address, "/api/open", {"ticket": ticket}, kind="text/plain")[0] == 403, "no other site")
+    code, a = ask(address, "/api/open", {"ticket": ticket}); check(code == 200, "the ticket", a); key = a["key"]
+    check(ask(address, "/api/open", {"ticket": ticket})[0] == 403, "works once")
+    code, v = ask(address, "/api/state", {}, key); check(code == 200 and v["state"] == "idle" and v["server"] == "192.168.7.7" and v["settings"]["autoUpdate"] == 0 and v["settings"]["bots"] == 1, "the state", v)
+    if ready:
+        check(v["steps"] is None and v["problem"] == "", "nothing to do first", v)
+        v = ask(address, "/api/save", {"bots": 0, "resolution": 80, "beltDown": 1, "server": "x"}, key)[1]; ini = (w.mod / "settings/cs2vr.ini").read_text()
+        check(v["settings"]["bots"] == 0 and sorted(ini.split()) == ["autoUpdate=0", "bots=0", "resolution=80", "server=192.168.7.7"], "settings", ini)
+        v = ask(address, "/api/start", {"what": "play", "mode": "casual", "map": "a;b"}, key)[1]; check(v["state"] == "idle" and v["problem"], "a bad map", v)
+        ask(address, "/api/start", {"what": "join", "server": "10.0.0.5", "password": "pass.w_1"}, key)
+        for _ in range(900):
+            v = ask(address, "/api/state", {}, key)[1]
+            if v["state"] != "starting": break
+            time.sleep(0.1)
+        check(v["state"] == "running" and "picture" in v["last"], "runs", v); check("CS2VR_PASSWORD=pass.w_1" in w.got("proton-env") and "pass.w_1" not in w.got("proton-got") + json.dumps(v), "the password arrives, unseen", w.got("proton-env"))
+        check(ask(address, "/api/save", {"bots": 1}, key)[1]["settings"]["bots"] == 0, "nothing changes under a running game")
+        ask(address, "/api/again", {}, key); check(real or (w.mod / "settings/linux/orders.txt").read_text() == "mirv_vr_xr start\n", "the picture again")
+        w.end_game()
+        for _ in range(300):
+            v = ask(address, "/api/state", {}, key)[1]
+            if v["state"] == "idle": break
+            time.sleep(0.1)
+        check(v["state"] == "idle" and not v["problem"], "ends with the game", v)
+        ask(address, "/api/bye", {}, key); check(t.close(30) == 0, "and closes with its page", t.text)
+    else:
+        check(v["steps"] and v["steps"]["tool"] == "Proton 11.0" and v["steps"]["line"] == f'bash "{w.script}" %command%', "the two steps", v)
+        os.kill(t.pid, signal.SIGINT); t.close()
+    w.close()
 
 case("joining a server, with a password")
 w = World(); t = Window(w, "join", "192.168.1.20:27015")

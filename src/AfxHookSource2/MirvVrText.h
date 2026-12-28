@@ -7,6 +7,7 @@
 #include <string>
 
 #include "MirvVrSettings.h"
+#include "MirvVrMeasure.h"
 #include "MirvVrBomb.h"
 #include "MirvVrControls.h"
 #include "MirvVrHud.h"
@@ -28,6 +29,8 @@ struct MenuState {
     bool index = false;                  // a Valve Index, whose buttons have other names
     bool menuButton = true;
     std::string status;                  // one line at the bottom
+    bool measuring = false;              // the body calibration instead of the pages
+    AfxVrMeasure::Measure measure;
 };
 
 // Both return false when Windows would not draw, and leave the picture alone.

@@ -190,6 +190,51 @@ endif()
 
 add_test(NAME figure COMMAND test-figure)
 
+# How a controller lies in the hand.
+add_executable(test-pose test-pose.cpp)
+
+if(MSVC)
+    target_compile_options(test-pose PRIVATE /W4)
+else()
+    target_compile_options(test-pose PRIVATE -Wall -Wextra)
+endif()
+
+add_test(NAME pose COMMAND test-pose)
+
+# The display in a match.
+add_executable(test-hud test-hud.cpp)
+
+if(MSVC)
+    target_compile_options(test-hud PRIVATE /W4)
+else()
+    target_compile_options(test-hud PRIVATE -Wall -Wextra)
+endif()
+
+add_test(NAME hud COMMAND test-hud)
+
+# The body calibration.
+add_executable(test-measure test-measure.cpp)
+
+if(MSVC)
+    target_compile_options(test-measure PRIVATE /W4)
+else()
+    target_compile_options(test-measure PRIVATE -Wall -Wextra)
+endif()
+
+add_test(NAME measure COMMAND test-measure)
+
+# The starter's window: what its page may ask, and that the page offers what the mod has.
+add_executable(test-window-logic test-window-logic.cpp)
+target_compile_definitions(test-window-logic PRIVATE "STARTER_HTML=\"${CMAKE_CURRENT_SOURCE_DIR}/../window/starter.html\"")
+
+if(MSVC)
+    target_compile_options(test-window-logic PRIVATE /W4)
+else()
+    target_compile_options(test-window-logic PRIVATE -Wall -Wextra)
+endif()
+
+add_test(NAME window-logic COMMAND test-window-logic)
+
 # The belt's shaders, through Windows' own compiler: a player's PC should not be the first to try them.
 if(WIN32)
     add_executable(test-shaders test-shaders.cpp)

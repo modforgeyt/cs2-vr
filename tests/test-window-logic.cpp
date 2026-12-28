@@ -1,0 +1,120 @@
+// Tests for WindowLogic.h, and that window/starter.html offers what the mod has.
+#include <fstream>
+#include <sstream>
+#include <map>
+#include "check.h"
+#include "../tools/launcher/WindowLogic.h"
+
+using namespace Cs2VrLauncher;
+
+#ifndef STARTER_HTML
+#define STARTER_HTML "../window/starter.html"
+#endif
+
+static void TestJson() {
+    check::Case("one flat object, and nothing else");
+    std::map<std::string, std::string> m;
+    CHECK(ReadFlatJson("{}", m) && m.empty());
+    CHECK(ReadFlatJson(" {\"a\" : \"b\\\"c\\\\\", \"n\":-12 ,\"t\":true,\"f\":false}\n", m) && 4 == m.size() && "b\"c\\" == m["a"] && "-12" == m["n"] && "1" == m["t"] && "0" == m["f"]);
+    const char * const bad[] = { "", "{", "[]", "{\"a\"}", "{\"a\":}", "{\"a\":1,}", "{\"a\":1}x", "{\"a\":{}}", "{\"a\":[1]}", "{\"a\":null}", "{\"a\":1.5}", "{\"a\":\"b}", "{\"a\":\"\\u0041\"}", "{\"a\":\"\n\"}", "{\"a\":12345678901}", "{a:1}", "{\"a\":-}" };
+    for (const char * b : bad) CHECK(!ReadFlatJson(b, m));
+    CHECK("\"a\\\"b\\\\c\\nd e\"" == JsonText("a\"b\\c\nd\x01" "e"));
+}
+
+static void TestHttp() {
+    check::Case("a request, whole or in pieces, and what is none");
+    const std::string whole = "POST /api/state HTTP/1.1\r\nHost: 127.0.0.1:5000\r\nX-Key:  k \r\nContent-Length: 2\r\n\r\n{}";
+    WebRequest r;
+    for (size_t n = 0; n < whole.size(); n++) CHECK(0 == ReadRequest(whole.substr(0, n), r));
+    CHECK(1 == ReadRequest(whole, r) && "POST" == r.method && "/api/state" == r.path && "k" == r.headers["x-key"] && "{}" == r.body);
+    CHECK(-1 == ReadRequest("hello\r\n\r\n", r));
+    CHECK(-1 == ReadRequest("GET / HTTP/1.1\r\nHost: a\r\nHost: b\r\n\r\n", r));
+    CHECK(-1 == ReadRequest("POST / HTTP/1.1\r\nContent-Length: 99999\r\n\r\n", r));
+    CHECK(-1 == ReadRequest("POST / HTTP/1.1\r\nContent-Length: -1\r\n\r\n", r));
+    CHECK(-1 == ReadRequest("POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n", r));
+    CHECK(-1 == ReadRequest(std::string(20000, 'a'), r));
+
+    check::Case("only the page that was opened gets an answer");
+    r = WebRequest();
+    CHECK(!FromOurPage(r, 5000));
+    r.headers["host"] = "127.0.0.1:5000"; CHECK(FromOurPage(r, 5000) && !FromOurPage(r, 5001));
+    r.headers["origin"] = "http://127.0.0.1:5000"; CHECK(FromOurPage(r, 5000));
+    r.headers["origin"] = "https://example.com"; CHECK(!FromOurPage(r, 5000));
+    r.headers.erase("origin"); r.headers["host"] = "example.com:5000"; CHECK(!FromOurPage(r, 5000));      // a name that was pointed here
+    CHECK(SameText("abc", "abc") && !SameText("abc", "abd") && !SameText("", "") && !SameText("a", "ab"));
+    const std::string a = WebAnswer(200, "text/html", "hi", "n1");
+    CHECK(0 == a.find("HTTP/1.0 200 OK\r\n") && std::string::npos != a.find("Content-Length: 2\r\n") && std::string::npos != a.find("script-src 'nonce-n1'") && a.size() - 2 == a.find("hi"));
+    CHECK(std::string::npos == WebAnswer(200, "application/json", "{}", "").find("script-src"));
+}
+
+static void TestPresses() {
+    check::Case("what is pressed becomes words that a person could have typed, and nothing else");
+    std::map<std::string, std::string> m;
+    CHECK(!WordsFor(m).why.empty());
+    m["what"] = "play"; m["mode"] = "wingman"; m["map"] = "de_nuke"; m["bots"] = "0";
+    CHECK((std::vector<std::string>{ "play", "de_nuke", "--mode", "wingman", "--no-bots" }) == WordsFor(m).words);
+    m["bots"] = "1"; CHECK(4 == WordsFor(m).words.size());
+    m["map"] = "de_nuke;quit"; CHECK(!WordsFor(m).why.empty() && WordsFor(m).words.empty());
+    m["map"] = "de_nuke"; m["mode"] = "retakes"; CHECK(!WordsFor(m).why.empty());
+    m.clear(); m["what"] = "join"; m["server"] = "192.168.1.20"; m["password"] = "abc_1";
+    CHECK(2 == WordsFor(m).words.size() && "192.168.1.20:27015" == WordsFor(m).words[1] && "abc_1" == WordsFor(m).password);
+    m["password"] = "a b"; CHECK(!WordsFor(m).why.empty() && WordsFor(m).password.empty());
+    m["password"] = ""; m["server"] = "--game-args x"; CHECK(!WordsFor(m).why.empty());
+    m.clear(); m["what"] = "menu"; CHECK(1 == WordsFor(m).words.size());
+
+    check::Case("settings: the page's own are taken over, the rest stays");
+    AfxVrSettings::Settings s;
+    s.server = "10.0.0.5:27015"; s.beltDown = 70; s.eyes = 165;
+    std::map<std::string, std::string> set = { { "preset", "3" }, { "resolution", "70" }, { "bots", "0" }, { "beltDown", "40" }, { "server", "1.2.3.4" }, { "msaa", "2\nserver=1.1.1.1" }, { "shadows", "99" } };
+    const AfxVrSettings::Settings t = WithChoices(s, set);
+    CHECK(70 == t.resolution && !t.bots && 70 == t.beltDown && 165 == t.eyes && s.server == t.server && 4 == t.msaa && 3 == t.shadows);
+    const std::string all = "\n" + AfxVrSettings::Serialize(s);
+    for (const std::string & key : PageSettings()) CHECK(std::string::npos != all.find("\n" + key + "="));
+}
+
+static std::string After(const std::string & text, const std::string & what, char end) {
+    const size_t at = text.find(what);
+    if (std::string::npos == at) return std::string();
+    return text.substr(at + what.size(), text.find(end, at + what.size()) - at - what.size());
+}
+
+static void TestPage() {
+    check::Case("the page offers the mod's own modes, maps, presets and settings");
+    std::ifstream f(STARTER_HTML, std::ios::binary);
+    std::ostringstream all; all << f.rdbuf();
+    const std::string page = all.str();
+    CHECK(page.size() > 5000);
+    const std::string usual = After(page, "const USUAL='", '\'');
+    size_t at = page.find("const MODES=");
+    for (const GameMode & mode : GameModes()) {
+        const size_t here = page.find(std::string("['") + mode.name + "','" + mode.title + "'", at);
+        CHECK(std::string::npos != here);
+        const std::string own = After(page.substr(page.find("const MAPS=")), std::string(mode.name) + ":", ',');
+        CHECK(("USUAL" == own.substr(0, 5) ? usual : After(own, "'", '\'')) == mode.maps);
+    }
+    for (int p = 0; p < 3; p++) {
+        AfxVrSettings::Settings s;
+        AfxVrSettings::ApplyPreset(s, p);
+        char row[200];
+        snprintf(row, sizeof(row), "{resolution:%d,msaa:%d,shadows:%d,textures:%d,particles:%d,occlusion:%d,shaders:%d,gear:%d}", s.resolution, s.msaa, s.shadows, s.textures, s.particles, s.occlusion, s.shaders, s.gear);
+        CHECK(std::string::npos != page.find(row));
+    }
+    for (const std::string & key : PageSettings()) CHECK(std::string::npos != page.find("['" + key + "'") || "preset" == key || "bots" == key);
+    CHECK(std::string::npos == page.find("src=") && std::string::npos == page.find("http://") && std::string::npos == page.find("https://") && std::string::npos == page.find("innerHTML"));
+}
+
+static void TestNoBots() {
+    check::Case("no bots, in every mode");
+    for (const GameMode & mode : GameModes()) {
+        const std::string with = MatchConfig(mode, mode.players, true), without = MatchConfig(mode, mode.players, false);
+        CHECK(std::string::npos != with.find("bot_quota_mode fill\nbot_quota " + std::to_string(mode.players) + "\n") && std::string::npos == with.find("bot_kick"));
+        CHECK(std::string::npos != without.find("bot_quota 0\nbot_kick all\n") && std::string::npos == without.find("fill") && std::string::npos != without.find("mp_warmup_end"));
+        CHECK(std::string::npos != without.find("mp_autoteambalance 0"));
+    }
+    check::Case("a server is no game that runs");
+    CHECK(HasWord("\"C:\\cs2.exe\" -dedicated -port 27015", "-dedicated") && HasWord("cs2.exe \"-Dedicated\"", "-dedicated"));
+    CHECK(!HasWord("cs2.exe -insecure +map de_dust2", "-dedicated") && !HasWord("cs2.exe -dedicatedx", "-dedicated"));
+}
+
+static void RunTests() { TestJson(); TestHttp(); TestPresses(); TestPage(); TestNoBots(); }
+CHECK_MAIN()

@@ -29,6 +29,11 @@ bool OwnArms() {
 void HideTheGames(bool body, bool arms) {
     g_HiddenFor = 1;
     g_AfxVrHidden.gun.store(VrGun() ? 1 : 0, std::memory_order_relaxed);
+    // What CS2 draws is that weapon a moment after the player has taken it.
+    static unsigned weapon = 0;
+    static double since = 0.0;
+    if (weapon != g_Facts.weaponId) { weapon = g_Facts.weaponId; since = NowSeconds(); }
+    g_AfxVrHidden.item.store(VrGun() && NowSeconds() - since > 0.4 ? g_Facts.item : 0, std::memory_order_relaxed);
     g_AfxVrHidden.pawnId.store(body ? g_Facts.pawnId : 0, std::memory_order_relaxed);
     g_AfxVrHidden.armsId.store(arms ? g_Facts.armsId : 0, std::memory_order_relaxed);
 }
@@ -61,7 +66,7 @@ void FindSpots(const float eyes[3]) {
     using namespace AfxVrBody;
     const float down = g_Settings.beltDown * 0.01f;
     SpotsOf(eyes, g_Body.yaw, down, g_Spots);
-    if (!g_FigureShown) return;
+    if (!g_FigureShown || !g_Settings.body) return;        // hands alone have no belt
     const auto find = [](const Place & p, bool chest, float out[3]) {
         const float at[3] = { p.right, g_Figure.build.eyes.y + p.up, g_Figure.build.eyes.z - p.forward };
         OnFigure(chest ? MirvVrFigure::kChest : MirvVrFigure::kPelvis, at, out);
@@ -154,6 +159,7 @@ bool EngineThread_BuildFigure(const XrPosef & head, const float eyes[3], float d
     { float pitch, yaw, roll; XrQuatToSourceAngles(head.orientation, pitch, yaw, roll); in.look = pitch; }
     in.down = g_Settings.beltDown * 0.01f;
     in.dt = dt;
+    in.span = g_Settings.reach * 0.01f;
     in.onGround = g_Facts.onGround;
     // The game's own floor, for the room's is wherever the player's real one is. Their eyes are
     // where the camera is, so that is measured down from them.

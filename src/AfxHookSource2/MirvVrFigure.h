@@ -222,6 +222,7 @@ struct Input {
     float look = 0.0f;           // how far down the head looks, in degrees
     float down = 0.62f;          // how far below the eyes the belt is worn
     float floor = 0.0f;          // how high the game's floor is in the room
+    float span = 0.0f;           // from one fist to the other with both arms out; 0: not measured
     bool onGround = true;
     Hand hand[2];                // left, right
     // From the room to the map, level: turned by `mapTurn` radians about y and then moved. The
@@ -384,7 +385,9 @@ public:
             V3 shoulder = f[kChest].at + chest.Do(socket - b.joint[kChest]);
             const float upper = Long(b.joint[Of(s, kForearm)] - socket), fore = Long(b.joint[Of(s, kHand)] - b.joint[Of(s, kForearm)]);
             const V3 way = wrist - shoulder;
-            const float stretched = Long(way), whole2 = upper + fore;
+            // As long as the player's own, if those have been measured.
+            const float own = in.span > 0.0f ? Clamp((0.5f * in.span - fabsf(socket.x) - palm * 0.80f) / (upper + fore), 0.85f, 1.25f) : 1.0f;
+            const float stretched = Long(way), whole2 = (upper + fore) * own;
             const V3 local = chest.Undo(way);
             float give = Smooth((stretched - 0.80f * whole2) / (0.30f * whole2)) * 0.07f;
             shoulder = shoulder + Unit(way, Vec(0, -1, 0)) * give + chest.Do(Vec(0, Clamp(local.y / whole2, 0.0f, 1.0f) * 0.045f, 0));
@@ -406,7 +409,7 @@ public:
             }
             // Longer arms than the figure's stretch it, for the hand has to be where it is.
             const float stretch = Clamp(reach / (0.985f * whole2), 1.0f, 1.6f);
-            const float la = upper * stretch, lb = fore * stretch;
+            const float la = upper * own * stretch, lb = fore * own * stretch;
             const V3 dir = Unit(to, chest.Do(Vec(0, -1, 0)));
             const float d = Clamp(reach, fabsf(la - lb) + 0.02f, la + lb);
             const float along = (la * la - lb * lb + d * d) / (2.0f * d), off = sqrtf(la * la > along * along ? la * la - along * along : 0.0f);

@@ -1,6 +1,6 @@
 // cs2vr.exe - starts Counter-Strike 2 with the VR hook in it.
 //
-//   cs2vr                      asks what to start
+//   cs2vr                      opens a window to pick from; --text asks here instead
 //   cs2vr play <map>           a match against bots, --mode casual|competitive|...
 //   cs2vr join <address>       your own private server
 //   cs2vr menu                 stop at CS2's own menu, shown in the headset
@@ -27,6 +27,8 @@
 #include <tlhelp32.h>
 #include <shellapi.h>
 #include <winhttp.h>
+#include <winternl.h>
+#include <bcrypt.h>
 
 #include <stdio.h>
 #include <string>
@@ -34,9 +36,12 @@
 #include <map>
 #include <fstream>
 #include <sstream>
+#include <mutex>
+#include <thread>
 
 #include "LauncherLogic.h"
 #include "UpdateLogic.h"
+#include "WindowLogic.h"
 #include "../../src/AfxHookSource2/MirvVrSettings.h"
 
 #ifndef CS2VR_VERSION
@@ -190,6 +195,39 @@ bool AnyProcessNamed(const std::vector<std::wstring> & names) {
                 if (0 == _wcsicmp(entry.szExeFile, names[i].c_str())) found = true;
             }
         } while (!found && Process32NextW(snap, &entry));
+    }
+    CloseHandle(snap);
+    return found;
+}
+
+// Whether a CS2 runs that is played, and not one that is only a server: `cs2.exe -dedicated`, as
+// the private server kit starts it. The two get along on one PC.
+bool IsDedicated(DWORD id) {
+    HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, id);
+    if (!process) return false;
+    typedef NTSTATUS (NTAPI * Query_t)(HANDLE, ULONG, PVOID, ULONG, PULONG);
+    static const Query_t query = (Query_t)(void *)GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "NtQueryInformationProcess");
+    bool dedicated = false;
+    ULONG size = 0;
+    if (query) query(process, 60 /* ProcessCommandLineInformation */, nullptr, 0, &size);
+    if (size >= sizeof(UNICODE_STRING) && size < 100000) {
+        std::vector<ULONGLONG> room(size / 8 + 2);
+        if (query(process, 60, room.data(), size, &size) >= 0) {
+            const UNICODE_STRING * text = (const UNICODE_STRING *)room.data();
+            if (text->Buffer) dedicated = HasWord(Narrow(std::wstring(text->Buffer, text->Length / sizeof(wchar_t))), "-dedicated");
+        }
+    }
+    CloseHandle(process);
+    return dedicated;
+}
+
+bool GameRuns() {
+    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (INVALID_HANDLE_VALUE == snap) return false;
+    PROCESSENTRY32W entry = { sizeof(entry) };
+    bool found = false;
+    if (Process32FirstW(snap, &entry)) {
+        do { found = 0 == _wcsicmp(entry.szExeFile, L"cs2.exe") && !IsDedicated(entry.th32ProcessID); } while (!found && Process32NextW(snap, &entry));
     }
     CloseHandle(snap);
     return found;
@@ -639,6 +677,8 @@ std::string AskForMap(const std::string & mode) {
 
 #include "Updater.inl"
 
+#include "Window.inl"
+
 // --- orders from the Linux window ----------------------------------------------------------
 
 // One command to a line, until the game has gone.
@@ -676,6 +716,7 @@ struct Arguments {
     bool follow = true;
     bool help = false, version = false;
     bool noUpdate = false;
+    bool text = false;            // no window
     std::string update;           // "", "on" or "off", after `cs2vr update`
 };
 
@@ -692,6 +733,9 @@ bool ParseArguments(int argc, wchar_t ** argv, Arguments & a, std::string & erro
         if ("--help" == arg || "-h" == arg || "/?" == arg) a.help = true;
         else if ("--version" == arg) a.version = true;
         else if ("--no-update" == arg) a.noUpdate = true;
+        else if ("--text" == arg) a.text = true;
+        else if ("--no-bots" == arg) a.options.bots = 0;
+        else if ("--bots" == arg) a.options.bots = 1;
         else if ("--width" == arg)  { if (!value(text)) return false; a.options.width = atoi(text.c_str()); a.sizeGiven = true; }
         else if ("--height" == arg) { if (!value(text)) return false; a.options.height = atoi(text.c_str()); a.sizeGiven = true; }
         else if ("--fps" == arg)    { if (!value(text)) return false; a.options.fpsMax = atoi(text.c_str()); }
@@ -827,7 +871,7 @@ void PrintHelp() {
     printf(
         "cs2vr %s - Counter-Strike 2 in a VR headset (made for CS2 build %s)\n"
         "\n"
-        "  cs2vr                  ask what to start\n"
+        "  cs2vr                  open a window to pick from (--text: ask here instead)\n"
         "  cs2vr play <map>       a match against bots, e.g. cs2vr play de_dust2 --mode competitive\n"
         "  cs2vr join <address>   your own private server, e.g. cs2vr join 192.168.1.20:27015\n"
         "  cs2vr menu             stop at CS2's own menu, shown in the headset\n"
@@ -838,6 +882,7 @@ void PrintHelp() {
         "\n"
         "  --mode <mode>          casual, competitive, wingman, deathmatch, armsrace, practice\n"
         "  --players N            bots fill the match up to this many (default: what suits the mode)\n"
+        "  --no-bots  --bots      an empty match, or one with bots, whatever the setting says\n"
         "  --width N --height N   pixels per eye, instead of the resolution in the VR menu\n"
         "  --fps N                frame cap, never off (default 200)\n"
         "  --runtime steamvr|meta which VR runtime the game gets (default: SteamVR if it runs)\n"
@@ -900,12 +945,12 @@ int wmain(int argc, wchar_t ** argv) {
         lock.Take(places.update);
         if (lock.busy) { Say("STOP  ", "The mod is being updated in another window. Start this again when that is done."); return 1; }
         const bool writable = INVALID_HANDLE_VALUE != lock.h;
-        if (pending && AnyProcessNamed({ L"cs2.exe" })) { Say("STOP  ", "The last update was cut off. Close CS2 so that it can be put right."); return 1; }
+        if (pending && GameRuns()) { Say("STOP  ", "The last update was cut off. Close CS2 so that it can be put right."); return 1; }
         if (writable && !FinishLastUpdate(places)) return 1;
 
         const bool wanted = asked || (settings.autoUpdate && !args.noUpdate && !again && "check" != args.command);
         if (wanted && !writable) Say(kUpdateTag, "This folder cannot be written to, so the mod cannot be updated here.");
-        else if (wanted && AnyProcessNamed({ L"cs2.exe" })) { if (asked) Say(kUpdateTag, "CS2 is running. Close it first."); }
+        else if (wanted && GameRuns()) { if (asked) Say(kUpdateTag, "CS2 is running. Close it first."); }
         else if (wanted && LookForUpdate(places, asked)) {
             if (asked) { DeleteFileW(Widen(places.plan).c_str()); return 0; }
             printf("\n");
@@ -914,9 +959,13 @@ int wmain(int argc, wchar_t ** argv) {
         if (asked) return 0;
     }
 
+    // --- the window, for whoever just double-clicked this ---
+    if (!args.chosen && !args.text && ((!OnLinux() && HaveConsoleInput()) || WindowIsTested()) && RunWindow(here, true)) { pause.on = false; return 0; }
+
     // After the update, because a new version that was started there needs them as well.
     const std::string linuxSteamVr = OnLinux() ? TakeFromLinux(L"CS2VR_STEAMVR") : std::string();
-    const std::string linuxPassword = OnLinux() ? TakeFromLinux(L"CS2VR_PASSWORD") : std::string();
+    // From cs2vr-linux.sh, or from the window: never on a command line, which other programs can read.
+    const std::string linuxPassword = TakeFromLinux(L"CS2VR_PASSWORD");
     if (OnLinux()) g_LinuxSteam = FromLinuxPath(TakeFromLinux(L"CS2VR_STEAM"));
 
     const std::string hookDll = JoinPath(hookDir, "AfxHookSource2.dll");
@@ -927,7 +976,7 @@ int wmain(int argc, wchar_t ** argv) {
     Machine machine;
     machine.cs2Found = FindCs2(args.cs2Root, cs2, foundHow);
     machine.hookPresent = FileExists(hookDll);
-    machine.cs2Running = AnyProcessNamed({ L"cs2.exe" });
+    machine.cs2Running = GameRuns();
     machine.steamVrRunning = AnyProcessNamed({ L"vrserver.exe", L"vrmonitor.exe", L"vrcompositor.exe" });
     machine.onLinux = OnLinux();
     if (machine.onLinux) machine.steamVrRunning = "1" == linuxSteamVr;
@@ -1009,6 +1058,8 @@ int wmain(int argc, wchar_t ** argv) {
             args.command = "play";
             args.options.mode = AskForMode();
             args.options.map = AskForMap(args.options.mode);
+            const std::string bots = Ask(std::string("\n  Bots? y or n (Enter for ") + (settings.bots ? "yes" : "no") + "): ");
+            if (!bots.empty()) args.options.bots = 'n' == bots[0] || 'N' == bots[0] ? 0 : 1;
             if (!IsPlainMapName(args.options.map)) { Say("STOP  ", "That does not look like a map name."); return 1; }
         } else if ("2" == pick) {
             args.command = "join";
@@ -1054,6 +1105,7 @@ int wmain(int argc, wchar_t ** argv) {
         settings.server = address.Text();
     }
 
+    if (args.options.bots >= 0) settings.bots = 0 != args.options.bots;
     if (!WriteTextFile(settingsFile, AfxVrSettings::Serialize(settings))) {
         Say("STOP  ", "Could not write to " + settingsDir + ". Unpack the zip somewhere you can write,"
                       " like a folder on your desktop, and not into Program Files.");
@@ -1089,11 +1141,11 @@ int wmain(int argc, wchar_t ** argv) {
     if (match) {
         const GameMode & mode = *FindGameMode(args.options.mode);
         int players = args.options.players < 0 ? mode.players : args.options.players;
-        if (!WriteTextFile(JoinPath(cs2.cfgDir, "match.cfg"), MatchConfig(mode, players))) {
+        if (!WriteTextFile(JoinPath(cs2.cfgDir, "match.cfg"), MatchConfig(mode, players, settings.bots))) {
             Say("STOP  ", "Could not write the match settings into " + cs2.cfgDir + ".");
             return 1;
         }
-        Say("", std::string(mode.title) + " on " + args.options.map + ", filled up to " + std::to_string(players) + " players with bots");
+        Say("", std::string(mode.title) + " on " + args.options.map + (settings.bots ? ", filled up to " + std::to_string(players) + " players with bots" : std::string(", no bots")));
     }
     // With SteamVR not up yet, a start that never reaches the headset says nothing about the
     // graphics settings.
@@ -1109,6 +1161,7 @@ int wmain(int argc, wchar_t ** argv) {
     env[L"USRLOCALCSGO"] = Widen(settingsDir);
     env[L"AFXVR_SETTINGS"] = Widen(settingsDir);
     env[L"AFXVR_MATCH"] = match ? L"1" : L"0";
+    if (match) env[L"AFXVR_MATCH_PLAYERS"] = std::to_wstring(args.options.players < 0 ? FindGameMode(args.options.mode)->players : args.options.players);
     // Not for a match, a server or a demo: those have a map of their own on the way.
     env[L"AFXVR_MENU_ROOM"] = "menu" == args.command ? L"1" : L"0";
     // For the menu's own "Join my server", so nobody types a password with a headset on.

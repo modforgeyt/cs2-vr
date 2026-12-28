@@ -123,8 +123,10 @@ struct Model {
 };
 
 // `path` as in "weapons/models/ak47/weapon_rif_ak47.vmdl". The level of detail is 0 for the
-// finest. False, with the reason, if any part of it is not as expected.
-bool ReadModel(const ReadFile & read, const std::string & path, int detail, Model & out, std::string & why, bool bones = false);
+// finest. `shown` says which of its bodies are drawn, one bit each, as CS2 keeps it for a thing
+// that it draws itself: a weapon has an older one that older skins were painted for. 0 for the
+// usual. False, with the reason, if any part of it is not as expected.
+bool ReadModel(const ReadFile & read, const std::string & path, int detail, Model & out, std::string & why, bool bones = false, uint64_t shown = 0);
 bool ReadMaterial(const Bytes & file, Material & out);
 
 // Which way it lies. Turns and scales it to metres so that the front is along -z, up is y and

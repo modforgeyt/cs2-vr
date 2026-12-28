@@ -38,13 +38,14 @@ static void TestKeypad() {
         CHECK(k.x >= 0 && k.x + kKeyWidth <= kPadWidth && k.y >= kPadTop && k.y + kKeyHeight <= kPadHeight);
         float u, v; Finger::Middle(k.what, u, v);
         CHECK(i == KeyUnder(u, v));
-        Finger f; CHECK(1 == f.Press(k.what)); CHECK('C' == k.what ? f.pad.typed.empty() : f.pad.typed == std::string(1, k.what));
+        Finger f; CHECK(1 == f.Press(k.what)); CHECK('C' == k.what ? f.pad.typed.empty() : f.pad.typed == std::string(1, Code()[0]));
     }
     CHECK(-1 == KeyUnder(0.5f, 0.1f) && -1 == KeyUnder(-1.0f, 0.5f) && -1 == KeyUnder(0.5f, 1.5f) && -1 == KeyUnder(0.85f, 0.95f));
 
-    check::Case("the code, a wrong one, and one put right");
+    check::Case("any seven keys, however hard they are hammered, fill the code in; C starts it again");
     { Finger f; CHECK(7 == f.Type(Code()) && kPadRight == f.last && f.pad.right); f.Type("1"); CHECK(f.pad.typed == Code()); }
-    { Finger f; f.Type("7355609"); CHECK(kPadWrong == f.last && !f.pad.right && f.pad.typed.empty() && f.pad.Wrong(f.t)); f.t += 2; CHECK(!f.pad.Wrong(f.t)); f.Type(Code()); CHECK(f.pad.right); }
+    { Finger f; CHECK(7 == f.Type("1111111") && kPadRight == f.last && f.pad.right && f.pad.typed == Code()); }
+    { Finger f; f.Type("999"); CHECK(!f.pad.right && 0 == std::string(Code()).compare(0, 3, f.pad.typed)); f.Type("0002"); CHECK(f.pad.right); }
     { Finger f; f.Type("73C"); CHECK(f.pad.typed.empty()); f.Type(Code()); CHECK(f.pad.right); }
 
     check::Case("a finger that does not come from the front presses nothing");
@@ -85,7 +86,7 @@ struct Game {
 
 static void TestPlant() {
     check::Case("held: nothing before the code, a plant after it");
-    { Game g; g.in.holding = true; g.in.trigger = true; g.Run(5); CHECK(!g.planted && g.said == "Type the code first" && g.hands.HoldsBackUse(g.in)); g.in.trigger = false;
+    { Game g; g.in.holding = true; g.in.trigger = true; g.Run(5); CHECK(!g.planted && g.said == "Hammer the keys first" && g.hands.HoldsBackUse(g.in)); g.in.trigger = false;
       g.in.pad = kPadWrong; g.Run(5); CHECK(!g.planted); g.in.pad = kPadRight; g.Run(5); CHECK(g.planted && !g.hands.HoldsBackUse(g.in)); }
 
     check::Case("walking off stops it, and the trigger goes on without the code again");
@@ -107,7 +108,7 @@ static void TestPlant() {
     { Game g; g.in.lying = g.in.server = true; g.in.pad = kPadRight; g.Run(5); CHECK(g.planted && 1 == g.arms && 0 == g.uses); }
     { Game g; g.in.lying = g.in.server = true; g.in.grab = true; g.Run(5); CHECK(1 == g.takes && g.in.carrying && 0 == g.uses); }
     { Game g; g.in.lying = g.in.server = true; g.answers = false; g.in.pad = kPadRight; g.Run(0.5); g.answers = true; g.Run(1); CHECK(g.planted && 2 == g.arms); }   // still rolling
-    { Game g; g.in.lying = g.in.server = true; g.answers = false; g.in.pad = kPadRight; g.Run(5); CHECK(3 == g.arms && g.said == "The server did not take that" && BombHands::kNothing == g.hands.doing); }
+    { Game g; g.in.lying = g.in.server = true; g.answers = false; g.in.pad = kPadRight; g.Run(9); CHECK(7 == g.arms && g.said == "The server did not take that" && BombHands::kNothing == g.hands.doing); }
 
     check::Case("switched off, dead, or no hand to type with: it keeps out of the way");
     { Game g; g.in.holding = true; g.in.pad = kPadRight; g.Run(1); g.in.on = false; g.Run(1); CHECK(!g.hands.fire && !g.hands.armed && !g.hands.HoldsBackUse(g.in)); }

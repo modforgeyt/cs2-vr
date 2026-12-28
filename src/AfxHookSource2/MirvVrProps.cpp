@@ -51,8 +51,9 @@ struct Made {
     struct Piece { uint32_t start, count; int look, part; };       // look: -1 for our own stuffs; part: MirvVrGear::Part
     MirvVrGear::GunPlaces places;
     std::vector<Piece> pieces;
-    struct Look { MirvVrModels::Picture pictures[4]; bool packed = false; };      // colour, normal, rough and metal, open; packed: how rough it is stands in the normal
+    struct Look { MirvVrModels::Picture pictures[4]; bool packed = false; std::string name; };      // colour, normal, rough and metal, open; packed: how rough it is stands in the normal
     std::vector<Look> looks;
+    int paint = -1;                                          // which of them a skin takes the place of
     std::vector<MirvVrFigure::Skin> skin;                    // of a body
     MirvVrFigure::Build build;
     MirvVrGear::Girth girth;
@@ -71,6 +72,8 @@ struct Shop {
     std::shared_ptr<Paints> paints;
     struct Known { float half[3]; bool game; MirvVrGear::GunPlaces places; };
     std::map<int, Known> known;
+    struct Exact { std::string model; uint64_t shown = 0; };
+    std::map<int, Exact> exact;                              // of the weapons that were in the hand
     std::string folder, character[2];                        // T, CT
     // What is on the card, for whoever works out how it stands.
     Figure ready[2];
@@ -104,16 +107,16 @@ struct GameFiles {
     int failed = 0;
 };
 
-bool ReadGame(GameFiles & files, int thing, MirvVrModels::Model & model, std::string & why) {
+bool ReadGame(GameFiles & files, int thing, const Shop::Exact & exact, MirvVrModels::Model & model, std::string & why) {
     using namespace MirvVrModels;
     const bool magazine = thing >= MirvVrGear::kMagazine;
     const int item = thing - (magazine ? MirvVrGear::kMagazine : MirvVrGear::kWeapon);
     const char * name = magazine ? MagazineModel(item) : WeaponModel(item);
     if (!name) { why = ""; return false; }
     const MirvVrModels::ReadFile read = [&files](const std::string & n, Bytes & out, size_t most) { return files.package.Read(n, out, most); };
-    const std::string path = std::string("weapons/models/") + name + ".vmdl";
+    const std::string path = !magazine && !exact.model.empty() ? exact.model : std::string("weapons/models/") + name + ".vmdl";
     // With its bones, which say which part of it moves. It is drawn without them as well.
-    if ((magazine || !ReadModel(read, path, 0, model, why, true)) && !ReadModel(read, path, 0, model, why)) return false;
+    if ((magazine || !ReadModel(read, path, 0, model, why, true, exact.shown)) && !ReadModel(read, path, 0, model, why, false, magazine ? 0 : exact.shown)) return false;
     const std::vector<float> * like = nullptr;
     if (magazine) {
         if (files.forward.end() == files.forward.find(item)) {
@@ -161,14 +164,14 @@ void PartsByBone(const MirvVrModels::Model & model, std::vector<uint8_t> & part)
     for (int k = 1; k < kParts; k++) if (count[k] > part.size() * 7 / 10) for (size_t i = 0; i < part.size(); i++) if (part[i] == k) part[i] = kPartBody;
 }
 
-std::shared_ptr<Made> MakeFromGame(GameFiles & files, int thing, const std::string & character, std::string & why) {
+std::shared_ptr<Made> MakeFromGame(GameFiles & files, int thing, const std::string & character, const Shop::Exact & exact, std::string & why) {
     using namespace MirvVrModels;
     Model model;
     std::shared_ptr<Made> m = std::make_shared<Made>();
     if (IsFigure(thing)) {
         const MirvVrModels::ReadFile read = [&files](const std::string & n, Bytes & out, size_t most) { return files.package.Read(n, out, most); };
         if (!ReadModel(read, character, 0, model, why, true) || !Embody(model, m->build, m->skin, why)) return nullptr;
-    } else if (!ReadGame(files, thing, model, why)) return nullptr;
+    } else if (!ReadGame(files, thing, exact, model, why)) return nullptr;
     m->thing = thing;
     m->game = true;
     m->mesh.vertices.resize(model.vertices.size());
@@ -217,6 +220,7 @@ std::shared_ptr<Made> MakeFromGame(GameFiles & files, int thing, const std::stri
                 picture(material.rough, look.pictures[2]);
                 picture(material.occlusion, look.pictures[3]);
                 look.packed = !look.pictures[1].mips.empty() && std::string::npos == material.shader.find("weapon") && IsFigure(thing);
+                look.name = material.colour;
                 looks[(size_t)which] = (int)m->looks.size();
                 m->looks.push_back(std::move(look));
             }
@@ -240,6 +244,10 @@ std::shared_ptr<Made> MakeFromGame(GameFiles & files, int thing, const std::stri
         if (m->looks[(size_t)piece.look].packed) for (uint32_t k = piece.start; k < piece.start + piece.count; k++) m->mesh.vertices[m->mesh.indices[k]].kind = 1;
     }
     if (m->pieces.empty()) { why = "its pictures could not be read"; return nullptr; }
+    // CS2 paints a skin on the body of a weapon, which is most of it.
+    std::vector<uint32_t> much(m->looks.size(), 0);
+    for (const Made::Piece & p : m->pieces) if (p.look >= 0) much[(size_t)p.look] += p.count;
+    if (!much.empty()) m->paint = (int)(std::max_element(much.begin(), much.end()) - much.begin());
     HalfOf(*m);
     return m;
 }
@@ -251,6 +259,7 @@ void Work() {
         int thing = 0;
         bool paint = false, open = false;
         std::string folder, character;
+        Shop::Exact exact;
         {
             std::unique_lock<std::mutex> lock(shop.mutex);
             shop.busy = false;
@@ -258,7 +267,7 @@ void Work() {
             shop.busy = true;
             if (shop.folderChanged) { shop.folderChanged = false; open = true; folder = shop.folder; }
             else if (shop.paintsAsked) { shop.paintsAsked = false; paint = true; }
-            else { thing = shop.wanted.front(); shop.wanted.pop_front(); if (IsFigure(thing)) character = shop.character[MirvVrGear::kFigureCt == thing]; }
+            else { thing = shop.wanted.front(); shop.wanted.pop_front(); if (IsFigure(thing)) character = shop.character[MirvVrGear::kFigureCt == thing]; else if (thing >= MirvVrGear::kWeapon && thing < MirvVrGear::kMagazine) { const auto e = shop.exact.find(thing - MirvVrGear::kWeapon); if (e != shop.exact.end()) exact = e->second; } }
         }
         try {
             if (open) {
@@ -288,10 +297,13 @@ void Work() {
                 shop.known[m->thing] = k;
             };
             // Ours first, which takes no time, and the game's in its place when that is read.
-            if (const std::shared_ptr<Made> own = MakeOwn(thing)) finish(own);
+            // Not over the game's own, when that is only made again for another of its bodies.
+            bool had;
+            { std::lock_guard<std::mutex> lock(shop.mutex); const auto k = shop.known.find(thing); had = shop.known.end() != k && k->second.game && !IsFigure(thing); }
+            if (!had) if (const std::shared_ptr<Made> own = MakeOwn(thing)) finish(own);
             if (files.open && files.failed < 12 && (IsFigure(thing) ? !character.empty() : thing >= MirvVrGear::kWeapon)) {
                 std::string why;
-                const std::shared_ptr<Made> game = MakeFromGame(files, thing, character, why);
+                const std::shared_ptr<Made> game = MakeFromGame(files, thing, character, exact, why);
                 if (game) finish(game);
                 if (IsFigure(thing)) {
                     if (game) advancedfx::Message("AFXVR: your body is CS2's own: %s, %i points.\n", character.c_str(), (int)game->mesh.vertices.size());
@@ -340,8 +352,9 @@ struct OnCard {
     ID3D11Buffer * vertices = nullptr, * indices = nullptr, * skin = nullptr;
     unsigned which = 0;                      // the number of a body's build
     std::vector<Made::Piece> pieces;
-    struct Look { ID3D11ShaderResourceView * views[4] = {}; };
+    struct Look { ID3D11ShaderResourceView * views[4] = {}; std::string name; };
     std::vector<Look> looks;
+    int paint = -1;
     float half[3] = {};
     void Free() { Drop(vertices); Drop(indices); Drop(skin); for (size_t i = 0; i < looks.size(); i++) for (int k = 0; k < 4; k++) Drop(looks[i].views[k]); looks.clear(); pieces.clear(); }
 };
@@ -358,11 +371,16 @@ struct Things {
     ID3D11Device * device = nullptr;
     ID3D11VertexShader * vs = nullptr, * vsShadow = nullptr, * vsPicture = nullptr, * vsBody = nullptr, * vsBodyShadow = nullptr;
     ID3D11PixelShader * psWorld = nullptr, * psWorldMany = nullptr;
-    ID3D11PixelShader * psOwn = nullptr, * psGame = nullptr, * psJoin = nullptr, * psAround = nullptr;
+    ID3D11PixelShader * psOwn = nullptr, * psGame = nullptr, * psGameLinear = nullptr, * psJoin = nullptr, * psAround = nullptr;
     ID3D11InputLayout * layout = nullptr, * layoutBody = nullptr;
     ID3D11Buffer * bones = nullptr, * frame = nullptr, * item = nullptr, * aroundConstants = nullptr;
     ID3D11BlendState * blend = nullptr;
     ID3D11DepthStencilState * depth = nullptr, * noDepth = nullptr;
+    ID3D11RasterizerState * rasterCut = nullptr;             // inside a rectangle only
+    ID3D11Texture2D * kept = nullptr;                        // the last eye's picture, for the monitor
+    ID3D11ShaderResourceView * keptView[2] = {};             // its numbers as they are, and as colours
+    UINT keptWidth = 0, keptHeight = 0;
+    DXGI_FORMAT keptFormat = DXGI_FORMAT_UNKNOWN;
     ID3D11RasterizerState * raster = nullptr, * rasterShadow = nullptr;
     ID3D11SamplerState * again = nullptr, * edge = nullptr;
     ID3DDeviceContextState * state = nullptr;
@@ -387,6 +405,10 @@ struct Things {
     unsigned backCount = 0;
     int right = 0, wrong = 0;
     std::map<int, OnCard> made;
+    struct Skin { ID3D11ShaderResourceView * view = nullptr; ID3D11Resource * of = nullptr; bool linear = false; };
+    std::map<int, Skin> skins;               // by weapon
+    ULONGLONG nextSkin = 0;
+    int skinOf = 0;
     std::shared_ptr<Made> uploading;         // a big thing, a picture of it at a time
     OnCard upload;
     size_t uploadStep = 0;
@@ -401,7 +423,7 @@ bool Fail(const char * what, HRESULT hr) {
     return false;
 }
 
-enum Shader { kVs, kVsShadow, kPsOwn, kPsGame, kVsPicture, kPsJoin, kPsAround, kVsBody, kVsBodyShadow, kPsWorld, kPsWorldMany, kShaderCount };
+enum Shader { kVs, kVsShadow, kPsOwn, kPsGame, kVsPicture, kPsJoin, kPsAround, kVsBody, kVsBodyShadow, kPsWorld, kPsWorldMany, kPsGameLinear, kShaderCount };
 
 struct Codes {
     std::mutex mutex;
@@ -424,7 +446,7 @@ void CompileAll(Codes & codes) {             // with the mutex held
         { kModelShader, "vs", "vs_5_0" }, { kModelShader, "vsShadow", "vs_5_0" }, { kModelShader, "psOwn", "ps_5_0" },
         { kModelShader, "psGame", "ps_5_0" }, { kPictureShader, "vs", "vs_5_0" }, { kPictureShader, "psJoin", "ps_5_0" },
         { kPictureShader, "psAround", "ps_5_0" }, { kModelShader, "vsBody", "vs_5_0" }, { kModelShader, "vsBodyShadow", "vs_5_0" },
-        { kPictureShader, "psWorld", "ps_5_0" }, { kPictureShader, "psWorld", "ps_5_0", true },
+        { kPictureShader, "psWorld", "ps_5_0" }, { kPictureShader, "psWorld", "ps_5_0", true }, { kModelShader, "psGame", "ps_5_0", true },
     };
     static const D3D_SHADER_MACRO many[2] = { { "MANY", "1" }, { nullptr, nullptr } };
     for (int i = 0; i < kShaderCount && SUCCEEDED(codes.hr); i++) {
@@ -462,6 +484,7 @@ bool Make(ID3D11Device * device) {
     vertex(kVsBodyShadow, &g.vsBodyShadow);
     pixel(kPsWorld, &g.psWorld);
     pixel(kPsWorldMany, &g.psWorldMany);
+    pixel(kPsGameLinear, &g.psGameLinear);
     if (SUCCEEDED(hr)) {
         const D3D11_INPUT_ELEMENT_DESC elements[8] = {
             { "POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, 0, D3D11_INPUT_PER_VERTEX_DATA, 0 },
@@ -515,6 +538,9 @@ bool Make(ID3D11Device * device) {
     raster.MultisampleEnable = TRUE;
     if (SUCCEEDED(hr)) hr = device->CreateRasterizerState(&raster, &g.raster);
     raster.MultisampleEnable = FALSE;
+    raster.ScissorEnable = TRUE;
+    if (SUCCEEDED(hr)) hr = device->CreateRasterizerState(&raster, &g.rasterCut);
+    raster.ScissorEnable = FALSE;
     raster.SlopeScaledDepthBias = 1.5f;
     if (SUCCEEDED(hr)) hr = device->CreateRasterizerState(&raster, &g.rasterShadow);
 
@@ -743,6 +769,8 @@ size_t UploadStep(ID3D11Device * device) {
         }
         g.upload.pieces = m.pieces;
         g.upload.looks.resize(m.looks.size());
+        for (size_t i = 0; i < m.looks.size(); i++) g.upload.looks[i].name = m.looks[i].name;
+        g.upload.paint = m.paint;
         memcpy(g.upload.half, m.half, sizeof(m.half));
     } else {
         const size_t n = g.uploadStep - 1;
@@ -843,9 +871,10 @@ bool InSight(const Eye & eye, const float e[9], const float at[3], float r) {
         && y - z * eye.up < r * sqrtf(1 + eye.up * eye.up) && z * eye.down - y < r * sqrtf(1 + eye.down * eye.down);
 }
 
-// `looks` is which of the two shaders is set: 0 the game's, -1 ours, -2 neither. `part` is the
+// `looks` is which shader is set: 0 the game's, 1 the same for colours that the card has made
+// linear, -1 ours, -2 none. `part` is the
 // only part of a weapon that is drawn, or -1 for all of it.
-void DrawPieces(ID3D11DeviceContext * context, const OnCard & it, bool shadow, int & looks, int part = -1) {
+void DrawPieces(ID3D11DeviceContext * context, const OnCard & it, bool shadow, int & looks, int part = -1, const Things::Skin * skin = nullptr, const std::string * painted = nullptr) {
     for (size_t p = 0; p < it.pieces.size(); p++) {
         const Made::Piece & piece = it.pieces[p];
         if (part >= 0 && piece.part != part) continue;
@@ -853,9 +882,12 @@ void DrawPieces(ID3D11DeviceContext * context, const OnCard & it, bool shadow, i
             if (piece.look >= 0) {
                 ID3D11ShaderResourceView * views[4];
                 for (int k = 0; k < 4; k++) { views[k] = it.looks[(size_t)piece.look].views[k]; if (!views[k]) views[k] = g.plain[k]; }
+                const bool wears = skin && (painted ? it.looks[(size_t)piece.look].name == *painted : piece.look == it.paint);
+                if (wears) views[0] = skin->view;
                 context->PSSetShaderResources(5, 4, views);
-                if (0 != looks) context->PSSetShader(g.psGame, nullptr, 0);
-                looks = 0;
+                const int now = wears && skin->linear ? 1 : 0;
+                if (now != looks) context->PSSetShader(now ? g.psGameLinear : g.psGame, nullptr, 0);
+                looks = now;
             } else if (-1 != looks) {
                 context->PSSetShader(g.psOwn, nullptr, 0);
                 looks = -1;
@@ -930,15 +962,30 @@ void DrawItems(ID3D11DeviceContext * context, const Scene & scene, const Eye * e
         c.own[0] = item.self; c.own[1] = item.worn ? 1.0f : 0.0f; c.own[2] = MirvVrGear::kRigT == item.thing || MirvVrGear::kRigCt == item.thing ? (MirvVrGear::kChest + 0.036f) * item.size[1] : 0.0f; c.own[3] = MirvVrGear::kFlame == item.thing ? 1.0f : 0.0f;
         c.more[0] = scene.behind && item.lit < 0.5f && item.self < 0.5f && item.solid > 0.95f ? 1.0f : 0.0f;
         if (!Write(context, g.item, c)) return;
+        // The skin that CS2 has painted on this weapon, and on the magazine that belongs to it.
+        const Things::Skin * skin = nullptr;
+        const std::string * painted = nullptr;
+        if (item.thing >= MirvVrGear::kWeapon && item.thing < MirvVrGear::kBlock) {
+            const bool magazine = item.thing >= MirvVrGear::kMagazine;
+            const int weapon = item.thing - (magazine ? MirvVrGear::kMagazine : MirvVrGear::kWeapon);
+            const auto s = g.skins.find(weapon);
+            if (g.skins.end() != s && s->second.view) {
+                skin = &s->second;
+                if (magazine) {
+                    const auto gun = g.made.find(MirvVrGear::kWeapon + weapon);
+                    if (g.made.end() == gun || gun->second.paint < 0) skin = nullptr; else painted = &gun->second.looks[(size_t)gun->second.paint].name;
+                }
+            }
+        }
         const UINT stride = sizeof(Vertex), offset = 0;
         context->IASetVertexBuffers(0, 1, &it.vertices, &stride, &offset);
         context->IASetIndexBuffer(it.indices, DXGI_FORMAT_R32_UINT, 0);
-        if (!item.noMagazine && 0.0f == item.slide) { DrawPieces(context, it, shadow, looks); continue; }
-        DrawPieces(context, it, shadow, looks, MirvVrGear::kPartBody);
-        if (!item.noMagazine) DrawPieces(context, it, shadow, looks, MirvVrGear::kPartMagazine);
+        if (!item.noMagazine && 0.0f == item.slide) { DrawPieces(context, it, shadow, looks, -1, skin, painted); continue; }
+        DrawPieces(context, it, shadow, looks, MirvVrGear::kPartBody, skin);
+        if (!item.noMagazine) DrawPieces(context, it, shadow, looks, MirvVrGear::kPartMagazine, skin);
         for (int r = 0; r < 3; r++) c.world[r * 4 + 3] += c.world[r * 4 + 2] * item.slide;
         if (!Write(context, g.item, c)) return;
-        DrawPieces(context, it, shadow, looks, MirvVrGear::kPartSlide);
+        DrawPieces(context, it, shadow, looks, MirvVrGear::kPartSlide, skin);
     }
 }
 
@@ -1162,6 +1209,81 @@ void UseCharacter(int thing, const std::string & model) {
     shop.asked.erase(thing);
 }
 
+void UseWeapon(int item, const std::string & model, uint64_t shown) {
+    const int thing = MirvVrGear::kWeapon + item;
+    if (item <= 0 || thing >= MirvVrGear::kMagazine) return;
+    Shop & shop = TheShop();
+    std::lock_guard<std::mutex> lock(shop.mutex);
+    Shop::Exact & now = shop.exact[item];
+    if (now.model == model && now.shown == shown) return;
+    now.model = model;
+    now.shown = shown;
+    shop.asked.erase(thing);
+}
+
+bool HasSkin(int item) { return g.skins.end() != g.skins.find(item); }
+
+void SeeSkin(ID3D11DeviceContext * context, int item) {
+    if (g.failed || !g.device || !context || item <= 0) return;
+    const ULONGLONG now = GetTickCount64();
+    // Now and then: CS2 paints a skin a while after the weapon is there, and finer pictures come
+    // later still. All that is drawn of it within one look belongs together.
+    if (now >= g.nextSkin + 40 || item != g.skinOf) {
+        if (now < g.nextSkin && item == g.skinOf) return;
+        g.nextSkin = now + 700;
+        g.skinOf = item;
+    } else if (now >= g.nextSkin) return;
+    ID3D11ShaderResourceView * views[16] = {};
+    context->PSGetShaderResources(0, 16, views);
+    ID3D11Texture2D * best = nullptr;
+    DXGI_FORMAT bestFormat = DXGI_FORMAT_UNKNOWN;
+    UINT most = 0;
+    std::string seen;
+    for (int i = 0; i < 16; i++) {
+        if (!views[i]) continue;
+        D3D11_SHADER_RESOURCE_VIEW_DESC desc;
+        views[i]->GetDesc(&desc);
+        ID3D11Resource * resource = nullptr;
+        ID3D11Texture2D * texture = nullptr;
+        if (D3D11_SRV_DIMENSION_TEXTURE2D == desc.ViewDimension) views[i]->GetResource(&resource);
+        if (resource) resource->QueryInterface(__uuidof(ID3D11Texture2D), (void**)&texture);
+        Drop(resource);
+        if (texture) {
+            D3D11_TEXTURE2D_DESC is;
+            texture->GetDesc(&is);
+            char line[48];
+            sprintf_s(line, " %d:%d %ux%u", i, (int)desc.Format, is.Width, is.Height);
+            seen += line;
+            // Colours are the only pictures on a weapon that are kept as they are seen.
+            const bool colours = DXGI_FORMAT_BC7_UNORM_SRGB == desc.Format || DXGI_FORMAT_BC1_UNORM_SRGB == desc.Format || DXGI_FORMAT_BC3_UNORM_SRGB == desc.Format
+                || DXGI_FORMAT_R8G8B8A8_UNORM_SRGB == desc.Format || DXGI_FORMAT_B8G8R8A8_UNORM_SRGB == desc.Format;
+            if (colours && is.Width >= 256 && is.Height >= 256 && is.Width * is.Height > most) { most = is.Width * is.Height; Drop(best); best = texture; best->AddRef(); bestFormat = desc.Format; }
+        }
+        Drop(texture);
+        Drop(views[i]);
+    }
+    static std::set<std::string> told;
+    if (told.size() < 40 && told.insert(std::to_string(item) + seen).second) advancedfx::Message("AFXVR: what CS2 paints weapon %i with:%s%s\n", item, seen.empty() ? " nothing" : seen.c_str(), best ? "" : ", and no colours among it");
+    if (!best) return;
+    Things::Skin & skin = g.skins[item];
+    if (skin.of != best) {
+        ID3D11ShaderResourceView * view = nullptr;
+        D3D11_SHADER_RESOURCE_VIEW_DESC desc = {};
+        desc.Format = bestFormat;
+        desc.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
+        desc.Texture2D.MipLevels = (UINT)-1;
+        if (SUCCEEDED(g.device->CreateShaderResourceView(best, &desc, &view)) && view) {
+            Drop(skin.view);
+            Drop(skin.of);
+            skin.view = view;
+            skin.of = best;
+            skin.of->AddRef();
+            skin.linear = true;
+        }
+    }
+    Drop(best);
+}
+
 bool FigureBuild(int thing, Figure & out) {
     if (!IsFigure(thing)) return false;
     Shop & shop = TheShop();
@@ -1322,7 +1444,107 @@ bool Draw(ID3D11DeviceContext * context, ID3D11Texture2D * target, DXGI_FORMAT f
     return ok;
 }
 
+bool KeepForMonitor(ID3D11DeviceContext * context, ID3D11Texture2D * eye) {
+    if (g.failed || !context || !eye || D3D11_DEVICE_CONTEXT_IMMEDIATE != context->GetType()) return false;
+    ID3D11Device * device = nullptr;
+    eye->GetDevice(&device);
+    if (!device) return false;
+    D3D11_TEXTURE2D_DESC desc = {};
+    eye->GetDesc(&desc);
+    bool ok = Make(device) && 1 == desc.SampleDesc.Count;
+    if (ok && (!g.keptView[0] || g.keptWidth != desc.Width || g.keptHeight != desc.Height || g.keptFormat != desc.Format)) {
+        Drop(g.keptView[0]);
+        Drop(g.keptView[1]);
+        Drop(g.kept);
+        g.keptWidth = desc.Width; g.keptHeight = desc.Height; g.keptFormat = desc.Format;
+        desc.MipLevels = desc.ArraySize = 1;
+        desc.Usage = D3D11_USAGE_DEFAULT;
+        desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+        desc.CPUAccessFlags = desc.MiscFlags = 0;
+        D3D11_SHADER_RESOURCE_VIEW_DESC view = {};
+        view.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
+        view.Texture2D.MipLevels = 1;
+        DXGI_FORMAT plain = WithType(desc.Format), colours = plain;
+        switch (desc.Format) {
+        case DXGI_FORMAT_R8G8B8A8_TYPELESS: case DXGI_FORMAT_R8G8B8A8_UNORM: case DXGI_FORMAT_R8G8B8A8_UNORM_SRGB:
+            desc.Format = DXGI_FORMAT_R8G8B8A8_TYPELESS; plain = DXGI_FORMAT_R8G8B8A8_UNORM; colours = DXGI_FORMAT_R8G8B8A8_UNORM_SRGB; break;
+        case DXGI_FORMAT_B8G8R8A8_TYPELESS: case DXGI_FORMAT_B8G8R8A8_UNORM: case DXGI_FORMAT_B8G8R8A8_UNORM_SRGB:
+            desc.Format = DXGI_FORMAT_B8G8R8A8_TYPELESS; plain = DXGI_FORMAT_B8G8R8A8_UNORM; colours = DXGI_FORMAT_B8G8R8A8_UNORM_SRGB; break;
+        default: break;
+        }
+        ok = SUCCEEDED(device->CreateTexture2D(&desc, nullptr, &g.kept));
+        for (int i = 0; ok && i < 2; i++) { view.Format = i ? colours : plain; ok = SUCCEEDED(device->CreateShaderResourceView(g.kept, &view, &g.keptView[i])); }
+        if (!ok) { Drop(g.keptView[0]); Drop(g.keptView[1]); Drop(g.kept); }
+    }
+    if (ok) context->CopySubresourceRegion(g.kept, 0, 0, 0, 0, eye, 0, nullptr);
+    device->Release();
+    return ok;
+}
+
+bool DrawOnMonitor(ID3D11DeviceContext * context, ID3D11Texture2D * window, const RECT & part) {
+    const float wide = (float)(part.right - part.left), tall = (float)(part.bottom - part.top);
+    if (g.failed || !g.state || !g.keptView[0] || !context || !window || !(wide >= 16.0f) || !(tall >= 16.0f)) return false;
+    ID3D11Device * device = nullptr;
+    window->GetDevice(&device);
+    if (!device) return false;
+    const bool same = device == g.device;
+    D3D11_TEXTURE2D_DESC desc = {};
+    window->GetDesc(&desc);
+    D3D11_RENDER_TARGET_VIEW_DESC rtv = {};
+    // Its numbers go across as they are, for both pictures are kept the way they are seen; a window
+    // that turns light into colours by itself is given light.
+    rtv.Format = WithType(desc.Format);
+    rtv.ViewDimension = desc.SampleDesc.Count > 1 ? D3D11_RTV_DIMENSION_TEXTURE2DMS : D3D11_RTV_DIMENSION_TEXTURE2D;
+    ID3D11RenderTargetView * view = nullptr;
+    ID3D11DeviceContext1 * context1 = nullptr;
+    const bool ok = same && SUCCEEDED(device->CreateRenderTargetView(window, &rtv, &view)) && SUCCEEDED(context->QueryInterface(__uuidof(ID3D11DeviceContext1), (void**)&context1));
+    if (ok) {
+        const bool before = g_bInOwnDraw;
+        g_bInOwnDraw = true;
+        ID3DDeviceContextState * theirs = nullptr, * ours = nullptr;
+        context1->SwapDeviceContextState(g.state, &theirs);
+        // As large as fills the part both ways; what stands over is cut off.
+        const float scale = wide / (float)g.keptWidth > tall / (float)g.keptHeight ? wide / (float)g.keptWidth : tall / (float)g.keptHeight;
+        const float w = scale * (float)g.keptWidth, h = scale * (float)g.keptHeight;
+        const D3D11_VIEWPORT port = { (float)part.left + 0.5f * (wide - w), (float)part.top + 0.5f * (tall - h), w, h, 0.0f, 1.0f };
+        context->OMSetRenderTargets(1, &view, nullptr);
+        context->OMSetBlendState(nullptr, nullptr, 0xffffffff);
+        context->OMSetDepthStencilState(g.noDepth, 0);
+        context->RSSetState(g.rasterCut);
+        context->RSSetViewports(1, &port);
+        context->RSSetScissorRects(1, &part);
+        context->IASetInputLayout(nullptr);
+        context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        context->VSSetShader(g.vsPicture, nullptr, 0);
+        context->PSSetShader(g.psJoin, nullptr, 0);
+        context->PSSetShaderResources(0, 1, &g.keptView[IsSrgb(rtv.Format) ? 1 : 0]);
+        ID3D11SamplerState * const samplers[2] = { g.again, g.edge };
+        context->PSSetSamplers(0, 2, samplers);
+        context->Draw(3, 0);
+        ID3D11ShaderResourceView * none = nullptr;
+        context->PSSetShaderResources(0, 1, &none);
+        context->OMSetRenderTargets(0, nullptr, nullptr);
+        context1->SwapDeviceContextState(theirs, &ours);
+        Drop(theirs);
+        Drop(ours);
+        g_bInOwnDraw = before;
+    }
+    Drop(view);
+    Drop(context1);
+    device->Release();
+    return ok;
+}
+
 void Release() {
+    Drop(g.rasterCut);
+    Drop(g.keptView[0]);
+    Drop(g.keptView[1]);
+    Drop(g.kept);
+    g.keptFormat = DXGI_FORMAT_UNKNOWN;
+    for (auto & s : g.skins) { Drop(s.second.view); Drop(s.second.of); }
+    g.skins.clear();
+    g.nextSkin = 0;
+    Drop(g.psGameLinear);
     for (auto & i : g.made) i.second.Free();
     g.made.clear();
     g.upload.Free();

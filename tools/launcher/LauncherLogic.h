@@ -349,7 +349,7 @@ inline const GameMode * FindGameMode(const std::string & name) {
 // The settings of one bot match, written to cfg\cs2vr\match.cfg. The hook runs it again once
 // the map is up, because the game's own mode file runs at map start and has its own opinion
 // about bots and money.
-inline std::string MatchConfig(const GameMode & mode, int players) {
+inline std::string MatchConfig(const GameMode & mode, int players, bool bots = true) {
     if (players < 0) players = 0;
     if (players > 20) players = 20;
     std::string c = "// Written by cs2vr.exe for this match.\n"
@@ -357,8 +357,16 @@ inline std::string MatchConfig(const GameMode & mode, int players) {
                     "// Random spread off, for every player in the match: a shot goes where the gun\n"
                     "// points. The gun still climbs; CS2 has no setting for that.\n"
                     "weapon_accuracy_nospread 1\n"
-                    "bot_quota_mode fill\n"
-                    "bot_quota " + std::to_string(players) + "\n";
+                    "";
+    if (bots) {
+        c += "bot_quota_mode fill\nbot_quota " + std::to_string(players) + "\n";
+    } else {
+        // Nobody else at all, in any mode. Without these a match that waits for players would stay
+        // in its warmup, and whoever is alone would be moved about to even the teams.
+        c += "bot_quota_mode normal\nbot_quota 0\nbot_kick all\n"
+             "mp_autoteambalance 0\nmp_limitteams 0\n"
+             "mp_warmup_online_enabled 0\nmp_warmup_pausetimer 0\nmp_warmup_end\n";
+    }
     // The game's own file ends a deathmatch after two minutes.
     if (std::string("deathmatch") == mode.name) c += "mp_timelimit 10\n";
     // Deathmatch and Arms Race come with magazines that never run out. CS2 keeps that setting
@@ -394,6 +402,7 @@ struct LaunchOptions {
     std::string demo;            // empty: stop at CS2's own menu
     std::string map;             // an offline game with bots on this map, instead of a demo
     std::string mode = "casual";
+    int bots = -1;               // 0 or 1; -1: as the setting says
     int players = -1;            // bots fill up to this; -1: what suits the mode
     std::string server;          // or join this private server
     std::string password;
@@ -520,6 +529,12 @@ struct Problem {
     bool blocking;
     std::string text;
 };
+
+// Whether one of the words on a command line is this one.
+inline bool HasWord(const std::string & line, const std::string & word) {
+    const std::string in = " " + LowerAscii(line) + " ";
+    return std::string::npos != in.find(" " + word + " ") || std::string::npos != in.find("\"" + word + "\"");
+}
 
 // What is wrong with starting now, each with the reason it matters - the reasons are the
 // support channel. Blocking problems stop the launch; the rest are said and passed.

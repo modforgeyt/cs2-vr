@@ -923,7 +923,7 @@ void FindMuzzle(const Kv & mesh, Model & out) {
 
 } // namespace
 
-bool ReadModel(const ReadFile & read, const std::string & path, int detail, Model & out, std::string & why, bool bones) {
+bool ReadModel(const ReadFile & read, const std::string & path, int detail, Model & out, std::string & why, bool bones, uint64_t shown) {
     out = Model();
     Bytes file;
     if (!read(path + "_c", file, 0)) { why = "it is not in the game's files"; return false; }
@@ -933,7 +933,11 @@ bool ReadModel(const ReadFile & read, const std::string & path, int detail, Mode
     if (!Tree(file, Named(blocks, "DATA"), data) || !Tree(file, Named(blocks, "CTRL"), control)) { why = "its lists are written in a new way"; return false; }
 
     const Kv & masks = data.At("m_refLODGroupMasks"), & groups = data.At("m_refMeshGroupMasks");
-    const uint64_t shown = (uint64_t)data.At("m_nDefaultMeshGroupMask").Int();
+    if (0 == shown) shown = (uint64_t)data.At("m_nDefaultMeshGroupMask").Int();
+    // Bits that no body of it has would leave nothing at all.
+    uint64_t there = 0;
+    for (size_t i = 0; i < groups.items.size(); i++) there |= (uint64_t)groups.items[i].Int();
+    if (there && 0 == (shown & there)) shown = (uint64_t)data.At("m_nDefaultMeshGroupMask").Int();
     uint64_t levels = 0;
     for (size_t i = 0; i < masks.items.size(); i++) levels |= (uint64_t)masks.items[i].Int();
     int level = detail < 0 ? 0 : detail > 31 ? 31 : detail;

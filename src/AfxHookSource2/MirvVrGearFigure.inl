@@ -7,7 +7,7 @@ namespace Fig = MirvVrFigure;
 V3 From(const Fig::V3 & p) { return V3(p.x, p.y, p.z); }
 
 // Which part of the body something belongs to, which says what bones may move it.
-enum { kTorso = 1, kArmL, kArmR, kLegL, kLegR, kFingersL = 10, kFingersR = 15 };
+enum { kTorso = 1, kArmL, kArmR, kLegL, kLegR, kHands };
 
 // Creases that run round a sleeve, the way cloth gathers. About -0.5 to 0.5.
 float Crease(float round, float along, int seed) {
@@ -120,6 +120,23 @@ std::vector<Ring> TorsoRings(bool ct) {
         Hoop(V3(0, 1.476f, 0.080f), r, f, 0.076f, 0.064f, 0.070f, 0.001f, 2.0f) }, 6);
 }
 
+// The four bones that do the most.
+void Most(const float * all, Skin & out) {
+    float w[Fig::kBones], sum = 0;
+    memcpy(w, all, sizeof(w));
+    for (int k = 0; k < 4; k++) {
+        int most = 0;
+        for (int i = 1; i < Fig::kBones; i++) if (w[i] > w[most]) most = i;
+        out.bone[k] = (uint8_t)most;
+        out.share[k] = w[most] > 0 ? w[most] : 0.0f;
+        sum += out.share[k];
+        w[most] = 0;
+    }
+    for (int k = 0; k < 4; k++) out.share[k] = sum > 0 ? out.share[k] / sum : (0 == k ? 1.0f : 0.0f);
+}
+
+#include "MirvVrGearHand.inl"
+
 struct Tailor {
     const Pen & p;
     const Fig::Build & b;
@@ -128,6 +145,8 @@ struct Tailor {
     Tailor(const Pen & pen, const Fig::Build & build, bool c) : p(pen), b(build), ct(c),
         cloth(c ? pen.With(kCloth, 0x72809a) : pen.With(kCloth, 0x8a8260)), trousers(c ? pen.With(kCloth, 0x6a7690) : pen.With(kDenim, 0xffffff)),
         glove(c ? pen.With(kCloth, 0x767a82) : pen.With(kLeather, 0xc8b8a4)), boot(c ? pen.With(kLeather, 0x98a0ac) : pen.With(kLeather, 0xffe8c8)), thread(pen.With(kPaper, c ? 0x7a7e88 : kTan)) {}
+
+    mutable std::unordered_map<std::vector<int>, Skin, Hash3> moved;      // for each point of the hands, by where it is
 
     Pen On(const Pen & q, int part) const { Pen o(q); o.part = part; return o; }
     V3 J(int bone) const { return From(b.joint[bone]); }
@@ -274,66 +293,102 @@ struct Tailor {
     }
     static std::vector<Step> Closed(std::vector<Step> p) { p.push_back(p[0]); return p; }
 
+    // Part of a hand's skin as cloth or leather that much over it.
+    void Cover(const HandMaker & h, const Pen & q, const HandMaker::Tris & t, float over, bool bare = false) const {
+        for (size_t i = 0; i + 2 < t.size(); i += 3) {
+            Corner c[3];
+            const V3 face = Cross(t[i + 1].at - t[i].at, t[i + 2].at - t[i].at);
+            const float up = fabsf(Dot(face, h.n)), side = fabsf(Dot(face, h.thumb)), end = fabsf(Dot(face, h.y));
+            for (int k = 0; k < 3; k++) {
+                const Dressed & d = t[i + (size_t)k];
+                c[k].at = d.at + d.out * (over + d.fold * (bare ? 1.0f : 0.5f));
+                const V3 o = c[k].at - h.wrist;
+                const float along = Dot(o, h.y), across = Dot(o, h.thumb), high = Dot(o, h.n);
+                c[k].uv = end > up && end > side ? V2(across, high) : up > side ? V2(across, along) : V2(high, along);
+                c[k].wear = 0.55f * d.round * std::max(0.0f, d.back);
+                Moves(c[k].at, d);
+            }
+            q.Tri(c[0], c[1], c[2]);
+        }
+    }
+    // The edge of such a part: from one height over the skin to another.
+    void Lip(const HandMaker & h, const Pen & q, const HandMaker::Tris & edge, float from, float to, bool turned) const {
+        for (size_t i = 0; i + 1 < edge.size(); i += 2) {
+            const Dressed & a = edge[i + (turned ? 1 : 0)], & e = edge[i + (turned ? 0 : 1)];
+            const auto corner = [&](const Dressed & d, float over) { Corner c; c.at = d.at + d.out * over; c.uv = V2(Dot(c.at, h.y) + Dot(c.at, h.thumb), over); c.wear = 0.4f; Moves(c.at, d); return c; };
+            q.Quad(corner(a, from), corner(e, from), corner(e, to), corner(a, to));
+        }
+    }
+    // On the end of each finger, following its skin, the root and the corners sunk into it.
+    void Nails(const HandMaker & h, const HandMaker::Tris & t) const {
+        for (int f = 0; f < 5; f++) {
+            const V3 d = h.J(f, 2), e = h.J(f, 3), to = Unit(e - d);
+            const V3 top = 0 == f ? h.n * 0.45f + h.thumb * 0.90f : h.n, fr = Unit(top - to * Dot(top, to)), si = Unit(Cross(to, fr));
+            const float wide = 0 == f ? 0.0074f : 4 == f ? 0.0046f : 0.0055f, from = 0 == f ? 0.0165f : 0.0135f, till = 0.0008f;
+            const int over = 11, down = 11;
+            std::vector<Corner> nail;
+            Dressed moves;
+            memset(moves.bone, 0, sizeof(moves.bone));
+            moves.bone[Fig::Finger(h.s, f, 2)] = 1;
+            bool all = true;
+            for (int i = 0; i < down; i++) for (int k = 0; k < over; k++) {
+                const float u = 2 * (float)k / (float)(over - 1) - 1, v = 2 * (float)i / (float)(down - 1) - 1;
+                const float x = wide * u * sqrtf(1 - 0.40f * v * v), back = 0.5f * (from + till) - 0.5f * (from - till) * v * sqrtf(1 - 0.30f * u * u), rim = std::max(fabsf(u), fabsf(v));
+                // Outwards from the middle of the finger, and a little on past its end.
+                const V3 mid = e - to * std::max(back, 0.0042f);
+                Corner c;
+                if (!h.Skin1(t, f, mid + si * (x * 0.55f), Unit(fr * 1.0f + si * (x / wide * 0.62f) + to * std::max(0.0f, (0.0042f - back) / 0.0060f)), c.at)) { all = false; break; }
+                const V3 out = Unit(c.at - mid);
+                c.at = c.at + out * (rim > 0.99f ? (v > 0.9f ? 0.0002f : -0.0004f) : 0.00045f);
+                c.uv = V2(u * 0.004f, v * 0.005f);
+                c.wear = 0;
+                nail.push_back(c);
+                Moves(c.at, moves);
+            }
+            if (!all) continue;
+            const Pen q = On(p.With(kPlastic, 0xe6b4a6), kHands);
+            const size_t start = q.out.size();
+            q.Sheet(nail, over, false);
+            // Its front is outside, whichever hand it is.
+            if (start < q.out.size() && Dot(Cross(q.out[start].c[1].at - q.out[start].c[0].at, q.out[start].c[2].at - q.out[start].c[0].at), fr) < 0) for (size_t i = start; i < q.out.size(); i++) std::swap(q.out[i].c[1], q.out[i].c[2]);
+        }
+    }
+    void Moves(const V3 & at, const Dressed & d) const {
+        Skin k;
+        Most(d.bone, k);
+        moved[Place3(at)] = k;
+    }
+
     void Hand(int s, int part) const {
         const V3 wrist = J(Fig::Of(s, Fig::kHand));
         const Fig::V3 fingers = Fig::Unit(b.joint[Fig::Finger(s, 2, 0)] - b.joint[Fig::Of(s, Fig::kHand)], Fig::Vec(0, -1, 0)), side = b.joint[Fig::Finger(s, 1, 0)] - b.joint[Fig::Finger(s, 4, 0)];
         const V3 y = From(fingers), n = From(Fig::BackOfHand(s, fingers, side)), t = Unit(Cross(y, n)) * (s ? 1.0f : -1.0f);
         const V3 thumb = Dot(t, From(side)) < 0 ? t * -1.0f : t;
         const auto at = [&](float along, float to, float back) { return wrist + y * along + thumb * to + n * back; };
-        // The palm: from the wrist to the knuckles, fuller at the ball of the thumb.
-        const Pen skin = On(ct ? glove : glove, part);
-        Tube(skin, Finer({ Hoop(at(-0.050f, 0.000f, 0), thumb, n, 0.0300f, 0.0235f, 0.0235f, 0), Hoop(at(-0.024f, 0.000f, 0), thumb, n, 0.0300f, 0.0220f, 0.0220f, 0), Hoop(at(0.000f, 0.001f, 0), thumb, n, 0.0310f, 0.0195f, 0.0205f, 0, 2.2f),
-            Hoop(at(0.025f, 0.003f, 0), thumb, n, 0.0395f, 0.0165f, 0.0220f, 0, 2.5f), Hoop(at(0.050f, 0.001f, 0.001f), thumb, n, 0.0430f, 0.0145f, 0.0195f, 0, 2.7f), Hoop(at(0.074f, -0.002f, 0.001f), thumb, n, 0.0430f, 0.0135f, 0.0165f, 0, 2.8f),
-            Hoop(at(0.092f, -0.003f, -0.001f), thumb, n, 0.0400f, 0.0105f, 0.0140f, 0, 2.6f), Hoop(at(0.100f, -0.003f, -0.003f), thumb, n, 0.0340f, 0.0050f, 0.0085f, 0, 2.4f) }, 4), 32, 0, false, true);
-        const float thick[5][4] = { { 0.0165f, 0.0130f, 0.0116f, 0.0104f }, { 0.0113f, 0.0106f, 0.0094f, 0.0083f }, { 0.0118f, 0.0110f, 0.0098f, 0.0086f }, { 0.0112f, 0.0104f, 0.0092f, 0.0081f }, { 0.0100f, 0.0093f, 0.0082f, 0.0072f } };
-        const Pen bare = p.With(kSkin, 0xffffff);
-        for (int f = 0; f < 5; f++) {
-            const V3 a = J(Fig::Finger(s, f, 0)), c = J(Fig::Finger(s, f, 1)), d = J(Fig::Finger(s, f, 2)), e = From(b.tip[s][f]);
-            const V3 pts[4] = { a, c, d, e };
-            // A thumb looks to the side with its nail.
-            const V3 way = Unit(e - a), top = 0 == f ? n * 0.45f + thumb * 0.90f : n, fr = Unit(top - way * Dot(top, way)), si = Unit(Cross(way, fr));
-            const V3 root = 0 == f ? a - Unit(c - a) * 0.012f : a - Unit(c - a) * 0.016f;
-            std::vector<Ring> line = { Hoop(root, si, fr, thick[f][0] * 0.98f, thick[f][0] * 0.85f, thick[f][0]) };
-            for (int j = 0; j < 3; j++) {
-                const V3 to = Unit(pts[j + 1] - pts[j]);
-                const float mid = j < 2 ? thick[f][j + 1] : 0.5f * (thick[f][2] + thick[f][3]);
-                line.push_back(Hoop(pts[j] + to * 0.004f, si, fr, thick[f][j] * 1.03f, thick[f][j] * 0.98f, thick[f][j]));
-                line.push_back(Hoop(Mix(pts[j], pts[j + 1], 0.5f), si, fr, mid * 1.01f, mid * 0.92f, mid * 1.04f));
-            }
-            const V3 to = Unit(e - d);
-            // The end is round, and a little flat under the nail.
-            const float end = thick[f][3];
-            for (int k = 0; k <= 4; k++) { const float x = 0.98f * (float)k / 4, r = end * sqrtf(1 - x * x); line.push_back(Hoop(e - to * (end * (1 - x)), si, fr, r, r * 0.88f, r)); }
-            std::vector<Ring> all = Finer(line, 3);
-            const int mine = (s ? kFingersR : kFingersL) + f;
-            if (ct) { Tube(On(glove, mine), all, 18, 0, false, true); }
-            else {
-                // Cut off past the first joint: the leather ends, and the finger goes on.
-                std::vector<Ring> cover, own;
-                for (size_t i = 0; i < all.size(); i++) { if (i <= all.size() * 33 / 100) { Ring r = all[i]; r.half += 0.0012f; r.ahead += 0.0012f; r.behind += 0.0012f; cover.push_back(r); } if (i + 3 >= all.size() * 30 / 100) own.push_back(all[i]); }
-                Ring hem = cover.back(); hem.half -= 0.0018f; hem.ahead -= 0.0018f; hem.behind -= 0.0018f; cover.push_back(hem);
-                Tube(On(glove, mine), cover, 18, 0);
-                Tube(On(bare, mine), own, 18, 0, false, true);
-                // The nail lies round the end of the finger, its root and its corners in the skin.
-                const float r = end, from = r * 1.55f + 0.004f, till = r * 0.16f, turn = 0 == f ? 0.95f : 0.90f;
-                std::vector<Corner> nail;
-                const int over = 9, down = 9;
-                for (int i = 0; i < down; i++) for (int k = 0; k < over; k++) {
-                    const float u = 2 * (float)k / (float)(over - 1) - 1, v = 2 * (float)i / (float)(down - 1) - 1;
-                    // From a square to one with round corners.
-                    const float in = sqrtf(1 - 0.36f * v * v), rim = std::max(fabsf(u), fabsf(v));
-                    const float back = 0.5f * (from + till) - 0.5f * (from - till) * v * sqrtf(1 - 0.22f * u * u), angle = turn * u * in;
-                    const float left2 = std::max(0.0f, 1 - back / r), round = back < r ? sqrtf(std::max(0.05f, 1 - left2 * left2)) : 1.0f;
-                    const float raise = rim > 0.99f ? -0.0005f : 0.0004f;
-                    Corner c;
-                    c.at = e - to * back + (si * (sinf(angle) * r * round) + fr * (cosf(angle) * r * 0.88f * std::max(round, 0.80f))) + (si * sinf(angle) + fr * cosf(angle)) * raise;
-                    c.uv = V2(u * 0.004f, v * 0.005f);
-                    c.wear = 0;
-                    nail.push_back(c);
-                }
-                On(p.With(kPlastic, 0xe0a898), mine).Sheet(nail, over, false);
-            }
+        const HandMaker h(b, s, wrist, y, n, thumb);
+        // The wrist itself is in the cuff.
+        const HandMaker::Tris all = HandMaker::Above(h.All(), [&](const Dressed & d) { return Dot(d.at - wrist, y) + 0.004f; });
+        const auto past = [](const Dressed & d) { return -d.past; };
+        const auto back = [](const Dressed & d) { return d.back + 0.10f; };
+        const auto palm = [&](const Dressed & d) { return -back(d); };
+        HandMaker::Tris edge, hem;
+        if (ct) {
+            // Cloth over the back, and a palm of something that holds a gun.
+            Cover(h, On(glove, kHands), HandMaker::Above(all, back, &edge), 0.0014f);
+            Cover(h, On(p.With(kRubber, 0xb0b4bc), kHands), HandMaker::Above(all, palm), 0.0008f);
+            Lip(h, On(glove, kHands), edge, 0.0014f, 0.0006f, false);
+        } else {
+            const HandMaker::Tris on = HandMaker::Above(all, past, &hem);
+            Cover(h, On(glove, kHands), HandMaker::Above(on, back, &edge), 0.0016f);
+            Cover(h, On(p.With(kLeather, 0x9c8a74), kHands), HandMaker::Above(on, palm), 0.0010f);
+            Lip(h, On(glove, kHands), edge, 0.0016f, 0.0008f, false);
+            Lip(h, On(p.With(kLeather, 0xe0cdb4), kHands), hem, 0.0019f, -0.0004f, true);
+            Cover(h, On(p.With(kSkin, 0xffffff), kHands), HandMaker::Above(all, [](const Dressed & d) { return d.past + 0.004f; }), 0, true);
+            Nails(h, all);
         }
+        // It goes on into the sleeve.
+        const Pen skin = On(glove, part);
+        Tube(skin, Finer({ Hoop(at(-0.050f, 0.000f, 0), thumb, n, 0.0300f, 0.0235f, 0.0235f, 0), Hoop(at(-0.024f, 0.000f, 0), thumb, n, 0.0305f, 0.0225f, 0.0225f, 0), Hoop(at(0.002f, 0.001f, 0), thumb, n, 0.0312f, 0.0212f, 0.0214f, 0, 2.1f), Hoop(at(0.004f, 0.001f, 0), thumb, n, 0.0290f, 0.0190f, 0.0190f, 0, 2.1f) }, 4), 32, 0, false, false);
         // The back of the glove: hard knuckles for a CT, seams for a T, and a strap at the wrist.
         const auto on = [&](float along, float to, float back) { Place o; o.at = at(along, to, back); o.right = thumb; o.up = n; o.back = Cross(o.right, o.up); return o; };
         if (ct) {
@@ -497,28 +552,10 @@ void Weigh(const Fig::Build & b, int part, const float at[3], Skin & out) {
         w[Fig::Of(s, Fig::kShin)] += hip * knee * (1 - ankle);
         w[Fig::Of(s, Fig::kFoot)] += hip * knee * ankle * (1 - toes);
         w[Fig::Of(s, Fig::kToes)] += hip * knee * ankle * toes;
-    } else if (part >= kFingersL && part < kFingersR + 5) {
-        const int s = part >= kFingersR, f = (part - kFingersL) % 5;
-        const V3 a = J(Fig::Finger(s, f, 0)), c = J(Fig::Finger(s, f, 1)), d = J(Fig::Finger(s, f, 2)), e = From(b.tip[s][f]);
-        const float one = Ease(-0.009f, 0.009f, Dot(p - a, Unit(c - a))), two = Ease(-0.0065f, 0.0065f, Dot(p - c, Unit(Unit(c - a) + Unit(d - c)))), three = Ease(-0.0055f, 0.0055f, Dot(p - d, Unit(Unit(d - c) + Unit(e - d))));
-        w[Fig::Of(s, Fig::kHand)] += 1 - one;
-        w[Fig::Finger(s, f, 0)] += one * (1 - two);
-        w[Fig::Finger(s, f, 1)] += one * two * (1 - three);
-        w[Fig::Finger(s, f, 2)] += one * two * three;
     } else {
         w[Fig::kPelvis] = 1;
     }
-    // The four that do the most.
-    float sum = 0;
-    for (int k = 0; k < 4; k++) {
-        int most = 0;
-        for (int i = 1; i < Fig::kBones; i++) if (w[i] > w[most]) most = i;
-        out.bone[k] = (uint8_t)most;
-        out.share[k] = w[most] > 0 ? w[most] : 0.0f;
-        sum += out.share[k];
-        w[most] = 0;
-    }
-    for (int k = 0; k < 4; k++) out.share[k] = sum > 0 ? out.share[k] / sum : (0 == k ? 1.0f : 0.0f);
+    Most(w, out);
 }
 
 } // namespace
@@ -561,7 +598,9 @@ bool BuildFigure(int thing, Mesh & out, std::vector<Skin> & skin, MirvVrFigure::
     skin.resize(out.vertices.size());
     for (size_t i = 0; i < out.vertices.size(); i++) {
         Vertex & v = out.vertices[i];
-        Weigh(build, (int)(v.kind >> 24), v.at, skin[i]);
+        const auto known = kHands == (int)(v.kind >> 24) ? tailor.moved.find(Place3(V3(v.at[0], v.at[1], v.at[2]))) : tailor.moved.end();
+        if (tailor.moved.end() != known) skin[i] = known->second;
+        else Weigh(build, (int)(v.kind >> 24), v.at, skin[i]);
         v.kind &= 0xffffff;
     }
     return true;

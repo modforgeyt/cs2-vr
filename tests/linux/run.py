@@ -187,7 +187,7 @@ check(env["XR_RUNTIME_JSON"] == f"{w.steam}/steamapps/common/SteamVR/steamxr_lin
 check(env["SDL_VIDEODRIVER"] == env["PROTON_ENABLE_WAYLAND"] == "unset", "no Wayland", env)
 check(w.got("game-performance") == "yes\n", "CachyOS's game mode")
 check(w.got("umask") == subprocess.run(["bash", "-c", "umask"], capture_output=True, text=True).stdout, "the game's files are made as always", w.got("umask"))
-check("remote control" in t.text and "noise from Proton" not in t.text, "Proton's noise stays out", t.text)
+check(t.until("remote control") and "noise from Proton" not in t.text, "Proton's noise stays out", t.text)
 if real:
     check(w.wait_for("hooked.txt"), "CS2 started", t.text); check(w.got("hooked.txt") == "yes\n", "the hook is in it", w.got("hooked.txt"))
     c = w.got("command.txt")

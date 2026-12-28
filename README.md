@@ -3,10 +3,10 @@
 Play Counter-Strike 2 in PC VR, against bots or on a private server. For Windows 10 and 11, and for
 Linux that runs Steam and SteamVR.
 
-**This version (1.1.0) has never been run in real CS2 or a headset by the people who made it.**
-It builds, and aiming, all 34 guns, holding them with one or two hands, the hand reload, the
-walkie-talkie, your body, the belt and the bomb pass against a stand-in for the game. Real CS2 is what your test is for.
-See What has been tried, below. On Linux read `LINUX.md` first: starting is a little different there.
+**Version 1.1.0 has run in a real CS2 on a Quest 3. This one, 1.2.0, has not yet.** It is what came out of
+that first run. It builds and passes its tests against a stand-in for the game; how it feels in a headset
+is what your test is for. See What has been tried, below. On Linux read `LINUX.md` first: starting is a
+little different there.
 
 ## Headsets
 
@@ -31,8 +31,8 @@ SteamVR has to run before the mod does, or the game goes to Meta's.
 
 | | Tried | Not tried |
 |---|---|---|
-| Real CS2 | nothing yet | everything |
-| Headsets | a pretend one, with Index, Quest, Vive and Windows MR controllers | every real one |
+| Real CS2 | version 1.1.0, once | everything that is new in 1.2.0 |
+| Headsets | version 1.1.0 on a Quest 3; 1.2.0 on a pretend one, with Index, Quest, Vive and Windows MR controllers | an Index, a Quest 2 and all others |
 | Windows | the starter, the updater and the unit tests, on GitHub's Windows Server 2022 and 2025, close relatives of Windows 10 and 11 | Windows 10 and 11 themselves |
 | Linux | the starter in Ubuntu 24.04's own Wine, with a pretend Steam and a pretend CS2; window sizes under KDE's, GNOME's and Sway's window managers | Proton, SteamVR on Linux, any real Linux PC |
 
@@ -57,12 +57,20 @@ SteamVR has to run before the mod does, or the game goes to Meta's.
 
 This is for Windows. For Linux see `LINUX.md`.
 
-1. Close CS2. Download `cs2vr-1.1.0.zip` and unzip all of it into a folder of its own, somewhere you can write to, like Documents.
+1. Close CS2. Download `cs2vr-1.2.0.zip` and unzip all of it into a folder of its own, somewhere you can write to, like Documents.
 2. Turn on the headset and start SteamVR. Wait until both controllers show as on.
-3. Run `cs2vr.exe`. Press 1 for bots, then pick a mode and a map.
-4. Put the headset on once the window says it is sending frames.
+3. Run `cs2vr.exe`. Its window opens: pick a mode and a map, switch bots on or off, and press Start.
+4. Put the headset on once the window says that it has a picture.
+5. The first time, the mod asks you to stand straight, hold your arms out and pull both triggers. That gives
+   your body its height and the length of your arms.
 
-`cs2vr.exe check` looks for problems without starting the game.
+**The window** also joins a server, opens CS2's own menu in VR, and has the graphics settings, the same ones
+as the menu in VR. It is a page in Edge or Chrome that only this PC can open. Without a browser, or with
+`cs2vr.exe --text`, the same is asked in the black window. `cs2vr.exe check` looks for problems without
+starting the game.
+
+**Without bots:** switch Bots off in the window, or VR menu, Play page, Bots in my match. It works for every
+mode, and you have the map to yourself. The round clock runs as always.
 
 **On another PC:** unzip it there as well. If you copy the whole folder, your VR settings come along, and
 the graphics settings start again from that PC's own card.
@@ -92,7 +100,7 @@ folder into it if you want to keep it.
 
 ## CS2's main menu, from the inside
 
-Run `cs2vr.exe` and press 3. CS2's menu comes up on a screen first. After a few seconds the mod
+Pick CS2's own menu in the window. CS2's menu comes up on a screen first. After a few seconds the mod
 loads the room behind that menu, and you stand where the character stands, with CS2's own menu
 in front of you. Point with the right hand and pull the trigger. The room, the menu and
 its pictures all come from your installed CS2.
@@ -115,6 +123,8 @@ something in CS2's menu before the room loads, the room waits 45 seconds.
 Look down and you see yourself: chest, arms, legs and boots, dressed for your team. It goes by the
 headset and the two controllers, and the rest is worked out.
 
+- **Calibrate:** VR menu, Body page, Calibrate my body. Stand straight, arms out to the sides, pull both
+  triggers. It is kept on this PC. I play, on the same page, switches between standing and sitting.
 - **Hands and arms:** your hands are where the controllers are, and the elbows and shoulders follow.
   Fingers close with the grip and the trigger, and round whatever you hold: a gun, a magazine, the
   radio, a pin.
@@ -171,12 +181,23 @@ canvas. It changes with your team.
 
 - **CS2's own models:** the guns, knives, grenades, bomb and most magazines on the belt are meant to
   be CS2's, read from your installed game while it runs. Nothing is copied or changed. They show in
-  their standard finish, not with your skin.
+  their standard finish on the belt. The gun in your hand is another matter: see Your skins.
 - **The mod's own:** the belts, pouches, shells, pin, lighter, keypad and note. The mod also has its
   own stand-in for every weapon, which you see if CS2's cannot be read. To compare, change Body
   and weapon models on the VR menu's Body page.
 - **Belt detail** on the Graphics page sets how fine it is, with shadows from Medium up. The presets
   set it too.
+
+### Your skins
+
+The gun in your hand shows the skin that you own and have equipped, and so do the knife and both Dual
+Berettas. The mod takes it from what CS2 itself paints your weapon with, so it can only be your own: there is
+no list to pick from.
+
+- **What does not come along:** stickers, charms, name tags and the StatTrak counter. For those, VR menu,
+  Gun page, Gun in my hand, CS2's: then CS2 draws its own gun, all of it, and the hands fit it less well.
+- **If CS2 gives no skin,** you see the normal finish. A server that is not signed in to Steam may give everybody
+  the normal one. This has not been tried in real CS2 yet, so say what you see.
 
 ### Ammo
 
@@ -206,21 +227,25 @@ Every gun can be held in one hand. What differs is how still it is.
 - The drift is in the gun itself: shots go where you see it point, also with spread turned off. Big
   guns drift most, and walking makes it worse.
 - **How much:** VR menu, Gun page, Gun in one hand: Steady, A little shaky, Shaky or Very shaky.
-- The Zeus counts as a pistol. The Dual Berettas have a hand each and stay as they were.
+- The Zeus counts as a pistol.
+- **Dual Berettas:** one in each hand. The right trigger fires the right one and the left trigger the left one,
+  each to where it points. To use something while you hold them, press B.
   If the left controller is off, no gun drifts.
 
 CS2's recoil is untouched, in one hand or two. Two hands take nothing off it.
 
 ### Reloading
 
-1. Click the right stick to drop the old magazine, or squeeze it with your left hand and pull
+1. Tap the right stick to drop the old magazine, or squeeze it with your left hand and pull
    it out.
-2. Squeeze your left hip to take a fresh one.
+2. Reach into the pouch on your left hip and squeeze to take a fresh one.
 3. Bring it to the gun. The place glows, and it goes in by itself.
 4. Squeeze the glowing handle, slide, bolt or pump and pull it back. Now the gun fires.
 
 Shotguns that take shells skip step 1: bring a shell to the gun, then pump. The revolver takes
 a loader, and the machine guns take a box.
+
+**Auto reload:** VR menu, Belt page. With it on, an empty gun is loaded for you. The button still works before that.
 
 If the left controller goes flat or is switched off, reloading goes back to the button: click
 the right stick. The gun does not fire until you have done all of it. CS2 still decides how long a reload takes
@@ -232,7 +257,8 @@ costs nothing. Every pull after that throws the loaded round out, until the gun 
 fly out, and a line says how many are left.
 
 - One round goes for each full pull back, about 2½ inches. Let the slide go forward again before the next.
-- Hold a pump shotgun by its pump and work it back and forward, quickly.
+- Hold a pump shotgun by its pump and work it back and forward, quickly. About 2½ inches back is enough, and
+  your hand need not go straight.
 - After a shot from a bolt-action or a pump shotgun, the next pull is free: it loads the next round.
 - Holding a gun steady with your left hand throws nothing out. The revolver has no slide, so it wastes
   nothing.
@@ -263,11 +289,12 @@ without any of this.
 
 ### Bomb
 
-The bomb does not plant until its code is typed.
+The bomb does not plant until its code is typed. **Any keys count:** the code fills in by itself, so you can
+just mash the keypad, seven presses.
 
 1. Stand in a bomb site and take the bomb from the middle of your belt. A keypad shows above it.
-2. Press the keys with your left index finger. The code is always Counter-Strike's own, 7355608.
-   It is on a sticky note on the bomb, under the keys. C clears.
+2. Press the keys with your left index finger. The code on the note is Counter-Strike's own, 7355608.
+   C clears.
 3. Stand still until the bomb is planted. If you walk, it stops; hold the trigger to go on.
 
 With the right code typed outside a site, hold the trigger once you stand in one. A bomb on the
@@ -287,26 +314,48 @@ times a second, over the game's own connection. The mod asks first. Without an a
 nothing more than that question, three times on a map at most. The add-on comes with the private
 server kit, or on its own for a rented server.
 
+### The display in a match
+
+Only you see it, in the headset:
+
+| | |
+|---|---|
+| Top left | the minimap, CS2's own |
+| Top right | who is still alive: a dot for each player, T and CT. It never says where anybody is |
+| Bottom left | your main gun and, smaller, your pistol |
+| Bottom right | your health |
+
+VR menu, Play page: Display in a match changes between this one and CS2's own, and the two rows under it make it
+bigger and move its corners apart.
+
+### On the PC's screen
+
+The monitor shows what the player in VR sees, so others in the room can watch. CS2's own menus stay as they are.
+
+### One in VR, one on a normal PC
+
+Both can play in one match. Start the private server on either PC, and join it from both: the VR player with
+Join a server in the window, the other from CS2 as usual. With the VR add-on on the server, the one at the PC
+sees where the hands of the one in VR are. The mod also starts on a PC that runs the server.
+
 ## Controllers
 
-This is the Index. The others come after it.
+The same list is in the VR menu, on the Buttons page, for the controllers you hold. This is the Index. The
+others come after it.
 
 | | Left | Right |
 |---|---|---|
-| Stick | walk, the way you look | turn |
+| Stick | walk, the way you look | turn; pushed down, crouch; pushed up, look at your weapon |
 | Stick click | slow walk on / off | old magazine out; hold to drop the gun |
-| Trigger | use: defuse, open, pick up the bomb; the radio's channel while you hold it; crouch with both hands on the gun | fire, slash, throw, plant |
+| Trigger | use: defuse, open, pick up the bomb; the radio's channel while you hold it; the left one of the Dual Berettas | fire, slash, throw, plant |
 | Index finger | the keys of the bomb's keypad | |
-| Grip squeeze | ammo, the slide, a grenade's pin, the lighter, the front of the gun, the walkie-talkie; anywhere else, crouch | take from the belt |
+| Grip squeeze | grab: ammo, the slide, a grenade's pin, the lighter, the front of the gun, the walkie-talkie | take from the belt |
 | A | scoreboard while held | jump |
-| B | buy menu | second fire: scope, silencer, stab, short throw |
-| Trackpad press | VR menu; hold for Escape | look at your weapon (inspect) |
+| B | tap, buy menu; hold, VR menu | second fire: scope, silencer, stab, short throw |
+| Trackpad press | VR menu; hold for Escape | look at your weapon |
 
-**Quest, Pico, Reverb G2, Cosmos, Focus 3:** the same, with X and Y for the left A and B. Two things are
-elsewhere, because they have no trackpad:
-
-- **VR menu:** hold the left stick down. The left menu button does it too, where SteamVR does not keep it.
-- **Look at your weapon:** push the right stick up.
+**Quest, Pico, Reverb G2, Cosmos, Focus 3:** the same, with X and Y for the left A and B, and no
+trackpads. The VR menu is **hold Y**. The left menu button does it too, where SteamVR does not keep it.
 
 **Vive wands** have no stick and no A or B, so the trackpads do it all:
 
@@ -321,6 +370,8 @@ elsewhere, because they have no trackpad:
 **Windows Mixed Reality and Odyssey** have the sticks, and no A or B: press the trackpad up for A and down for
 B. The left menu button is the VR menu. The right one, or the right trackpad's middle, looks at your weapon.
 
+**Vive wands** have too few buttons for all of it, so there an empty left grip still crouches.
+
 On a CS2 screen, point with the right hand and pull the trigger. While you have no team,
 left A joins T and left B joins CT.
 
@@ -328,20 +379,18 @@ A grenade goes where you swing your hand as you let go of the trigger. Let go wi
 still, and it goes where you point.
 
 **VR menu, Belt page:** move the belt up or down, turn hand reloading, grenade pins, knife
-swings, the bomb's code or the belt off, choose how hard a knife swing has to be, work bolts and pumps after
+swings, the bomb's code or the belt off, turn auto reload on, choose how hard a knife swing has to be, work bolts and pumps after
 every shot, or stop a second pull of the slide from wasting a round. **Gun page:** how much a gun drifts in one hand. **Body page:** your body, whose arms hold the gun, and whether body and weapons are CS2's
 models or the mod's. **Play page:** stop showing your hands to others, or take the walkie-talkie off.
 
 ## Test
 
-First press 3 and wait a minute: do you end up standing in the menu's room, and can you press Play?
-Either answer helps.
-
-Then start a bot match in Practice and stop at the first check that fails.
+Start a match in Practice, first with bots off, and stop at the first check that fails.
 
 1. CS2's picture reaches the headset, and both eyes agree. Turning your head turns the view.
 2. Left stick walks where you look, right stick turns.
-3. The gun sits in your hand at the right size, and shots land on the crosshair, near and far.
+3. Your hands are where your real hands are, and turn as they do. The gun sits in the hand at the right size,
+   and shots land on the crosshair, near and far. Nothing bobs while you walk.
 4. Look down: do you see your chest, arms, legs and boots? Crouch, sit, turn and walk. Do the feet
    stay on the ground, and do the elbows look right? Is there one pair of arms on the gun, not two?
    Stand behind a low wall: it should cover your legs. Do your hands close on the gun, the magazine
@@ -358,11 +407,11 @@ Then start a bot match in Practice and stop at the first check that fails.
    belt does nothing. Press the right trackpad (Quest: right stick up) to inspect it.
 10. Pull a grenade's pin and throw it. Light a molotov and throw that. Without the pin or the
    flame, the trigger must do nothing.
-11. Equip a weapon skin and a knife you own in normal CS2. See whether both show in a bot match,
+11. Equip a weapon skin and a knife you own in normal CS2. See whether both show in your hand in a match,
     and then on your private server.
-12. As a terrorist in a bomb site, take the bomb. The trigger alone must not plant it, and a wrong
-    code must not either. Read the note on the bomb, type the code and stand still: it plants.
-13. Drop the bomb (hold the right stick click), step back and type the code on it.
+12. As a terrorist in a bomb site, take the bomb. The trigger alone must not plant it. Mash seven keys and
+    stand still: it plants.
+13. Drop the bomb (hold the right stick click), step back and mash the keys on it.
 14. Fire an AK-47 in one hand, then with your left hand on its front, then with your eye behind the
     sights. Each should be steadier than the one before. Is one hand too shaky, or not enough? Do
     the same with a Glock, which should be fine in one.
@@ -382,17 +431,16 @@ addresses, so look it over first.
 - 80 fps is a target. Nobody has measured it yet.
 - Spread is off in bot matches the starter program sets up (`weapon_accuracy_nospread 1`),
   so shots go where the gun points. The gun still climbs.
-- CS2 plays its own reload animation on the gun, with its own left hand, while you do yours.
-  Its magazine and slide cannot be moved by yours, so the glowing shapes stand for them.
+- The gun in your hand is drawn by the mod, from CS2's own model. If CS2 does not let its own be left out, you
+  get CS2's gun and arms at your hand instead, with their own movements. `console.log` says which.
 - Lowering CS2's own bullet count in a bot match goes by where that number lies in the December build,
   checked again each time before it is touched. If it cannot be found, the mod counts for itself, as
   on a server without the add-on. It is only ever lowered, and only for the gun in your own hand.
 - On a server where CS2's own count stays too high, your belt can hold one magazine less than CS2's
   screen says: you changed one that CS2 thought was full. The belt is right until the next round.
 - After the first shell, CS2 keeps feeding shells by itself until you pump and fire.
-- Skins are CS2's own business: the mod changes nothing about them and cannot show ones you do
-  not own. Whether CS2 loads yours when it is started this way is not known yet. On the private
-  server they may also depend on its login token.
+- Skins: the mod shows only what CS2 itself paints your weapon with. Whether CS2 loads your inventory when it
+  is started this way is not known yet. On the private server it may also depend on its login token.
 - When you hold the trigger, CS2 still plays its own animation of pulling the pin or lighting
   the rag, after yours.
 - How the hands close on CS2's own guns is set by the size of real grips. On some guns the fingers may
@@ -402,7 +450,7 @@ addresses, so look it over first.
 - With only a headset and two controllers, elbows, knees and feet are a good guess, not a measurement.
   If you kneel on one knee, the body crouches on both.
 - Your body casts no shadow on the map, and CS2's light on it is worked out from the picture.
-- The belt cannot show your skins: CS2 paints those as it draws the weapon in your hand.
+- The belt cannot show your skins: CS2 paints those only on the weapon in your hand.
 - Walls, the ground and the gun should cover your body and belt where they are in front. The mod first
   checks that it reads CS2's depth right; until it does, body and belt are drawn over everything.
 - In the menu's room you do not see a body of your own. CS2 may show its pause menu's extra

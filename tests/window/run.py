@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
 """The window of cs2vr.exe, with this script for a browser: what it answers and what it refuses.
 
-    run.py --exe <cs2vr.exe built with CS2VR_UPDATE_TEST> [--wine /usr/lib/wine/wine64] [--edge]
+    run.py --exe <cs2vr.exe built with CS2VR_UPDATE_TEST> [--wine /usr/lib/wine/wine64] [--edge] [--picture <folder>]
 
---edge opens the page in this PC's real browser as well, and waits for it to arrive. The window of
-cs2vr-linux.sh is tried by tests/linux/run.py."""
+--edge opens the page in this PC's real browser as well, and waits for it to arrive. --picture keeps what Edge
+draws of it. The window of cs2vr-linux.sh is tried by tests/linux/run.py."""
 import argparse, http.client, json, os, re, shutil, subprocess, sys, tempfile, threading, time
 from pathlib import Path
 
 repo = Path(__file__).resolve().parents[2]
-ap = argparse.ArgumentParser(); ap.add_argument("--exe", required=True); ap.add_argument("--wine"); ap.add_argument("--edge", action="store_true")
+ap = argparse.ArgumentParser(); ap.add_argument("--exe", required=True); ap.add_argument("--wine"); ap.add_argument("--edge", action="store_true"); ap.add_argument("--picture")
 args = ap.parse_args()
 checks = fails = 0
 def check(ok, what, more=""):
@@ -92,6 +92,19 @@ if args.edge:
     print(out)
     check("the page is there" in out, "the page arrives", out)
 
-shutil.rmtree(folder, ignore_errors=True)
+if args.picture:
+    print("- a picture")
+    Path(args.picture).mkdir(parents=True, exist_ok=True)
+    edge = next(Path(os.environ[v]) / "Microsoft/Edge/Application/msedge.exe" for v in ("ProgramFiles(x86)", "ProgramFiles") if (Path(os.environ[v]) / "Microsoft/Edge/Application/msedge.exe").exists())
+    for name, size in (("starter-window.png", "1120,900"), ("starter-window-long.png", "1120,2200"), ("starter-window-narrow.png", "560,1600")):
+        p, address, said = begin()
+        out = Path(args.picture).resolve() / name
+        subprocess.run([str(edge), "--headless=new", "--disable-gpu", "--hide-scrollbars", f"--user-data-dir={folder / 'edge'}", f"--screenshot={out}", f"--window-size={size}", "--timeout=8000", address], timeout=90)
+        check(out.exists() and out.stat().st_size > 20000, name); p.kill(); p.wait()
+
+for _ in range(10):
+    shutil.rmtree(folder, ignore_errors=True)
+    if not folder.exists(): break
+    time.sleep(1)
 print(f"\n{checks} checks, {fails} failures")
 sys.exit(1 if fails else 0)

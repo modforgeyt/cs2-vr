@@ -565,7 +565,7 @@ inline std::vector<Problem> Preflight(const Machine & m, const std::string & run
     if (m.onLinux) {
         // Proton asks SteamVR what it needs before CS2 starts, and only then.
         if (!m.steamVrRunning) p.push_back({ true, "SteamVR is not running. Start it, wait for the headset and the controllers, then start this again." });
-        if (runtimeManifest.empty()) p.push_back({ true, "This Proton has no OpenXR in it. Pick Proton 10 for CS2 in Steam. See LINUX.md." });
+        if (runtimeManifest.empty()) p.push_back({ true, "This Proton has no OpenXR in it. Pick Proton 11.0 for CS2 in Steam. See LINUX.md." });
         return p;
     }
     const bool steamVrRuntime = IsSteamVrRuntime(runtimeManifest);

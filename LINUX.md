@@ -18,7 +18,7 @@ On CachyOS, Hello has "Install Gaming packages", or: `sudo pacman -S cachyos-gam
 
 ## Once
 
-1. Unzip all of `cs2vr-1.1.0.zip` into a folder in your home folder, like `~/cs2vr`.
+1. Unzip all of `cs2vr-1.2.0.zip` into a folder in your home folder, like `~/cs2vr`.
 2. In Steam, right-click Counter-Strike 2, Properties, **Compatibility**. Tick the box that forces a compatibility
    tool and pick **Proton 11.0**. On CachyOS `proton-cachyos` is as good: its OpenXR part already has a fix that
    the mod works around in Proton 11.0. Steam now downloads the Windows half of CS2, about 1.7 GB, and not the whole game again.
@@ -35,9 +35,11 @@ On CachyOS, Hello has "Install Gaming packages", or: `sudo pacman -S cachyos-gam
 
        bash ~/cs2vr/cs2vr-linux.sh
 
-   Pick bots, a server or CS2's menu, as on Windows. Steam starts CS2 with the mod. The first time it may prepare
+   The mod's window opens in your browser: pick a mode, a map, bots on or off, and press Start. It has the graphics
+   settings too. It needs Python 3, which nearly every Linux has. Without that, or without a browser, the same is
+   asked in the terminal; `bash cs2vr-linux.sh text` does that always. Steam starts CS2 with the mod. The first time it may prepare
    shaders for some minutes.
-3. Put the headset on once the window says it has a picture. Leave the terminal open: it is the remote control.
+3. Put the headset on once the window says it has a picture. Leave the window and the terminal open.
 
 `bash cs2vr-linux.sh help` lists the rest, like `play de_dust2 --mode competitive`, `join 192.168.1.20` and `check`.
 

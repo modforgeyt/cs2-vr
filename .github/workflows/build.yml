@@ -8,7 +8,7 @@ name: Build
 
 on:
   pull_request:
-    paths: ['src/**', 'tests/**', 'docs/patches/**', 'scripts/**', 'tools/**', 'README.md', 'LINUX.md', 'cs2vr-linux.sh', '.github/workflows/build.yml']
+    paths: ['src/**', 'tests/**', 'docs/patches/**', 'scripts/**', 'tools/**', 'window/**', 'README.md', 'LINUX.md', 'cs2vr-linux.sh', '.github/workflows/build.yml']
   workflow_dispatch:
 
 permissions:
@@ -137,6 +137,20 @@ jobs:
           ctest --test-dir build/tests -C Release --output-on-failure
           if ($LASTEXITCODE) { throw 'tests' }
 
+      # The starter's window, with this script and then with the real Edge for a browser. The
+      # picture is what a player sees; it goes with the build for somebody to look at.
+      - name: Try the starter's window
+        working-directory: mod
+        timeout-minutes: 10
+        env:
+          PYTHONIOENCODING: utf-8
+        run: |
+          cmake -S tools/launcher -B build/launcher-window -A x64 "-DCS2VR_VERSION=$(Get-Content VERSION)" -DCS2VR_UPDATE_TEST=ON
+          cmake --build build/launcher-window --config Release
+          if ($LASTEXITCODE) { throw 'test launcher' }
+          python tests/window/run.py --exe build/launcher-window/Release/cs2vr.exe --edge --picture ../out-window
+          if ($LASTEXITCODE) { throw 'window' }
+
       # The finished updater, in a build of its own, against a pretend GitHub on this machine:
       # every way it can fail or be stopped. Then once against the real one, with a repository
       # that is not the mod's, which it has to download, check and turn down.
@@ -230,6 +244,12 @@ jobs:
         with:
           name: symbols
           path: advancedfx/build/x64-release/AfxHookSource2/Release/AfxHookSource2.pdb
+          retention-days: 30
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: window-pictures
+          path: out-window/
           retention-days: 30
 
   # The very file that goes onto the release page, fetched as anybody would, and put in by the

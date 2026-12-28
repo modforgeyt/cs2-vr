@@ -105,6 +105,13 @@ Copy-Item $launcherExe (Join-Path $stage 'cs2vr.exe') -Force
 $sh = [System.IO.File]::ReadAllText((Need (Join-Path $repo 'cs2vr-linux.sh') 'cs2vr-linux.sh')).Replace("`r`n", "`n")
 [System.IO.File]::WriteAllText((Join-Path $stage 'cs2vr-linux.sh'), $sh, (New-Object System.Text.UTF8Encoding($false)))
 
+# The starter's window: one page for both systems, and what shows it on Linux.
+New-Item -ItemType Directory -Force (Join-Path $stage 'window') | Out-Null
+foreach ($f in 'starter.html', 'starter.py') {
+    $text = [System.IO.File]::ReadAllText((Need (Join-Path $repo "window\$f") "window\$f")).Replace("`r`n", "`n")
+    [System.IO.File]::WriteAllText((Join-Path $stage "window\$f"), $text, (New-Object System.Text.UTF8Encoding($false)))
+}
+
 # Only the configs a session uses. The exp*.cfg files are records of answered questions
 # and bind keys that start measurements; they are not for somebody wearing a headset.
 $cfgs = Get-ChildItem (Join-Path $repo 'scripts\cs2') -Filter 'vr*.cfg'
@@ -141,7 +148,7 @@ Set-Content -Path (Join-Path $stage 'VERSION.txt') -Encoding utf8 -Value @(
     "cs2vr $Version",
     "made for CS2 build (ClientVersion) $Cs2Build",
     "a changed copy of https://github.com/vr-meta/cs2-vr-spectator",
-    "not yet run in CS2 or a headset by the people who made it"
+    "this version has not yet been run in CS2 or a headset"
 )
 
 # --- checks that fail the release rather than the user ----------------------------------

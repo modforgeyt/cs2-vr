@@ -1,9 +1,11 @@
 #include "MirvVrGear.h"
+#include "MirvVrHandMesh.h"
 
 #include <math.h>
 #include <string.h>
 #include <algorithm>
 #include <functional>
+#include <map>
 #include <unordered_map>
 
 namespace MirvVrGear {
@@ -405,13 +407,16 @@ typedef Pen::Point Point;
 
 struct Hash3 { size_t operator()(const std::vector<int> & v) const { size_t h = 1469598103934665603ull; for (size_t i = 0; i < v.size(); i++) h = (h ^ (size_t)(uint32_t)v[i]) * 1099511628211ull; return h; } };
 
+// Points closer than this are the same one.
+std::vector<int> Place3(const V3 & p) { return std::vector<int>{ (int)floorf(p.x * 50000 + 0.5f), (int)floorf(p.y * 50000 + 0.5f), (int)floorf(p.z * 50000 + 0.5f) }; }
+
 void Finish(const std::vector<Triangle> & in, Mesh & out) {
     out.vertices.clear();
     out.indices.clear();
     const size_t n = in.size();
     std::vector<V3> face(n), slope(n);
     std::unordered_map<std::vector<int>, std::vector<uint32_t>, Hash3> at;      // the triangles at each point
-    const auto key = [](const V3 & p) { return std::vector<int>{ (int)floorf(p.x * 50000 + 0.5f), (int)floorf(p.y * 50000 + 0.5f), (int)floorf(p.z * 50000 + 0.5f) }; };
+    const auto & key = Place3;
     V3 lo(1e9f, 1e9f, 1e9f), hi(-1e9f, -1e9f, -1e9f);
     for (size_t i = 0; i < n; i++) {
         const Triangle & t = in[i];

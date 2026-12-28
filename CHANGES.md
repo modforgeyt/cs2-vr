@@ -94,3 +94,16 @@ change made here.
   Layouts for Quest without a trackpad, Vive wands, Windows Mixed Reality, Odyssey, Reverb G2, Cosmos, Focus 3 and
   Pico. The grip of controllers other than the Index has to be pressed further, so a resting finger is no crouch.
   A folder carried to another PC starts again from that PC's video settings. Fixed: room for one more layer in a frame.
+- 1.2.0, after the first run in real CS2 on a Quest 3:
+  - The hands are where the real hands are: they went by the controller's pointing ray and not by its handle.
+    New hands on a real hand's shape, with nails and creases for a T and full gloves for a CT.
+  - The gun, the knife and grenades in the hand are drawn by the mod, held where the hand is, with the skin that
+    CS2 paints the player's own with. So nothing bobs any more. Dual Berettas: one for each hand.
+  - Easier: taking a magazine from the pouch, cocking, pumping, throwing. New: auto reload.
+  - The keypad takes any keys. A bomb on the ground plants the same way.
+  - A display in the match with the minimap, who is alive, guns and health; and the player's view on the monitor.
+  - New buttons, so that none does two things: crouch is the right stick pushed down, the VR menu is hold Y,
+    the left stick click is only slow walk. A page in the VR menu lists them.
+  - Body calibration. Bots on or off for every mode. A window for the starter on Windows and Linux, with the
+    graphics settings.
+  - The mod starts beside a private server on the same PC.

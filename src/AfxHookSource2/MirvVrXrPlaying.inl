@@ -252,6 +252,16 @@ bool KnifeInHand() {
     return gun && AfxVrBody::kSlotKnife == gun->slot;
 }
 
+// Whether the game looks where it was asked to. Asked for is not arrived: that takes it some
+// frames, and what its own gun kicks is put aside.
+bool AimArrived(float yaw, float pitch) {
+    float base[3];
+    AfxVr_GetBaseAngles(base);
+    return fabsf(AfxVrMath::NormalizeDegrees((float)g_SteadyYaw.aim - yaw)) < 1.0f && fabsf((float)g_SteadyPitch.aim - pitch) < 1.0f
+        && fabsf(AfxVrMath::NormalizeDegrees(base[1] - yaw)) < 1.0f + 1.2f * fabsf(g_SteadyYaw.kick)
+        && fabsf(base[0] - pitch) < 1.0f + 1.2f * fabsf(g_SteadyPitch.kick);
+}
+
 // The knife swung by hand. Presses nothing itself: says for a moment that the trigger, or B,
 // is down.
 void SwingTheKnife(bool & fire, bool & alt) {
@@ -311,9 +321,7 @@ void SwingTheKnife(bool & fire, bool & alt) {
 
     if (g_Strike.pending) {
         g_Strike.frames++;
-        const bool there = fabsf(AfxVrMath::NormalizeDegrees((float)g_SteadyYaw.aim - g_Strike.yaw)) < 1.0f
-                        && fabsf((float)g_SteadyPitch.aim - g_Strike.pitch) < 1.0f;
-        const bool aimed = (there && g_Strike.frames >= g_SteadyYaw.lag + 1) || g_Strike.frames >= 10;
+        const bool aimed = (AimArrived(g_Strike.yaw, g_Strike.pitch) && g_Strike.frames >= 3) || g_Strike.frames >= 10;
         if (aimed && g_KnifePace.Wait(now) <= 0.0) {
             g_Strike.pending = false;
             g_Strike.downUntil = now + 0.06;
@@ -344,9 +352,8 @@ void FireTheLeftGun(bool & fire) {
     if (g_Left.pending) {
         g_Left.frames++;
         HandAimWorld(g_Left.yaw, g_Left.pitch, 0);
-        const bool there = fabsf(AfxVrMath::NormalizeDegrees((float)g_SteadyYaw.aim - g_Left.yaw)) < 0.6f && fabsf((float)g_SteadyPitch.aim - g_Left.pitch) < 0.6f;
         // The button has to have been up, or CS2 takes this for the same shot.
-        if (!g_FireHeld && ((there && g_Left.frames >= g_SteadyYaw.lag + 1) || g_Left.frames >= 8)) {
+        if (!g_FireHeld && ((AimArrived(g_Left.yaw, g_Left.pitch) && g_Left.frames >= 3) || g_Left.frames >= g_SteadyYaw.lag + 6)) {
             g_Left.pending = false;
             g_Left.downUntil = now + 0.045;
             g_Left.until = now + 0.075;

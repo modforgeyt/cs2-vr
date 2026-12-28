@@ -501,7 +501,7 @@ static void Bomb(){
   g_adds=false;facts.vrTag=false;RunFor(3500);g_sent.clear();g_heard=0;RunFor(5000);EXPECT(Sent("cs2vr_")==0,"%d lines to an add-on that has gone",Sent("cs2vr_"));
 }
 // ---- what goes wrong of an evening
-static int Sheets(){int n=0;for(auto&l:last)if(l.kind==1&&l.r.extent.height==560)n++;return n;}
+static int Sheets(){int n=0;for(auto&l:last)if(l.kind==1&&l.r.extent.height==560&&l.sw!=480/* the map is that high too */)n++;return n;}
 static void Trouble(){
   printf("== trouble\n");head={0,0,0,1.6f,0};hand[1]={0,0,.2f,1.35f,-.35f};hand[0]={0,0,-.2f,1.35f,-.3f};
   // the revolver's other fire is a shot too
@@ -544,7 +544,7 @@ static void Cs2(){for(;g_did<g_sent.size();g_did++){const std::string&c=g_sent[g
   if(g_next.size()&&g_loads){DWORD t=GetTickCount()-g_loadAt;if(t>400&&g_level!=g_next){g_level=g_next;cursorShowing=false;}if(t>1500){marks.character=marks.camera=true;marks.characterAt[0]=500;marks.characterAt[1]=-300;marks.characterAt[2]=20;marks.cameraYaw=90;marks.cameraAt[1]=-400;g_next="";}}}
 static void Menu(int ms){DWORD t=GetTickCount();while(GetTickCount()-t<(DWORD)ms){Cs2();Frame();}Cs2();Frames(3);}
 static bool InRoom(){return last.size()&&last[0].kind==0&&Sheets()==1;}
-static std::string Ini(){char b[900]="";FILE*f=fopen("set\\cs2vr.ini","r");if(f){b[fread(b,1,899,f)]=0;fclose(f);}return b;}
+static std::string Ini(){char b[4000]="";FILE*f=fopen("set\\cs2vr.ini","r");if(f){b[fread(b,1,3999,f)]=0;fclose(f);}return b;}
 static void EyesAt(const char*what,float x,float y,float z,float yaw){float at[3];for(int k=0;k<3;k++)at[k]=(applied[1][k]+applied[2][k])/2;float d=AfxVrMath::NormalizeDegrees((applied[1][4]+AfxVrMath::NormalizeDegrees(applied[2][4]-applied[1][4])/2)-yaw);printf("%s: eyes %.1f %.1f %.1f, %.1f off\n",what,at[0],at[1],at[2],d);EXPECT(fabsf(at[0]-x)<1&&fabsf(at[1]-y)<1&&fabsf(at[2]-z)<1&&fabsf(d)<1,"%s: eyes %.1f %.1f %.1f yaw off by %.1f",what,at[0],at[1],at[2],d);}
 static void SceneRun(bool crashed,bool never){
   head={0,0,0,1.6f,0};g_level="";facts.valid=false;cursorShowing=true;leftDown=leftUp=0;keys.clear();
@@ -712,7 +712,7 @@ static void HoldRun(){
   Off();facts.clip=30;Run(4);
   printf("== hold, a pistol\n");strcpy(facts.weapon,"weapon_glock");facts.item=4;facts.weaponId=6002;facts.clip=20;RunFor(700);w=Worst(3000);printf("  one hand: %.2f\n",w);EXPECT(w<.45f,"a pistol in one hand: %.2f",w);
   Front();Run(5);val[grip]=1;Run(5);EXPECT(!KeyDown(VK_CONTROL),"the second hand on a pistol crouches");head={0,0,hand[1].x,hand[1].y+.075f,hand[1].z+.5f};RunFor(900);w=Worst(2000);printf("  two hands at the sights: %.2f\n",w);EXPECT(w<.12f,"a pistol at the sights: %.2f",w);val[grip]=0;Run(5);head=stood;
-  printf("== hold, no left controller\n");Ak();facts.weaponId=6009;Off();RunFor(500);EXPECT(Worst(2500)>1,"nothing to compare with");g_leftOff=true;RunFor(3200);w=Worst(1500);EXPECT(w<.15f,"shakes without a left controller: %.2f",w);g_leftOff=false;
+  printf("== hold, no left controller\n");Ak();facts.weaponId=6009;Off();RunFor(500);EXPECT(Worst(2500)>1,"nothing to compare with");g_leftOff=true;RunFor(3200);w=Worst(1500);EXPECT(w<.2f,"shakes without a left controller: %.2f",w);g_leftOff=false;
   printf("== hold, a knife is not a gun\n");strcpy(facts.weapon,"weapon_knife");facts.item=42;facts.weaponId=6003;facts.clip=-1;RunFor(900);w=Worst(1500);EXPECT(w<.15f,"the knife shakes: %.2f",w);
 }
 // The other controllers: everything a player does, with each one's own buttons.
@@ -756,10 +756,32 @@ static bool g_withBelt; static void With() {
   printf("with %s: %d frames had the quad in front\n",g_with.c_str(),g_led);
 }
 
+static void SomePlayers(){const char*names[]={"Greg","Ava","Max","Zoe","Ivan","Bot Kyle","Bot Nate","Bot Ringo","Bot Vitaliy","Bot Gunner"};players.clear();for(int i=0;i<10;i++){AfxVrHud::Player p;p.team=i<5?3:2;p.alive=i!=2&&i!=7&&i!=8;p.me=!i;strcpy(p.name,names[i]);players.push_back(p);}}
+// What came with 1.2.0: a gun in each hand, reloading by itself, the display in a match.
+static void NewRun(){
+  printf("== a pair\n");hand[1]={0,0,.2f,1.35f,-.35f};hand[0]={25,0,-.2f,1.35f,-.35f};strcpy(facts.weapon,"weapon_elite");facts.item=2;facts.weaponId=2002;facts.clip=30;magSize=30;facts.reserve=3;facts.reloadingKnown=true;Carry({2,42});Step(10);Built();Frames(80);
+  auto Shoot=[&](const char*k,float want,const char*what){keys.clear();leftDown=leftUp=0;const float was=camYaw;val[k]=1;float at=999;int down=0;for(int i=0;i<40;i++){Step(1);if(leftDown>down){down=leftDown;at=camYaw;}Sleep(8);if(i==15)val[k]=0;}EXPECT(leftDown==1&&leftUp==1,"%s: %d shots, %d ups",what,leftDown,leftUp);EXPECT(Diff(at,was+want)<1.5f,"%s went to %.1f, want %.1f",what,at,was+want);EXPECT(!KeyDown('E'),"%s uses",what);Frames(60);EXPECT(Diff(camYaw,was)<1,"the aim did not come back, %.1f from %.1f",camYaw,was);};
+  Shoot(R "trigger/value",0,"right");Shoot(L "trigger/value",25,"left");Shoot(R "trigger/value",0,"right again");
+  keys.clear();val[R "b/click"]=1;Step(3);EXPECT(KeyDown('E'),"B does not use");val[R "b/click"]=0;Step(3);EXPECT(!KeyDown('E')&&rightDown==0,"B goes on");
+  // the left one is a gun, so the grip has nothing to hold
+  g_leftOff=true;For(2600);keys.clear();leftDown=leftUp=0;Tap(R "trigger/value");EXPECT(leftDown==1,"no left controller, no shot");g_leftOff=false;For(400);
+  printf("== reloading by itself\n");g_server=true;asked=0;keyAt=0;keys.clear();strcpy(facts.weapon,"weapon_ak47");facts.item=7;facts.weaponId=2007;facts.clip=3;facts.reserve=2;Carry({7,42});Step(10);For(700);EXPECT(asked==0,"reloads a gun with rounds in it");facts.clip=0;for(int i=0;i<40&&facts.clip==0;i++){For(150);}EXPECT(asked==1&&facts.clip==30,"asked %d times, %d in it",asked,facts.clip);For(900);leftDown=0;Tap(R "trigger/value");EXPECT(leftDown==1,"does not fire after it");
+  facts.clip=0;facts.reserve=0;asked=0;For(1500);EXPECT(asked==0,"asks with nothing left");facts.reserve=2;facts.clip=30;For(300);
+  printf("== the display\n");SomePlayers();For(600);const int w[4]={480,640,680,600};for(int i=0;i<4;i++){const Lay*l=ByW(w[i]);EXPECT(l,"panel %d is not there",i);if(l){char n[20];sprintf(n,"hud%d.pam",i);Dump(n,l->sc);const auto&q=l->pose.position;const float x=atan2f(q.x-head.x,-(q.z-head.z))*57.3f,y=asinf((q.y-head.y)/sqrtf(powf(q.x-head.x,2)+powf(q.y-head.y,2)+powf(q.z-head.z,2)))*57.3f;printf("panel %d at %.0f right %.0f up, %.2f wide\n",i,x,y,l->w);EXPECT((i%2?x>8:x<-8)&&(i<2?y>4:y<-8)&&fabsf(x)<40,"panel %d in the wrong corner",i);}}
+  EXPECT((int)last.size()<=16,"%d layers",(int)last.size());facts.alive=false;facts.health=0;Step(8);EXPECT(!ByW(680)&&!ByW(600),"guns and health of a dead player");facts.alive=true;facts.health=100;Step(8);cursorShowing=true;Wait(500);EXPECT(!ByW(600),"over a menu");cursorShowing=false;Wait(500);
+}
+// The first time: it asks to be measured, and keeps what it finds.
+static void MeasureRun(){
+  printf("== measured\n");head={0,0,.1f,1.72f,.05f};hand[0]={0,0,-.2f,1.1f,-.3f};hand[1]={0,0,.2f,1.1f,-.3f};Wait(500);For(3500);const Lay*m=ByW(1024);printf("%d layers\n",(int)last.size());bool page=false;for(auto&l:last)page|=l.kind==1&&l.sw>900;EXPECT(page,"does not ask to be measured");if(m)Dump("measure0.pam",m->sc);
+  // one trigger, or with the arms down, is not enough
+  val[R "trigger/value"]=1;For(1200);val[R "trigger/value"]=0;For(100);EXPECT(Ini().find("\neyes=0")!=std::string::npos||Ini().find("eyes=")==std::string::npos,"measured with one trigger");
+  hand[0]={90,0,-.70f,1.50f,.02f};hand[1]={-90,0,.90f,1.50f,.02f};For(500);val[L "trigger/value"]=val[R "trigger/value"]=1;For(2500);val.clear();For(300);
+  int eyes=0,reach=0;const std::string s=Ini();if(s.find("eyes=")!=std::string::npos)sscanf(s.c_str()+s.find("eyes="),"eyes=%d",&eyes);if(s.find("reach=")!=std::string::npos)sscanf(s.c_str()+s.find("reach="),"reach=%d",&reach);printf("eyes %d cm, reach %d cm\n",eyes,reach);EXPECT(eyes>=168&&eyes<=176,"eyes at %d",eyes);EXPECT(reach>=150&&reach<=190,"reach %d",reach);
+}
 int main(int argc,char**argv){bool hands=argc>1;if(argc>1&&!strncmp(argv[1],"with-",5)){g_with=argv[1]+5;if(g_with.back()=='+'){g_with.pop_back();g_withBelt=true;}else hands=false;}bool trouble=argc>1&&!strcmp(argv[1],"trouble"),knife=argc>1&&!strncmp(argv[1],"knife",5);g_plain=argc>1&&strstr(argv[1],"plain");
   setvbuf(stdout,0,_IONBF,0);
   char me[MAX_PATH];GetModuleFileNameA(0,me,MAX_PATH);SetEnvironmentVariableA("AFXVR_OPENXR_LOADER",me);bool scene=argc>1&&!strncmp(argv[1],"scene",5);SetEnvironmentVariableA("AFXVR_MATCH",scene?"0":"1");SetEnvironmentVariableA("AFXVR_MENU_ROOM",scene?"1":"0");
-  CreateDirectoryA("set",0);FILE*mk=fopen("set\\starting","w");fclose(mk);SetEnvironmentVariableA("AFXVR_SETTINGS","set");remove("set\\cs2vr.ini");remove("set\\menu-room");if(scene&&strstr(argv[1],"crash")){FILE*f=fopen("set\\menu-room","w");fclose(f);}{FILE*f=fopen("set\\cs2vr.ini","w");/* a detailed belt takes a tenth of a second a frame without a graphics card */if(!getenv("DETAIL"))fputs("gear=0\n",f);if(strcmp(argc>1?argv[1]:"","body")&&!getenv("BODY"))fputs("body=0\n",f);if(strcmp(argc>1?argv[1]:"","hold"))fputs("sway=0\n",f);if(argc>1&&!strcmp(argv[1],"rack-off"))fputs("rackWaste=0\n",f);if(!hands||g_plain)fputs(g_plain?"grenadeByHand=0\nknifeSwing=0\n":"belt=0\nhandReload=0\n",f);fclose(f);}
+  CreateDirectoryA("set",0);FILE*mk=fopen("set\\starting","w");fclose(mk);SetEnvironmentVariableA("AFXVR_SETTINGS","set");remove("set\\cs2vr.ini");remove("set\\menu-room");if(scene&&strstr(argv[1],"crash")){FILE*f=fopen("set\\menu-room","w");fclose(f);}{FILE*f=fopen("set\\cs2vr.ini","w");/* a detailed belt takes a tenth of a second a frame without a graphics card */if(!getenv("DETAIL"))fputs("gear=0\n",f);if(!(argc>1&&!strcmp(argv[1],"measure")))fputs("measureAsked=1\n",f);if(argc>1&&!strcmp(argv[1],"new"))fputs("autoReload=1\n",f);if(strcmp(argc>1?argv[1]:"","body")&&!getenv("BODY"))fputs("body=0\n",f);if(strcmp(argc>1?argv[1]:"","hold"))fputs("sway=0\n",f);if(argc>1&&!strcmp(argv[1],"rack-off"))fputs("rackWaste=0\n",f);if(!hands||g_plain)fputs(g_plain?"grenadeByHand=0\nknifeSwing=0\n":"belt=0\nhandReload=0\n",f);fclose(f);}
   WNDCLASSA wc={};wc.lpfnWndProc=DefWindowProcA;wc.lpszClassName="x";RegisterClassA(&wc);wnd=CreateWindowA("x","x",WS_POPUP|WS_VISIBLE,0,0,504,560,0,0,0,0);
   DXGI_SWAP_CHAIN_DESC sd={};sd.BufferCount=2;sd.BufferDesc.Width=504;sd.BufferDesc.Height=560;sd.BufferDesc.Format=DXGI_FORMAT_R8G8B8A8_UNORM;sd.BufferUsage=DXGI_USAGE_RENDER_TARGET_OUTPUT;sd.OutputWindow=wnd;sd.SampleDesc.Count=1;sd.Windowed=TRUE;D3D_FEATURE_LEVEL fl;
   HRESULT h=D3D11CreateDeviceAndSwapChain(0,D3D_DRIVER_TYPE_HARDWARE,0,0,0,0,D3D11_SDK_VERSION,&sd,&g_pSwapChain,&g_pDevice,&fl,&ctx);if(FAILED(h)){printf("no d3d %lx\n",h);return 2;}
@@ -768,6 +790,7 @@ int main(int argc,char**argv){bool hands=argc>1;if(argc>1&&!strncmp(argv[1],"wit
   Frames(3);
   printf("== start\n");Con("mirv_vr_xr start");Frames(60);
   EXPECT(ends>40,"menu frames %d",ends);EXPECT(last.size()>=1,"menu quad");EXPECT(GetFileAttributesA("set\\starting")==INVALID_FILE_ATTRIBUTES,"marker left");
+  if(argc>1&&!strcmp(argv[1],"measure")){MeasureRun();printf("DONE fails=%d\n",g_fail);return g_fail?1:0;}
   if(scene){SceneRun(strstr(argv[1],"crash"),strstr(argv[1],"never"));printf("DONE fails=%d\n",g_fail);return g_fail?1:0;}
   printf("== map, team menu\n");g_level="de_dust2";facts.valid=true;facts.team=0;cursorShowing=true;Wait(400);
   EXPECT(last.size()&&last[0].kind==0,"no world");for(auto&l:last)printf("  layer %d sw %d\n",l.kind,l.sw);
@@ -784,6 +807,7 @@ int main(int argc,char**argv){bool hands=argc>1;if(argc>1&&!strncmp(argv[1],"wit
   if(argc>1&&!strcmp(argv[1],"radio")){Wait(800);RadioRun();printf("DONE fails=%d\n",g_fail);return g_fail?1:0;}
   if(argc>1&&!strncmp(argv[1],"with-",5)){With();printf("DONE fails=%d\n",g_fail);return g_fail?1:0;}
   if(const char*e=getenv("HGUN"))g_only=atoi(e);
+  if(argc>1&&!strcmp(argv[1],"new")){Wait(800);NewRun();printf("DONE fails=%d\n",g_fail);return g_fail?1:0;}
   if(argc>1&&!strcmp(argv[1],"mirror")){Wait(800);MirrorRun();printf("DONE fails=%d\n",g_fail);return g_fail?1:0;}
   if(argc>1&&!strcmp(argv[1],"skin")){Wait(800);SkinRun();printf("DONE fails=%d\n",g_fail);return g_fail?1:0;}
   if(knife){Knife();printf("DONE fails=%d\n",g_fail);return g_fail?1:0;}

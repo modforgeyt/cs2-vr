@@ -70,9 +70,9 @@ struct Canvas {
         DeleteObject(font);
     }
 
-    int Wide(const std::string & text, int size) {
-        HFONT font = CreateFontW(-size, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
-            OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, DEFAULT_PITCH | FF_SWISS, L"Segoe UI");
+    int Wide(const std::string & text, int size, bool bold = false, const wchar_t * face = L"Segoe UI") {
+        HFONT font = CreateFontW(-size, 0, 0, 0, bold ? FW_BOLD : FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
+            OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, DEFAULT_PITCH | FF_SWISS, face);
         if (!font) return 0;
         HGDIOBJ old = SelectObject(dc, font);
         wchar_t wide[256] = L"";

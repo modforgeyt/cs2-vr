@@ -165,7 +165,7 @@ const MirvVrIcons::Icon & UiIcon(const char * name) { return Icons().Of(std::str
 void Shade(Glass & g, float t, float b, bool left) {
     for (int y = std::max(0, (int)t); y < std::min(g.h, (int)b); y++) for (int x = 0; x < g.w; x++) {
         const float in = (left ? x + 0.5f : g.w - x - 0.5f) / g.w;
-        const float side = std::min(in / 0.03f, 1.0f) * (in < 0.55f ? 1.0f : std::max(0.0f, 1.0f - (in - 0.55f) / 0.45f));
+        const float side = std::min(in / 0.03f, 1.0f) * (in < 0.70f ? 1.0f : std::max(0.0f, 1.0f - (in - 0.70f) / 0.30f));
         const float end = std::min(std::min(y + 0.5f - t, b - y - 0.5f) / 14.0f, 1.0f);
         const float soft = side * side * (3 - 2 * side);
         g.Dot(x, y, { 0.0f, 0.0f, 0.0f }, 0.74f * soft * std::max(end, 0.0f));
@@ -176,68 +176,71 @@ const Colour kNameCt = { 0.710f, 0.831f, 0.933f }, kNameT = { 0.918f, 0.820f, 0.
 
 void DrawTeams(const AfxVrHud::State & s, Glass & g) {
     const int teams[2] = { 2, 3 };
-    const int most = std::max(AfxVrHud::Count(s, 2), AfxVrHud::Count(s, 3)), rows = std::min(std::max(most, 5), 10), step = 52;
+    const int most = std::max(AfxVrHud::Count(s, 2), AfxVrHud::Count(s, 3)), rows = std::min(std::max(most, 5), 10), step = 46;
     std::vector<const AfxVrHud::Player *> shown[2];
     bool logo[2];
     for (int t = 0; t < 2; t++) {
         for (const AfxVrHud::Player & p : s.players) if (p.team == teams[t]) shown[t].push_back(&p);
-        const float x = 22.0f + 306 * t, y1 = 120.0f + step * rows;
+        const float x = 22.0f + 306 * t, y1 = 92.0f + step * rows;
         const Colour & c = t ? kNameCt : kNameT;
         g.Box(x, 6, x + 292, y1, 6, { 0.0f, 0.0f, 0.0f }, 0.62f);
-        g.Box(x, 6, x + 292, 100, 6, Mixed({ 0, 0, 0 }, c, 0.55f), 0.55f);
-        g.Box(x, 96, x + 292, 100, 0.0f, c, 0.95f);
-        logo[t] = DrawIcon(g, HudIcon(t ? "radar/radarctlogo" : "radar/radartlogo"), x + 14, 18, x + 86, 86, c, 1.0f, true) > 0;
+        g.Box(x, 6, x + 292, 76, 6, Mixed({ 0, 0, 0 }, c, 0.55f), 0.55f);
+        g.Box(x, 73, x + 292, 76, 0.0f, c, 0.95f);
+        logo[t] = DrawIcon(g, HudIcon(t ? "radar/radarctlogo" : "radar/radartlogo"), x + 14, 17, x + 62, 63, c, 1.0f, true) > 0;
         for (int i = 0; i < (int)shown[t].size() && i < rows; i++) {
-            const float y = 130.0f + step * i;
-            if (shown[t][i]->me) g.Box(x + 4, y - 24, x + 288, y + 24, 4, c, 0.20f);
-            if (shown[t][i]->alive) g.Box(x + 12, y - 17, x + 20, y + 17, 2, c, 1.0f);
-            else if (!(DrawIcon(g, UiIcon("elimination"), x + 8, y - 17, x + 42, y + 17, kGone, 0.9f, true) > 0)) g.Disc(x + 24, y, 11, kGone, 0.8f, 3.0f);
+            const float y = 106.0f + step * i;
+            if (shown[t][i]->me) g.Box(x + 4, y - 21, x + 288, y + 21, 4, c, 0.20f);
+            if (shown[t][i]->alive) g.Box(x + 12, y - 15, x + 19, y + 15, 2, c, 1.0f);
+            else if (!(DrawIcon(g, UiIcon("elimination"), x + 9, y - 12, x + 33, y + 12, kGone, 0.9f, true) > 0)) g.Disc(x + 21, y, 9, kGone, 0.8f, 3.0f);
         }
     }
     g.Words([&](Canvas & c) {
         for (int t = 0; t < 2; t++) {
             const int x = 22 + 306 * t;
             const Colour & k = t ? kNameCt : kNameT;
-            if (!logo[t]) c.Text(t ? "CT" : "T", x + 16, 14, 100, 76, 60, DT_LEFT, Ref(k), true, kHudFace);
-            c.Text(std::to_string(AfxVrHud::Alive(s, teams[t])), x + 110, 10, 72, 84, 66, DT_RIGHT, RGB(255, 255, 255), true, kHudFace);
-            c.Text("alive", x + 194, 30, 90, 56, 32, DT_LEFT, Ref(Mixed(k, kWhite, 0.4f)), false, kHudFace);
+            if (!logo[t]) c.Text(t ? "CT" : "T", x + 16, 8, 100, 62, 48, DT_LEFT, Ref(k), true, kHudFace);
+            c.Text(std::to_string(AfxVrHud::Alive(s, teams[t])), x + 110, 6, 72, 66, 56, DT_RIGHT, RGB(255, 255, 255), true, kHudFace);
+            c.Text("alive", x + 194, 20, 90, 48, 30, DT_LEFT, Ref(Mixed(k, kWhite, 0.4f)), false, kHudFace);
             for (int i = 0; i < (int)shown[t].size() && i < rows; i++) {
                 const AfxVrHud::Player & p = *shown[t][i];
                 std::string name = p.name;
                 if (i == rows - 1 && (int)shown[t].size() > rows) name = "and " + std::to_string((int)shown[t].size() - rows + 1) + " more";
-                const int in = p.alive ? 32 : 52;
-                c.Text(name, x + in, 106 + step * i, 286 - in, 48, 32, DT_LEFT, p.alive ? (p.me ? RGB(255, 255, 255) : Ref(Mixed(k, kWhite, 0.25f))) : RGB(142, 148, 156), p.me, kHudFace);
+                const int in = p.alive ? 32 : 44;
+                c.Text(name, x + in, 83 + step * i, 286 - in, 46, 32, DT_LEFT, p.alive ? (p.me ? RGB(255, 255, 255) : Ref(Mixed(k, kWhite, 0.25f))) : RGB(142, 148, 156), p.me, kHudFace);
             }
         }
     });
 }
 
-// A weapon's icon, or the side of the mod's own model where CS2's cannot be read.
-void DrawWeapon(Glass & g, int item, float l, float t, float r, float b, const Colour & c, bool held) {
-    if (DrawIcon(g, Icons().OfItem(item), l, t, r, b, held ? Mixed(c, kWhite, 0.45f) : c, held ? 1.0f : 0.55f, false) > 0) return;
+// A weapon's icon, or the side of the mod's own model where CS2's cannot be read. Says how much
+// of its place it takes, from the left.
+float DrawWeapon(Glass & g, int item, float l, float t, float r, float b, const Colour & c, bool held) {
+    const float w = DrawIcon(g, Icons().OfItem(item), l, t, r, b, held ? Mixed(c, kWhite, 0.45f) : c, held ? 1.0f : 0.55f, false);
+    if (w > 0) return w;
     DrawGun(g, item, l, t, r, b, held ? 1.0f : 0.62f);
+    return r - l;
 }
 
 void DrawGuns(const AfxVrHud::State & s, Glass & g) {
     const Colour c = Of(AfxVrHud::TintOf(s));
     const bool first = s.main && s.hand == s.main, second = s.pistol && s.hand == s.pistol;
-    if (s.main) Shade(g, 2, 296, true);
-    if (s.pistol) Shade(g, 300, 420, true);
-    if (!s.others.empty()) Shade(g, 424, 498, true);
-    if (first) g.Box(6, 14, 14, 284, 3, c, 1.0f);
-    if (second) g.Box(6, 308, 14, 412, 3, c, 1.0f);
-    if (s.main) DrawWeapon(g, s.main, 36, 24, 570, 208, c, first);
-    if (s.pistol) DrawWeapon(g, s.pistol, 36, 316, 250, 404, c, second);
+    if (s.main) Shade(g, 2, 208, true);
+    if (s.pistol) Shade(g, 212, 290, true);
+    if (!s.others.empty()) Shade(g, 294, 352, true);
+    if (first) g.Box(6, 12, 13, 198, 3, c, 1.0f);
+    if (second) g.Box(6, 220, 13, 282, 3, c, 1.0f);
+    if (s.main) DrawWeapon(g, s.main, 34, 18, 390, 140, c, first);
+    const int name = s.pistol ? 34 + (int)DrawWeapon(g, s.pistol, 34, 225, 176, 277, c, second) + 16 : 0;
     // What is left for the one in the hand: the rounds in it, and what the others come in.
     const AfxVrBody::Gun * a = AfxVrBody::GunByIndex(s.main), * b = AfxVrBody::GunByIndex(s.pistol), * hand = AfxVrBody::GunByIndex(s.hand);
     const bool counts = (first || second) && hand && AfxVrBody::kFeedNone != hand->feed && s.rounds >= 0;
     const bool few = counts && (s.noMagazine || s.rounds * 4 <= AfxVrBody::AmmoFor(hand).rounds);
-    // Beside the name of the main gun, under that of the pistol.
-    const float at = first ? 216.0f : 350.0f, end = first ? 480.0f : 372.0f;
+    // At the end of its row, behind the name.
+    const float at = first ? 143.0f : 221.0f, end = 460.0f;
     bool spare = false;
-    if (counts && s.spare >= 0) spare = DrawIcon(g, HudIcon(AfxVrHud::SpareIcon(s.hand)), end + 14, at + 10, end + 56, at + 60, s.spare ? c : kCritical, 0.95f, true) > 0;
+    if (counts && s.spare >= 0) spare = DrawIcon(g, HudIcon(AfxVrHud::SpareIcon(s.hand)), end + 12, at + 14, end + 40, at + 47, s.spare ? c : kCritical, 0.95f, true) > 0;
     // The rest of the belt, one by one.
-    float x = 36;
+    float x = 34;
     std::string rest;
     std::vector<std::pair<float, int>> twos;
     for (size_t i = 0; i < s.others.size(); i++) {
@@ -246,11 +249,11 @@ void DrawGuns(const AfxVrHud::State & s, Glass & g) {
         bool before = false;
         for (size_t k = 0; k < s.others.size(); k++) if (s.others[k] == item) { many++; before = before || k < i; }
         if (before) continue;
-        const float w = DrawIcon(g, Icons().OfItem(item), x, 432, x + 96, 490, 49 == item ? kBomb : s.hand == item ? Mixed(c, kWhite, 0.45f) : c, s.hand == item || 49 == item ? 1.0f : 0.80f, false);
+        const float w = DrawIcon(g, Icons().OfItem(item), x, 305, x + 64, 340, 49 == item ? kBomb : s.hand == item ? Mixed(c, kWhite, 0.45f) : c, s.hand == item || 49 == item ? 1.0f : 0.80f, false);
         if (w > 0) {
             x += w + 8;
-            if (many > 1) { twos.push_back(std::make_pair(x, many)); x += 30; }
-            x += 18;
+            if (many > 1) { twos.push_back(std::make_pair(x, many)); x += 24; }
+            x += 16;
         } else {
             const AfxVrBody::Gun * gun = AfxVrBody::GunByIndex(item);
             if (!rest.empty()) rest += ", ";
@@ -260,20 +263,28 @@ void DrawGuns(const AfxVrHud::State & s, Glass & g) {
     }
     const COLORREF bright = RGB(255, 255, 255), dim = Ref(Mixed(c, { 0.6f, 0.6f, 0.6f }, 0.35f)), low = RGB(255, 74, 60);
     g.Words([&](Canvas & w) {
-        if (a) w.Text(a->name, 36, 218, 300, 64, 44, DT_LEFT, first ? bright : dim, first, kHudFace);
-        if (b) w.Text(b->name, 272, second ? 304 : 328, 230, second ? 52 : 64, 38, DT_LEFT, second ? bright : dim, second, kHudFace);
+        if (a) w.Text(a->name, 34, 143, 270, 60, 40, DT_LEFT, first ? bright : dim, first, kHudFace);
+        const std::string rounds = !counts ? "" : s.noMagazine ? "empty" : std::to_string(s.rounds);
+        const int tall = s.noMagazine ? 36 : first ? 62 : 54, wide = counts ? w.Wide(rounds, tall, true, kHudFace) : 0;
+        if (b) {
+            // As large as fits before the rounds.
+            const int room = (second && counts ? (int)end - wide - 14 : 570) - name;
+            int size = 36;
+            while (size > 22 && w.Wide(b->name, size, second, kHudFace) > room) size--;
+            w.Text(b->name, name, 223, room, 56, size, DT_LEFT, second ? bright : dim, second, kHudFace);
+        }
         if (counts) {
-            w.Text(s.noMagazine ? "empty" : std::to_string(s.rounds), (int)end - (first ? 150 : 100), (int)at - 6, first ? 150 : 100, 78, s.noMagazine ? 40 : first ? 68 : 56, first ? DT_RIGHT : DT_LEFT, few ? low : bright, true, kHudFace);
+            w.Text(rounds, (int)end - 160, (int)at - 4, 160, 68, tall, DT_RIGHT, few ? low : bright, true, kHudFace);
             if (s.spare >= 0) {
                 const std::string left = std::to_string(s.spare);
-                if (spare) w.Text(left, (int)end + 62, (int)at + 8, 100, 56, 42, DT_LEFT, s.spare ? Ref(c) : low, true, kHudFace);
-                else w.Text(left + (AfxVrBody::kFeedShells == hand->feed ? "" : 1 == s.spare ? " mag" : " mags"), (int)end + 16, (int)at + 10, 160, 54, 34, DT_LEFT, s.spare ? Ref(c) : low, true, kHudFace);
+                if (spare) w.Text(left, (int)end + 46, (int)at + 2, 74, 56, 38, DT_LEFT, s.spare ? Ref(c) : low, true, kHudFace);
+                else w.Text(left + (AfxVrBody::kFeedShells == hand->feed ? "" : 1 == s.spare ? " mag" : " mags"), (int)end + 12, (int)at + 3, 108, 54, 30, DT_LEFT, s.spare ? Ref(c) : low, true, kHudFace);
             }
         }
-        for (const auto & t : twos) w.Text(std::to_string(t.second), (int)t.first, 436, 32, 50, 36, DT_LEFT, bright, true, kHudFace);
-        int size = 28;
-        while (size > 18 && w.Wide(rest, size) > 640 - (int)x) size--;
-        w.Text(rest, (int)x, 438, 650 - (int)x, 46, size, DT_LEFT, dim, false, kHudFace);
+        for (const auto & t : twos) w.Text(std::to_string(t.second), (int)t.first, 299, 28, 46, 32, DT_LEFT, bright, true, kHudFace);
+        int size = 26;
+        while (size > 18 && w.Wide(rest, size, false, kHudFace) > 560 - (int)x) size--;
+        w.Text(rest, (int)x, 300, 570 - (int)x, 46, size, DT_LEFT, dim, false, kHudFace);
     });
 }
 
@@ -282,25 +293,25 @@ void DrawHealth(const AfxVrHud::State & s, Glass & g) {
     const float part = std::min(std::max((float)s.health / 100.0f, 0.0f), 1.0f);
     const bool low = s.health <= 20;
     const Colour c = low ? kCritical : mine;
-    Shade(g, 2, 278, false);
-    g.Box(586, 14, 594, 266, 3, c, 1.0f);
-    if (!(DrawIcon(g, HudIcon("health_cross"), 118, 58, 184, 124, c, 1.0f, true) > 0)) {
-        g.Box(120, 80, 182, 102, 2, c, 1.0f);
-        g.Box(140, 60, 162, 122, 2, c, 1.0f);
+    Shade(g, 2, 212, false);
+    g.Box(487, 12, 494, 202, 3, c, 1.0f);
+    if (!(DrawIcon(g, HudIcon("health_cross"), 100, 46, 144, 90, c, 1.0f, true) > 0)) {
+        g.Box(101, 60, 143, 75, 2, c, 1.0f);
+        g.Box(114, 47, 129, 89, 2, c, 1.0f);
     }
     // A thin bar with a mark at each quarter.
-    g.Box(118, 158, 566, 174, 2, { 0, 0, 0 }, 0.60f);
-    if (part > 0.0f) g.Box(118, 158, 118 + std::max(6.0f, 448 * part), 174, 2, c, 1.0f);
-    for (int i = 1; i < 4; i++) g.Box(118 + 112.0f * i - 1.5f, 158, 118 + 112.0f * i + 1.5f, 174, 0.0f, { 0, 0, 0 }, 0.55f);
-    if (s.armour > 0 && !(DrawIcon(g, HudIcon("armor"), 400, 62, 452, 122, mine, 0.95f, true) > 0)) for (int y = 0; y < 56; y++) {
+    g.Box(100, 124, 468, 138, 2, { 0, 0, 0 }, 0.60f);
+    if (part > 0.0f) g.Box(100, 124, 100 + std::max(6.0f, 368 * part), 138, 2, c, 1.0f);
+    for (int i = 1; i < 4; i++) g.Box(100 + 92.0f * i - 1.5f, 124, 100 + 92.0f * i + 1.5f, 138, 0.0f, { 0, 0, 0 }, 0.55f);
+    if (s.armour > 0 && !(DrawIcon(g, HudIcon("armor"), 336, 48, 371, 88, mine, 0.95f, true) > 0)) for (int y = 0; y < 38; y++) {
         // A shield.
-        const float half = y < 30 ? 23.0f : 23.0f * sqrtf(std::max(0.0f, 1.0f - (y - 30) * (y - 30) / 676.0f));
-        for (int x = -25; x <= 25; x++) g.Dot(426 + x, 64 + y, mine, std::min(std::max(half - fabsf((float)x) + 0.5f, 0.0f), 1.0f) * 0.95f);
+        const float half = y < 20 ? 15.5f : 15.5f * sqrtf(std::max(0.0f, 1.0f - (y - 20) * (y - 20) / 324.0f));
+        for (int x = -17; x <= 17; x++) g.Dot(353 + x, 49 + y, mine, std::min(std::max(half - fabsf((float)x) + 0.5f, 0.0f), 1.0f) * 0.95f);
     }
     g.Words([&](Canvas & k) {
-        k.Text(std::to_string(s.health), 196, 26, 200, 128, 116, DT_LEFT, low ? RGB(255, 74, 60) : RGB(255, 255, 255), true, kHudFace);
-        if (s.armour > 0) k.Text(std::to_string(s.armour), 464, 48, 112, 92, 54, DT_LEFT, Ref(Mixed(mine, kWhite, 0.35f)), true, kHudFace);
-        if (s.money >= 0) k.Text("$" + std::to_string(s.money), 118, 192, 440, 66, 50, DT_LEFT, Ref(Mixed(mine, kWhite, 0.15f)), true, kHudFace);
+        k.Text(std::to_string(s.health), 156, 14, 180, 106, 96, DT_LEFT, low ? RGB(255, 74, 60) : RGB(255, 255, 255), true, kHudFace);
+        if (s.armour > 0) k.Text(std::to_string(s.armour), 380, 28, 96, 80, 48, DT_LEFT, Ref(Mixed(mine, kWhite, 0.35f)), true, kHudFace);
+        if (s.money >= 0) k.Text("$" + std::to_string(s.money), 100, 148, 370, 54, 42, DT_LEFT, Ref(Mixed(mine, kWhite, 0.15f)), true, kHudFace);
     });
 }
 

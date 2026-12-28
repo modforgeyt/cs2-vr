@@ -56,8 +56,8 @@ inline Tint TintOf(const State & s) {
 enum Panel { kMap, kTeams, kGuns, kHealth, kPanels };
 
 // The pictures, in pixels.
-inline int PanelWidth(int p)  { return kMap == p ? 480 : kTeams == p ? 640 : kGuns == p ? 680 : 600; }
-inline int PanelHeight(int p) { return kMap == p ? 560 : kTeams == p ? 680 : kGuns == p ? 500 : 280; }
+inline int PanelWidth(int p)  { return kMap == p ? 480 : kTeams == p ? 640 : kGuns == p ? 580 : 500; }
+inline int PanelHeight(int p) { return kMap == p ? 560 : kTeams == p ? 560 : kGuns == p ? 354 : 214; }
 
 // Where the middle of each hangs, in degrees from straight ahead: left and up count up. As in
 // the player's own drawing, but in from the corners of what a headset shows, where its lenses
@@ -66,9 +66,9 @@ struct Place { float left, up, wide; };
 inline Place PlaceOf(int panel) {
     switch (panel) {
     case kMap:    return {  25.0f,  17.0f, 14.0f };
-    case kTeams:  return { -25.5f,  16.0f, 15.0f };
-    case kGuns:   return {  25.0f, -18.0f, 16.0f };
-    default:      return { -25.0f, -20.0f, 14.0f };
+    case kTeams:  return { -25.5f,  17.4f, 15.0f };
+    case kGuns:   return {  26.2f, -19.7f, 13.65f };
+    default:      return { -26.2f, -20.8f, 11.67f };
     }
 }
 const float kHudMetres = 1.2f;

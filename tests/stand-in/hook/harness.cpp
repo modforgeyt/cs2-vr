@@ -660,8 +660,10 @@ static float Worst(int ms,float*apart=0){float worst=0,off=0;DWORD t=GetTickCoun
 static void Front(float more=0){const B::Gun*g=B::GunByIndex(facts.item);AtGun(facts.item==4?.01f:.42f*g->length,(facts.item==4?-.03f:.03f)+more,0);}
 // ---- the slide of a loaded gun, pulled again
 // Taken hold of once and pulled back and forward so many times.
-static void Rack(int id,int times){const B::Gun*g=Parts(id);const bool pump=B::IsPump(g);const float f=pump?.42f*g->length:g->cockForward,u=pump?.03f:g->cockUp,r=pump?0:g->cockRight;AtGun(f,u,r);Run(3);val[L "squeeze/force"]=1;Run(pump?8:3);
-  for(int n=0;n<times;n++){for(int i=1;i<=9;i++){AtGun(f-.01f*i,u,r);Run(1);}for(int i=8;i>=0;i--){AtGun(f-.01f*i,u,r);Run(1);}Run(2);}
+// Words stay up for a second, which a slow machine is over with before the hand has let go.
+static bool g_words;
+static void Rack(int id,int times){g_words=false;const B::Gun*g=Parts(id);const bool pump=B::IsPump(g);const float f=pump?.42f*g->length:g->cockForward,u=pump?.03f:g->cockUp,r=pump?0:g->cockRight;AtGun(f,u,r);Run(3);val[L "squeeze/force"]=1;Run(pump?8:3);
+  for(int n=0;n<times;n++){for(int i=1;i<=9;i++){AtGun(f-.01f*i,u,r);Run(1);}for(int i=8;i>=0;i--){AtGun(f-.01f*i,u,r);Run(1);if(n&&ByW(640))g_words=true;}Run(2);if(ByW(640))g_words=true;}
   val[L "squeeze/force"]=0;Run(3);}
 static int Told(const char*what){int n=0;for(size_t p=0;(p=g_log.find(what,p))!=std::string::npos;p++)n++;return n;}
 static void Load(int id,int clip,int reserve){static unsigned n=9000;Off();Gun(id,clip,reserve);facts.weaponId=++n;g_ownClip=clip;facts.shotsFired=0;Run(8);g_log.clear();}
@@ -673,7 +675,7 @@ static void RackRun(bool off){
     printf("== rack %s, a match that runs here\n",g->name);g_own=true;Load(id,full,3);g_thrown=0;
     Rack(id,1);EXPECT(g_thrown==0&&Told(" cocked")==1,"the first pull: %d thrown, %d cocked",g_thrown,Told(" cocked"));
     Rack(id,n);EXPECT(g_thrown==n&&g_ownClip==full-n&&Told("a round thrown out")==n,"%d pulls: %d thrown, %d in it",n,g_thrown,g_ownClip);
-    EXPECT(ByW(640),"no word of how many are left");Run(12);EXPECT(facts.clip==full-n&&Told("AFXVR: shot")==0,"%d shots that were none, %d in it",Told("AFXVR: shot"),facts.clip);
+    EXPECT(g_words,"no word of how many are left");Run(12);EXPECT(facts.clip==full-n&&Told("AFXVR: shot")==0,"%d shots that were none, %d in it",Told("AFXVR: shot"),facts.clip);
     EXPECT(Shoots()&&Told("AFXVR: shot")==1,"does not fire after it, or twice: %d",Told("AFXVR: shot"));
     if(g->feed!=B::kFeedShells){Off();Run(3);asked=0;keyAt=keys.size();Eject();EXPECT(asked==1&&facts.reloading,"CS2 is not asked to reload");TakeOne();PutIn(id);RunFor(300);Rack(id,1);for(int k=0;k<250;k++)Run(1);EXPECT(g_ownClip==full&&facts.reserve==2,"%d in it, %d left",g_ownClip,facts.reserve);g_thrown=0;Rack(id,1);EXPECT(g_thrown==1,"after a new magazine: %d thrown",g_thrown);}
     printf("== rack %s, a server with nothing on it\n",g->name);g_own=false;Load(id,full,3);Rack(id,1+n);EXPECT(Told("a round thrown out")==n&&facts.clip==full,"%d thrown, %d in CS2's",Told("a round thrown out"),facts.clip);EXPECT(Sent("cs2vr_clip")==0,"a server without the add-on is told");

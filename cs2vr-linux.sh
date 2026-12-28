@@ -265,17 +265,21 @@ start() {
 
     trap cleanup EXIT
     trap 'exit 130' INT TERM HUP
+    : > "$state/last-start.txt"
+    : > "$state/proton.txt"
     put "$state/wanted" $$ "$password" "${arguments[@]}"
     printf '\n'
     say "Asking Steam to start CS2. It may prepare shaders first, and that can take minutes."
     call_steam steam://rungameid/730
 
-    local waited=0
+    local waited=0 taken=0
     while [[ ! -f "$state/running" ]]; do
         [[ -f "$state/refused" ]] && { rm -f -- "$state/refused"; steps "$(proton_to_pick)"; stop "Steam started the Linux CS2, and the mod needs the Windows one. Look at step 1."; }
         if [[ -f "$state/wanted" ]] && running cs2 cs2.exe; then
             cleanup; steps "$(proton_to_pick)"; stop "CS2 started without the mod. Close it and look at step 2."
         fi
+        # Taken by Steam and over again already: what it said is all there is to show.
+        [[ ! -f "$state/wanted" ]] && (( ++taken > 5 )) && break
         sleep 1
         (( ++waited == 60 )) && say "Still waiting for Steam. If it asks something, answer it there. Ctrl+C gives up."
     done
@@ -285,8 +289,9 @@ start() {
 follow() {
     local game_pid line reader
     game_pid=$(cat "$state/running" 2>/dev/null)
-    [[ "$game_pid" =~ ^[0-9]+$ ]] || game_pid=$$
-    tail -n +1 -f --pid="$game_pid" "$state/last-start.txt" 2>/dev/null | tr -d '\r' &
+    # sed -u hands on every line at once, also to the window, which is not a terminal.
+    if [[ "$game_pid" =~ ^[0-9]+$ ]]; then tail -n +1 -f --pid="$game_pid" "$state/last-start.txt" 2>/dev/null | sed -u 's/\r$//' &
+    else game_pid=0; sed 's/\r$//' "$state/last-start.txt" & fi
     reader=$!
     if [[ -t 0 ]]; then
         cat <<'EOF'
@@ -299,7 +304,7 @@ follow() {
 
 EOF
     fi
-    while kill -0 "$game_pid" 2>/dev/null && [[ -f "$state/running" ]]; do
+    while (( game_pid )) && kill -0 "$game_pid" 2>/dev/null && [[ -f "$state/running" ]]; do
         if [[ ! -t 0 ]]; then sleep 1; continue; fi
         line=
         IFS= read -r -t 1 line || continue

@@ -111,7 +111,7 @@ subprocess.Popen(["sh", "-c", line], env=env, stdin=subprocess.DEVNULL, start_ne
             prefix = self.root / "prefix"
             if not prefix.exists(): subprocess.run(["cp", "-a", str(template), str(prefix)], check=True)
             return f'#!/bin/bash\n{note}export WINEPREFIX={shlex.quote(str(prefix))} WINEDEBUG=-all\ncd {shlex.quote(str(Path(args.stand_ins).resolve()))}\nexec {shlex.quote(args.wine)} steam.exe "$@"\n'
-        return f'#!/bin/bash\n{note}[[ "$1" == *cs2vr.exe ]] || exit 0\nprintf "cs2vr 9.9.9 (stub)\\r\\nThe headset has a picture. Put it on.\\r\\n"\nfor ((i=0;i<300;i++)); do [[ -f "$CS2VR_TEST_OUT/end" ]] && break; sleep 0.1; done\nexit 0\n'
+        return f'#!/bin/bash\n{note}[[ "$1" == *cs2vr.exe ]] || exit 0\nprintf "cs2vr 9.9.9 (stub)\\r\\nThe headset has a picture. Put it on.\\r\\n"\nfor ((i=0;i<300;i++)); do [[ -f "$CS2VR_TEST_OUT/end" ]] && break; sleep 0.1; done\ntouch "$CS2VR_TEST_OUT/over"\nexit 0\n'
 
     def vr(self): self.pids.append(subprocess.Popen([str(self.bin / "vrserver"), "-c", "sleep 300; true"], env=self.env))
     def got(self, name):
@@ -260,6 +260,7 @@ for ready in (True, False):
             v = ask(address, "/api/state", {}, key)[1]
             if v["state"] != "starting": break
             time.sleep(0.1)
+        check(real or not (w.out / "over").exists(), "while the game runs, and not when it is over")
         check(v["state"] == "running" and "picture" in v["last"], "runs", v); check("CS2VR_PASSWORD=pass.w_1" in w.got("proton-env") and "pass.w_1" not in w.got("proton-got") + json.dumps(v), "the password arrives, unseen", w.got("proton-env"))
         check(ask(address, "/api/save", {"bots": 1}, key)[1]["settings"]["bots"] == 0, "nothing changes under a running game")
         ask(address, "/api/again", {}, key); check(real or (w.mod / "settings/linux/orders.txt").read_text() == "mirv_vr_xr start\n", "the picture again")
@@ -302,6 +303,8 @@ w = World(option=False); (w.mod / "settings/linux").mkdir(parents=True); (w.mod 
 w.tool("proton", "#!/bin/bash\nexec " + shlex.quote(str(w.bin / "cs2.exe")) + " -c 'sleep 20; true'\n"); shutil.copy("/bin/bash", w.bin / "cs2.exe")
 t = Window(w, "play", "de_dust2"); check(t.close() == 1 and "CS2 started without the mod" in t.text, "no launch option", t.text); check(not (w.mod / "settings/linux/wanted").exists(), "the request is taken back")
 w.close()
+w = World(); w.tool("proton", "#!/bin/bash\necho no such luck >&2\nexit 1\n"); t = Window(w, "play", "de_dust2")
+check(t.close() == 0 and "did not get as far as the mod" in t.text and "no such luck" in t.text, "a Proton that gives up at once", t.text); w.close()
 w = World(steamvr=False, running=False); t = Window(w, "menu"); check(t.close() == 1 and "SteamVR is not installed" in t.text, "no SteamVR", t.text); w.close()
 w = World()
 for words, said in ((("join", "x;rm"), "server address"), (("play", "../a b"), "map name"), (("play",), "map name"), (("watch", "/nothing.dem"), "no demo"), (("update",), "update on"), (("update", "maybe"), "update on")):

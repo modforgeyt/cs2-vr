@@ -1,0 +1,97 @@
+name: Check the update
+
+# The newest release, taken the way a player's PC takes it: no sign-in, nothing pretended. A
+# mod and a server kit that say they are 0.0.9 have to update themselves to it. Publishes
+# nothing and changes nothing. Run it after each release.
+on:
+  workflow_dispatch:
+  pull_request:
+    paths: ['.github/workflows/update-check.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  update:
+    name: An old version updates itself
+    runs-on: windows-2022
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: What a stranger finds
+        run: |
+          # GitHub answers a machine that is not signed in 60 times an hour, and these machines share addresses.
+          foreach ($try in 1..5) {
+            try { $r = Invoke-RestMethod https://api.github.com/repos/modforgeyt/cs2-vr/releases/latest -Headers @{ 'User-Agent' = 'update-check' }; break }
+            catch { Write-Host $_.Exception.Message; if ($try -eq 5) { throw }; Start-Sleep 30 }
+          }
+          "VERSION=$($r.tag_name.TrimStart('v'))" >> $env:GITHUB_ENV
+          New-Item -ItemType Directory release-files | Out-Null
+          foreach ($a in $r.assets) {
+            Invoke-WebRequest $a.browser_download_url -OutFile "release-files/$($a.name)"
+            $got = 'sha256:' + (Get-FileHash "release-files/$($a.name)").Hash.ToLower()
+            if ($got -ne $a.digest) { throw "$($a.name) is $got and not $($a.digest)" }
+            "$($r.tag_name)  $($a.name)  $got"
+          }
+
+      - name: The mod
+        run: |
+          cmake -S tools/launcher -B build/launcher -A x64 "-DCS2VR_VERSION=0.0.9"
+          cmake --build build/launcher --config Release
+          if ($LASTEXITCODE) { throw 'launcher' }
+          Expand-Archive "release-files/cs2vr-$env:VERSION.zip" want-mod
+          foreach ($way in 'by hand', 'at a start') {
+            $at = Join-Path $env:RUNNER_TEMP "the mod, $way"
+            New-Item -ItemType Directory "$at/settings" | Out-Null
+            Copy-Item build/launcher/Release/cs2vr.exe $at
+            Set-Content "$at/settings/cs2vr.ini" "belt=0`nserver=192.168.1.20"
+            foreach ($try in 1..5) {
+              $word = if ($way -eq 'by hand') { 'update' } else { 'menu' }
+              $said = $null | & "$at/cs2vr.exe" $word 2>&1 | Out-String
+              $said
+              if ($said -notmatch 'wants a break') { break }
+              Start-Sleep 30
+            }
+            if ($said -notmatch 'The SHA-256 is right' -or $said -notmatch "Updated from 0\.0\.9 to $([regex]::Escape($env:VERSION))") { throw 'it did not update itself' }
+            if ((& "$at/cs2vr.exe" --version) -ne "cs2vr $env:VERSION") { throw 'the new version does not run' }
+            $want = (Resolve-Path want-mod).Path
+            foreach ($f in Get-ChildItem want-mod -Recurse -File) {
+              $name = $f.FullName.Substring($want.Length + 1)
+              if ((Get-FileHash $f.FullName).Hash -ne (Get-FileHash "$at/$name").Hash) { throw "$name is not the release's" }
+            }
+            $ini = Get-Content "$at/settings/cs2vr.ini" -Raw
+            if ($ini -notmatch 'belt=0' -or $ini -notmatch '192\.168\.1\.20') { throw 'the settings are gone' }
+          }
+          "::notice::The mod updated itself to $env:VERSION from the real release, by hand and at a start."
+
+      - name: The private server kit
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Continue'
+          Expand-Archive "release-files\cs2-private-server-$env:VERSION.zip" kit
+          Expand-Archive "release-files\cs2-private-server-$env:VERSION.zip" want-kit
+          $kit = (Resolve-Path kit\cs2-private-server).Path
+          $want = (Resolve-Path want-kit\cs2-private-server).Path
+          # An older kit: a lower number, another guide, and rules that somebody changed.
+          $list = [IO.File]::ReadAllText("$kit\files.txt") -replace '^cs2-private-server \S+', 'cs2-private-server 0.0.9'
+          [IO.File]::WriteAllText("$kit\files.txt", $list)
+          Set-Content "$kit\README.txt" 'an older guide'
+          Add-Content "$kit\cfg\shared.cfg" '// mine'
+          foreach ($try in 1..5) {
+            & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$kit\update.ps1" now
+            $code = $LASTEXITCODE
+            if ($code -ne 0) { break }
+            Start-Sleep 30
+          }
+          if ($code -ne 10) { throw "it ended with $code and not with 10, for updated" }
+          foreach ($f in Get-ChildItem $want -Recurse -File) {
+            $name = $f.FullName.Substring($want.Length + 1)
+            if ($name -ne 'cfg\shared.cfg' -and (Get-FileHash $f.FullName).Hash -ne (Get-FileHash "$kit\$name").Hash) { throw "$name is not the release's" }
+          }
+          if ((Get-Content "$kit\cfg\shared.cfg" -Raw) -notmatch '// mine') { throw 'the changed rules are gone' }
+          "::notice::The server kit updated itself to $env:VERSION from the real release, and kept changed rules."
+          exit 0

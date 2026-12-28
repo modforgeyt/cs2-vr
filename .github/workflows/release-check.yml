@@ -24,3 +24,14 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: ./release/publish.sh check
+
+  # The server kit in release/, with this Windows' own PowerShell and Edge.
+  # It pretends to be Steam and CS2, so it has a machine to itself.
+  server-kit:
+    name: The server kit's window
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - shell: cmd
+        run: for %%z in (release\cs2-private-server-*.zip) do powershell -NoProfile -ExecutionPolicy Bypass -File release\window-check.ps1 -Zip %%z

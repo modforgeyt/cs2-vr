@@ -36,7 +36,7 @@ if cut -f1 <<< "$releases" | grep -qx "$tag"; then stop "there is a release or a
 
 # --- the code the tag will show is the code the mod was built from ---
 git cat-file -e "$source^{commit}" 2>/dev/null || stop "commit $source is not here"
-changed=$(git diff --name-only "$source" "$GITHUB_SHA" -- src tools docs/patches scripts cs2vr-linux.sh README.md LINUX.md CHANGES.md THIRD-PARTY.md LICENSE NOTICE VERSION)
+changed=$(git diff --name-only "$source" "$GITHUB_SHA" -- src tools window docs/patches scripts cs2vr-linux.sh README.md LINUX.md CHANGES.md THIRD-PARTY.md LICENSE NOTICE VERSION)
 [[ -z $changed ]] || stop "changed since the mod was built: $(tr '\n' ' ' <<< "$changed")"
 
 # --- the three files ---

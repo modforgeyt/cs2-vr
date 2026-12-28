@@ -72,8 +72,12 @@ jobs:
         shell: powershell
         run: |
           $ErrorActionPreference = 'Continue'
-          Expand-Archive "release-files\cs2-private-server-$env:VERSION.zip" kit
-          Expand-Archive "release-files\cs2-private-server-$env:VERSION.zip" want-kit
+          # The kit keeps its own number while it does not change.
+          $zip = @(Get-ChildItem release-files\cs2-private-server-*.zip)
+          if ($zip.Count -ne 1) { throw "there are $($zip.Count) server kits and not 1" }
+          $number = $zip[0].BaseName -replace '^cs2-private-server-', ''
+          Expand-Archive $zip[0].FullName kit
+          Expand-Archive $zip[0].FullName want-kit
           $kit = (Resolve-Path kit\cs2-private-server).Path
           $want = (Resolve-Path want-kit\cs2-private-server).Path
           # An older kit: a lower number, another guide, and rules that somebody changed.
@@ -93,5 +97,5 @@ jobs:
             if ($name -ne 'cfg\shared.cfg' -and (Get-FileHash $f.FullName).Hash -ne (Get-FileHash "$kit\$name").Hash) { throw "$name is not the release's" }
           }
           if ((Get-Content "$kit\cfg\shared.cfg" -Raw) -notmatch '// mine') { throw 'the changed rules are gone' }
-          "::notice::The server kit updated itself to $env:VERSION from the real release, and kept changed rules."
+          "::notice::The server kit updated itself to $number from the real release, and kept changed rules."
           exit 0

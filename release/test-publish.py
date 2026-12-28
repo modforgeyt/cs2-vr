@@ -37,19 +37,23 @@ done()
 '''
 base = tempfile.mkdtemp(); fails = checks = 0
 
-def zipped(text):
+# A pretend zip: each server file has a number of its own, and the kit's has it inside too.
+def zipped(text, inside='1.0.0'):
     b = io.BytesIO()
-    with zipfile.ZipFile(b, 'w') as z: z.writestr('a.txt', text)
+    with zipfile.ZipFile(b, 'w') as z:
+        z.writestr('a.txt', text)
+        if text == 'cs2-private-server': z.writestr('cs2-private-server/files.txt', 'cs2-private-server %s\r\n0  README.txt\r\n' % inside)
     return b.getvalue()
 
 def git(*a, repo): return subprocess.run(['git', '-c', 'user.name=t', '-c', 'user.email=t@t', *a], cwd=repo, check=True, capture_output=True, text=True).stdout.strip()
 
-def case(name, want, say='', mode='publish', files=None, after=None, **state):
+def case(name, want, say='', mode='publish', files=None, after=None, server='1.0.0', inside=None, **state):
     global fails, checks
     repo = os.path.join(base, 'repo'); shutil.rmtree(repo, ignore_errors=True); os.makedirs(repo + '/release'); os.makedirs(repo + '/src'); os.makedirs(repo + '/bin')
     open(repo + '/bin/gh', 'w').write(GH); os.chmod(repo + '/bin/gh', 0o755)
     git('init', '-q', repo=repo); open(repo + '/src/a.cpp', 'w').write('1'); git('add', 'src', repo=repo); git('commit', '-qm', '1', repo=repo); source = git('rev-parse', 'HEAD', repo=repo)
-    data = {n + '-1.0.0.zip': zipped(n) for n in ('cs2vr', 'cs2-private-server', 'vr-addon-for-rented-servers')}
+    data = {'cs2vr-1.0.0.zip': zipped('cs2vr')}
+    data.update({'%s-%s.zip' % (n, server): zipped(n, inside or server) for n in ('cs2-private-server', 'vr-addon-for-rented-servers')})
     sha = {n: hashlib.sha256(d).hexdigest() for n, d in data.items()}
     lines = ['version 1.0.0', 'build 5', 'source ' + source] + ['%s  %s' % (sha[n], n) for n in data]
     for n, d in data.items():
@@ -58,7 +62,7 @@ def case(name, want, say='', mode='publish', files=None, after=None, **state):
     if files: lines = files(lines, repo) or lines
     open(repo + '/release/files.txt', 'w').write('\n'.join(lines) + '\n'); open(repo + '/release/description.md', 'w').write('Hello **there**\n'); shutil.copy(HERE + '/publish.sh', repo + '/release/')
     if after: after(repo)
-    git('add', 'src', 'release', repo=repo); git('commit', '-qm', '2', repo=repo); head = git('rev-parse', 'HEAD', repo=repo)
+    git('add', '.', repo=repo); git('commit', '-qm', '2', repo=repo); head = git('rev-parse', 'HEAD', repo=repo)
     s = dict({'calls': [], 'tags': [], 'releases': [], 'artifacts': [{'id': 9, 'name': 'cs2vr-1.0.0', 'expired': False}, {'id': 8, 'name': 'symbols', 'expired': False}], 'zip': repo + '/mod.zip'}, **state)
     before = json.loads(json.dumps(s['releases'])); json.dump(s, open(base + '/s', 'w'))
     p = subprocess.run(['bash', 'release/publish.sh', mode], cwd=repo, capture_output=True, text=True, env=dict(os.environ, PATH=repo + '/bin:' + os.environ['PATH'], PRETEND=base + '/s', GITHUB_REPOSITORY='me/it', GITHUB_SHA=head, GITHUB_STEP_SUMMARY=base + '/summary'))
@@ -86,11 +90,17 @@ case('the mod\'s zip is another', 'stopped', 'cs2vr-1.0.0.zip has the SHA-256', 
 case('a server\'s zip is another', 'stopped', 'cs2-private-server-1.0.0.zip has the SHA-256', files=lambda l, r: open(r + '/release/cs2-private-server-1.0.0.zip', 'wb').write(zipped('x')) and None)
 case('a server\'s zip is missing', 'stopped', 'is missing', files=lambda l, r: os.remove(r + '/release/cs2-private-server-1.0.0.zip'))
 case('two files on the list', 'stopped', 'lists 2 files', files=lambda l, r: l[:-1])
-case('a file of another version', 'stopped', 'is not called 1.0.0', files=line(5, '1.0.0', '0.9.0'))
+case('server files that keep an older number', 'published', server='0.9.0')
+case('a check of such files', 'checked', mode='check', server='0.9.0')
+case('a mod of another version', 'stopped', 'has no cs2vr-1.0.0.zip', files=line(3, '1.0.0', '0.9.0'))
+case('a kit whose name is not what is inside', 'stopped', 'holds "cs2-private-server 0.9.0"', inside='0.9.0')
+case('a server file without a number', 'stopped', 'has no vr-addon-for-rented-servers with', files=line(5, '-1.0.0', ''))
+case('one server file twice', 'stopped', 'has no vr-addon', files=line(5, 'vr-addon-for-rented-servers', 'cs2-private-server'))
 case('no version', 'stopped', 'no version', files=line(0, '1.0.0', 'one'))
 case('the build is gone', 'stopped', '30 days', artifacts=[{'id': 9, 'name': 'cs2vr-1.0.0', 'expired': True}])
 case('a build without the mod', 'stopped', 'no single', artifacts=[])
 case('the code changed since', 'stopped', 'src/a.cpp', after=lambda r: open(r + '/src/a.cpp', 'w').write('2'))
+case('the Linux start file changed since', 'stopped', 'cs2vr-linux.sh', after=lambda r: open(r + '/cs2vr-linux.sh', 'w').write('2'))
 case('GitHub does not list tags', 'stopped', 'which tags', down='git/')
 case('GitHub does not list releases', 'stopped', 'which releases', down='releases')
 case('the download breaks', 'stopped', 'could not be downloaded', down='actions/artifacts/')

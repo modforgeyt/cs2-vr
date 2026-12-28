@@ -20,7 +20,12 @@ version=$(value version) build=$(value build) source=$(value source)
 tag=v$version title="CS2 VR $version" mod=cs2vr-$version.zip
 mapfile -t hashes < <(grep -E '^[0-9a-f]{64}  [A-Za-z0-9._-]+\.zip$' "$list")
 [[ ${#hashes[@]} -eq 3 ]] || stop "files.txt lists ${#hashes[@]} files and not 3"
-for line in "${hashes[@]}"; do [[ $line == *"-$version.zip" ]] || stop "${line:66} is not called $version"; done
+# The mod is this version. A server zip that did not change keeps its own number, the one inside it.
+names=$(for line in "${hashes[@]}"; do echo "${line:66}"; done)
+grep -qxF "$mod" <<< "$names" || stop "files.txt has no $mod"
+for name in cs2-private-server vr-addon-for-rented-servers; do
+  grep -qxE "$name-[0-9]+\.[0-9]+\.[0-9]+\.zip" <<< "$names" || stop "files.txt has no $name with a version"
+done
 
 # --- is there room for it? ---
 api=repos/$GITHUB_REPOSITORY
@@ -31,7 +36,7 @@ if cut -f1 <<< "$releases" | grep -qx "$tag"; then stop "there is a release or a
 
 # --- the code the tag will show is the code the mod was built from ---
 git cat-file -e "$source^{commit}" 2>/dev/null || stop "commit $source is not here"
-changed=$(git diff --name-only "$source" "$GITHUB_SHA" -- src tools docs/patches scripts README.md CHANGES.md THIRD-PARTY.md LICENSE NOTICE VERSION)
+changed=$(git diff --name-only "$source" "$GITHUB_SHA" -- src tools docs/patches scripts cs2vr-linux.sh README.md LINUX.md CHANGES.md THIRD-PARTY.md LICENSE NOTICE VERSION)
 [[ -z $changed ]] || stop "changed since the mod was built: $(tr '\n' ' ' <<< "$changed")"
 
 # --- the three files ---
@@ -49,6 +54,11 @@ for line in "${hashes[@]}"; do
   got=$(sha256sum "$out/$name" | cut -d' ' -f1)
   [[ $got == "${line:0:64}" ]] || stop "$name has the SHA-256 $got and not ${line:0:64}"
   unzip -tqq "$out/$name" > /dev/null || stop "$name is damaged"
+  # The kit's update.ps1 refuses a zip whose name says another version than its own list.
+  if [[ $name == cs2-private-server-* ]]; then
+    inside=$(unzip -p "$out/$name" cs2-private-server/files.txt 2> /dev/null | sed -n '1s/\r$//;1p') || inside=
+    [[ "$inside" == "cs2-private-server ${name:19:-4}" ]] || stop "$name holds \"$inside\""
+  fi
   echo "right: $got  $name  $(stat -c %s "$out/$name") bytes"
   files+=("$out/$name")
 done

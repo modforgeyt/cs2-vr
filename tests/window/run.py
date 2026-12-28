@@ -97,10 +97,15 @@ if args.picture:
     Path(args.picture).mkdir(parents=True, exist_ok=True)
     edge = next(Path(os.environ[v]) / "Microsoft/Edge/Application/msedge.exe" for v in ("ProgramFiles(x86)", "ProgramFiles") if (Path(os.environ[v]) / "Microsoft/Edge/Application/msedge.exe").exists())
     for name, size in (("starter-window.png", "1120,900"), ("starter-window-long.png", "1120,2200"), ("starter-window-narrow.png", "560,1600")):
-        p, address, said = begin()
         out = Path(args.picture).resolve() / name
-        subprocess.run([str(edge), "--headless=new", "--disable-gpu", "--hide-scrollbars", f"--user-data-dir={folder / 'edge'}", f"--screenshot={out}", f"--window-size={size}", "--timeout=8000", address], timeout=90)
-        check(out.exists() and out.stat().st_size > 20000, name); p.kill(); p.wait()
+        # A profile of its own: Edge gives the page to one that is still closing, and takes no
+        # picture. Once more if it was slow all the same.
+        for again in range(2):
+            p, address, said = begin()
+            subprocess.run([str(edge), "--headless=new", "--disable-gpu", "--hide-scrollbars", f"--user-data-dir={folder / f'edge-{size}-{again}'}", f"--screenshot={out}", f"--window-size={size}", "--timeout=8000", address], timeout=90)
+            p.kill(); p.wait()
+            if out.exists() and out.stat().st_size > 20000: break
+        check(out.exists() and out.stat().st_size > 20000, name)
 
 for _ in range(10):
     shutil.rmtree(folder, ignore_errors=True)

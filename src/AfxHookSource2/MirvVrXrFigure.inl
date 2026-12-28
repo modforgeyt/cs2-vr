@@ -4,6 +4,7 @@
 // Whether CS2's own arms were left out of the eyes' pictures lately. If they never are, though
 // a gun is out, their entity is not the one it is taken for: then those stay, and the body goes
 // without its own rather than showing four.
+bool g_ArmsShown = false;                      // the figure's own arms are drawn this frame
 bool OwnArms() {
     if (!g_Settings.ownArms) return false;
     if (VrGun()) return true;                    // they go with the gun: see SceneSystem.cpp
@@ -78,7 +79,7 @@ void FindSpots(const float eyes[3]) {
 
 void StopFigure() {
     g_FigureMoves.Stop();
-    g_FigureShown = false;
+    g_FigureShown = g_ArmsShown = false;
     g_Scene.body = MirvVrProps::Body();
     HideTheGames(false, false);
 }
@@ -228,6 +229,7 @@ bool EngineThread_BuildFigure(const XrPosef & head, const float eyes[3], float d
     g_Scene.floorKnown = g_Facts.feetKnown && g_Facts.onGround;
     g_Scene.floor = in.floor;
     const bool arms = OwnArms();
+    g_ArmsShown = arms && g_FigureShown;
     HideTheGames(g_FigureShown && g_Settings.body, g_FigureShown && g_Settings.ownArms);
     if (g_FigureShown && !g_Settings.body) {
         // Hands and forearms alone.

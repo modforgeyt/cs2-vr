@@ -63,7 +63,7 @@ bool g_WatchWorn = false;
 XrPosef g_WatchPose = {};                      // the middle of the ring, facing out of the arm
 void BuildWatch(const XrPosef & head) {
     using namespace MirvVrFigure;
-    g_WatchWorn = g_Settings.vrHud && g_Settings.wristMap && g_FigureShown && OwnArms() && !LeftHandGone() && AfxVrMath::kVrModePlay == g_Mode.mode && !g_Mode.sheet;
+    g_WatchWorn = g_Settings.vrHud && g_Settings.wristMap && g_FigureShown && g_ArmsShown && !LeftHandGone() && AfxVrMath::kVrModePlay == g_Mode.mode && !g_Mode.sheet;
     if (!g_WatchWorn) { g_Watch.on = false; return; }
     // Where the back of the hand is on this forearm when it is not wrung.
     static unsigned known = 0;

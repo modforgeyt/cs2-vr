@@ -245,7 +245,7 @@ CS2's recoil is untouched, in one hand or two. Two hands take nothing off it.
 Shotguns that take shells skip step 1: bring a shell to the gun, then pump. The revolver takes
 a loader, and the machine guns take a box.
 
-**Auto reload:** VR menu, Belt page. With it on, an empty gun is loaded for you. The button still works before that.
+**Auto reload:** VR menu, Reload page. With it on, an empty gun is loaded for you. The button still works before that.
 
 If the left controller goes flat or is switched off, reloading goes back to the button: click
 the right stick. The gun does not fire until you have done all of it. CS2 still decides how long a reload takes
@@ -262,7 +262,7 @@ fly out, and a line says how many are left.
 - After a shot from a bolt-action or a pump shotgun, the next pull is free: it loads the next round.
 - Holding a gun steady with your left hand throws nothing out. The revolver has no slide, so it wastes
   nothing.
-- To turn it off: VR menu, Belt page, Slide pulled again.
+- To turn it off: VR menu, Reload page, Slide pulled again.
 
 | | CS2's own bullet count |
 |---|---|
@@ -378,7 +378,7 @@ left A joins T and left B joins CT.
 A grenade goes where you swing your hand as you let go of the trigger. Let go with the hand
 still, and it goes where you point.
 
-**VR menu, Belt page:** move the belt up or down, turn hand reloading, grenade pins, knife
+**VR menu, Reload page:** move the belt up or down, turn hand reloading, grenade pins, knife
 swings, the bomb's code or the belt off, turn auto reload on, choose how hard a knife swing has to be, work bolts and pumps after
 every shot, or stop a second pull of the slide from wasting a round. **Gun page:** how much a gun drifts in one hand. **Body page:** your body, whose arms hold the gun, and whether body and weapons are CS2's
 models or the mod's. **Play page:** stop showing your hands to others, or take the walkie-talkie off.

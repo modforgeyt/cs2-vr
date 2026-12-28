@@ -620,7 +620,7 @@ inline std::string ValueText(const Settings & s, int item, int currentRate) {
         return swings[ClampInt(s.knifeSwing, 0, 3)];
     }
     case kItemBolts:      return s.boltEveryShot ? "Every shot" : "Reloads";
-    case kItemWaste:      return s.rackWaste ? "Wastes a round" : "Does nothing";
+    case kItemWaste:      return s.rackWaste ? "Wastes one" : "Does nothing";
     case kItemBeltDown:   snprintf(t, sizeof(t), "%d in", (int)((float)s.beltDown / 2.54f + 0.5f)); return t;
     case kItemHints:      return s.hints ? "On" : "Off";
     case kItemSway: {

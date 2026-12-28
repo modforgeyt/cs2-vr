@@ -129,7 +129,7 @@ bool DrawMenu(const MenuState & s, Picture & out) {
         if (p == s.page) c.Fill(x, kMenuTabTop + kMenuTabHeight - 6, next - x, 6, kChosen);
         std::string title = PageName(p);
         for (size_t i = 0; i < title.size(); i++) if (title[i] >= 'a' && title[i] <= 'z') title[i] -= 32;
-        c.Text(title, x, kMenuTabTop, next - x, kMenuTabHeight - 6, 34, DT_CENTER, p == s.page ? kChosen : kPlain, true, face);
+        c.Text(title, x, kMenuTabTop, next - x, kMenuTabHeight - 6, 27, DT_CENTER, p == s.page ? kChosen : kPlain, true, face);
     }
 
     int index = 0;
@@ -167,6 +167,8 @@ bool DrawMenu(const MenuState & s, Picture & out) {
             int row = 0;
             for (int i = 0; i < count; i++) {
                 if (all[i].hand != hand || (AfxVrControls::kMenu == all[i].input && !s.menuButton)) continue;
+                // With the belt off a few do something else.
+                if (all[i].when == (unsigned)(s.settings.belt ? kBeltOff : kPlaying)) continue;
                 const int y = kMenuRowTop + 46 + 62 * row++;
                 std::string name = InputName(hand, all[i].input, s.index);
                 if (UseName(all[i].use)[0]) name += std::string(", ") + UseName(all[i].use);

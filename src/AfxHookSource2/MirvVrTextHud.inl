@@ -293,8 +293,8 @@ bool DrawMeasure(const MenuState & s, Picture & out) {
     g.Box(mid - 324, line - 2, mid + 324, line + 2, 2, right ? good : want, 0.8f);
     for (int side = -1; side <= 1; side += 2) g.Box(mid + side * 324 - 2, line - 14, mid + side * 324 + 2, line + 14, 2, right ? good : want, 0.8f);
     // How long there is to hold still.
-    g.Box(212, 846, 812, 866, 10, kInset, 1.0f);
-    if (s.measure.held > 0.02f) g.Box(212, 846, 212 + 600 * s.measure.held, 866, 10, good, 1.0f);
+    g.Box(212, 906, 812, 922, 8, kInset, 1.0f);
+    if (s.measure.held > 0.02f) g.Box(212, 906, 212 + 600 * s.measure.held, 922, 8, good, 1.0f);
     const float x0 = (float)(kMenuWidth - kMenuMargin - kMenuClose);
     const Colour over = { 58 / 255.0f, 88 / 255.0f, 116 / 255.0f };
     g.Box(x0, 10, x0 + kMenuClose, 74, 1.0f, kItemClose == s.hover.item ? over : button, 1.0f);
@@ -305,7 +305,7 @@ bool DrawMeasure(const MenuState & s, Picture & out) {
         k.Text(done ? Outcome(s.measure.eyes, s.measure.reach) : Words(say, seated), 0, 124, kMenuWidth, 64, 42, DT_CENTER, right ? RGB(150, 230, 160) : kChosen, true, kHudFace);
         k.Text(done ? "Your belt, body and arms are set to that. Do it again on the Body page." : seated ? "Sit up straight first, facing ahead." : "Stand up straight first, facing ahead.",
             0, 192, kMenuWidth, 44, 30, DT_CENTER, kPlain, false, kHudFace);
-        k.Text(done ? "" : "Not now: press the menu button, or point at X. It stays on the Body page.", 0, 914, kMenuWidth, 44, 28, DT_CENTER, kQuiet, false, kHudFace);
+        k.Text(done ? "" : "Not now: press the menu button, or point at X. It stays on the Body page.", 0, 944, kMenuWidth, 44, 28, DT_CENTER, kQuiet, false, kHudFace);
     });
     g.Take(out);
     for (size_t i = 3; i < out.rgba.size(); i += 4) out.rgba[i] = 255;

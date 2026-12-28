@@ -68,6 +68,9 @@ private:
     uint32_t m_DataAt = 0;               // in the _dir file
 };
 
+// Where the data lie in a "resource" file, for the kinds that are not read here.
+bool ReadData(const Bytes & file, size_t & at, size_t & size);
+
 // How a model asks for the files it names. `most` as above.
 typedef std::function<bool(const std::string & name, Bytes & out, size_t most)> ReadFile;
 

@@ -11,6 +11,7 @@
 
 #include <math.h>
 #include <string.h>
+#include <algorithm>
 #include <string>
 #include <vector>
 #include "MirvVrBody.h"
@@ -33,8 +34,24 @@ struct State {
     int hand = 0;                // which one is held
     int rounds = -1, spare = -1; // of the one in the hand
     bool noMagazine = false;     // it is out
-    std::string extras;          // what else is on the belt, in words
+    std::vector<int> others;     // what else is on the belt, two flashbangs as two
+    int team = 0;                // the player's own
+    int colour = 0;              // the one chosen for the display in CS2's settings, 0 for the team's
+    std::string icons;           // the folder of the installed game CS2's own icons are read from; empty for none
 };
+
+struct Tint { float r, g, b; };
+// CS2's own colours for its display: the team's, or the one chosen in its settings.
+inline Tint TeamTint(int team) { return 3 == team ? Tint{ 0.588f, 0.784f, 0.980f } : Tint{ 0.918f, 0.745f, 0.329f }; }
+inline Tint TintOf(const State & s) {
+    static const unsigned char chosen[][3] = {
+        { 0xe8, 0xe8, 0xe8 }, { 0xff, 0xff, 0xff }, { 0x96, 0xc8, 0xff }, { 0x24, 0x78, 0xff }, { 0xc8, 0x64, 0xff }, { 0xff, 0x29, 0x24 },
+        { 0xff, 0x71, 0x24 }, { 0xff, 0xf7, 0x24 }, { 0x3e, 0xff, 0x24 }, { 0x70, 0xff, 0xdb }, { 0xff, 0x9c, 0xcd },
+    };
+    if (s.colour < 1 || s.colour > (int)(sizeof(chosen) / sizeof(chosen[0]))) return TeamTint(s.team);
+    const unsigned char * c = chosen[s.colour - 1];
+    return { c[0] / 255.0f, c[1] / 255.0f, c[2] / 255.0f };
+}
 
 enum Panel { kMap, kTeams, kGuns, kHealth, kPanels };
 
@@ -83,22 +100,16 @@ struct Follow {
     }
 };
 
-// Counts what is carried into the two places for guns and the line under them.
+// Sorts what is carried into the two places for guns and the line under them.
 inline void Sort(const int * carried, int count, State & s) {
-    int flashes = 0;
-    std::string rest;
-    const auto add = [&rest](const char * what) { if (!rest.empty()) rest += ", "; rest += what; };
     for (int i = 0; i < count; i++) {
         const AfxVrBody::Gun * gun = AfxVrBody::GunByIndex(carried[i]);
         if (!gun) continue;
         if (AfxVrBody::kSlotPrimary == gun->slot) s.main = gun->index;
         else if (AfxVrBody::kSlotPistol == gun->slot) s.pistol = gun->index;
-        else if (AfxVrBody::kSlotFlash == gun->slot) flashes++;
-        else if (AfxVrBody::kSlotKnife == gun->slot) continue;
-        else add(gun->name);
+        else if (AfxVrBody::kSlotKnife != gun->slot) s.others.push_back(gun->index);
     }
-    if (flashes) add(flashes > 1 ? "2 Flashbangs" : "Flashbang");
-    s.extras = rest;
+    std::sort(s.others.begin(), s.others.end());
 }
 
 inline int Alive(const State & s, int team) { int n = 0; for (const Player & p : s.players) if (p.team == team && p.alive) n++; return n; }
@@ -108,25 +119,26 @@ inline int Count(const State & s, int team) { int n = 0; for (const Player & p :
 inline std::string Key(const State & s, int panel) {
     std::string k;
     const auto n = [&k](int v) { k += std::to_string(v); k += ' '; };
+    n(s.icons.empty() ? 0 : 1); n(s.team); n(s.colour);
     switch (panel) {
     case kTeams: for (const Player & p : s.players) { n(p.team * 4 + (p.alive ? 2 : 0) + (p.me ? 1 : 0)); k += p.name; k += '\n'; } break;
-    case kGuns: n(s.main); n(s.pistol); n(s.hand); n(s.rounds); n(s.spare); n(s.noMagazine); k += s.extras; break;
+    case kGuns: n(s.main); n(s.pistol); n(s.hand); n(s.rounds); n(s.spare); n(s.noMagazine); for (int o : s.others) n(o); break;
     case kHealth: n(s.health); n(s.armour); n(s.money); break;
-    default: k = "ring"; break;
+    default: k += "ring"; break;
     }
     return k;
 }
 
-// "30 | 3 mags", "7 | 32": CS2 counts magazines for most guns, and rounds for those that take
-// shells one by one.
-inline std::string AmmoText(const State & s) {
-    const AfxVrBody::Gun * gun = AfxVrBody::GunByIndex(s.hand);
-    if (!gun || AfxVrBody::kFeedNone == gun->feed || s.rounds < 0) return std::string();
-    std::string t = s.noMagazine ? std::string("empty") : std::to_string(s.rounds);
-    if (s.spare < 0) return t;
-    t += "  |  " + std::to_string(s.spare);
-    if (AfxVrBody::kFeedShells != gun->feed) t += 1 == s.spare ? " mag" : " mags";
-    return t;
+// CS2's picture for what the rounds that are left come in: the end of its file's name.
+inline const char * SpareIcon(int hand) {
+    const AfxVrBody::Gun * gun = AfxVrBody::GunByIndex(hand);
+    if (!gun) return "";
+    switch (gun->feed) {
+    case AfxVrBody::kFeedShells:   return "ammo_reserve_shotgun_shell";
+    case AfxVrBody::kFeedBelt:     return "ammo_reserve_box";
+    case AfxVrBody::kFeedCylinder: return "ammo_reserve_revolver_loader";
+    default: return 26 == hand ? "ammo_reserve_bizon_tube" : 19 == hand ? "ammo_reserve_p90" : 7 == hand || 13 == hand ? "ammo_reserve_banana_mag" : "ammo_reserve_magazine";
+    }
 }
 
 } // namespace AfxVrHud

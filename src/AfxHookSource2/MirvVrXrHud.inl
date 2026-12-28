@@ -18,6 +18,7 @@ struct HudPainter {
     bool fresh = false, started = false;
     void Run() {
         std::string drawn[AfxVrHud::kPanels];
+        bool told = false;
         for (;;) {
             AfxVrHud::State state;
             {
@@ -35,6 +36,10 @@ struct HudPainter {
                 std::lock_guard<std::mutex> lock(g_TextMutex);
                 std::swap(g_HudLayer[p].picture, picture);
                 g_HudLayer[p].drawn++;
+            }
+            if (!told && !state.icons.empty() && state.main) {
+                told = true;
+                advancedfx::Message("AFXVR: the display in a match: %s.\n", MirvVrText::HudIcons().c_str());
             }
         }
     }
@@ -65,6 +70,9 @@ void EngineThread_BuildHud(const XrPosef & head, float dt) {
     s.health = g_Facts.alive ? g_Facts.health : 0;
     s.armour = g_Facts.armour;
     s.money = g_Facts.money;
+    s.team = g_Facts.team;
+    s.colour = (int)AfxVr_ReadNumber("cl_hud_color", 0.0f, 11.0f, 0.0f);
+    if (g_Settings.gameModels) { static const std::string folder = AfxVr_ModelFolder(); s.icons = folder; }
     AfxVrHud::Sort(g_Facts.carried, g_Facts.carriedCount, s);
     if (g_Facts.alive) {
         s.hand = g_Facts.item;

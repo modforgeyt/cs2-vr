@@ -47,23 +47,24 @@ static void TestSort() {
     const int all[] = { 42, 4, 7, 43, 43, 44, 49, 9999 };
     Sort(all, 8, s);
     CHECK(7 == s.main && 4 == s.pistol);
-    CHECK(std::string::npos != s.extras.find("2 Flashbangs"));
-    CHECK(std::string::npos == s.extras.find("nife"));
+    CHECK((std::vector<int>{ 43, 43, 44, 49 }) == s.others);              // the knife is always there
     State none;
     Sort(nullptr, 0, none);
-    CHECK(0 == none.main && 0 == none.pistol && none.extras.empty());
+    CHECK(0 == none.main && 0 == none.pistol && none.others.empty());
 
-    check::Case("the rounds in words");
-    s.hand = 7; s.rounds = 30; s.spare = 3;
-    CHECK("30  |  3 mags" == AmmoText(s));
-    s.spare = 1;
-    CHECK("30  |  1 mag" == AmmoText(s));
-    s.noMagazine = true;
-    CHECK(0 == AmmoText(s).find("empty"));
-    s.noMagazine = false; s.hand = 35; s.rounds = 7; s.spare = 32;       // shells are counted one by one
-    CHECK("7  |  32" == AmmoText(s));
-    s.hand = 42;
-    CHECK(AmmoText(s).empty());
+    check::Case("the colour of CS2's display: the team's, or the one that was chosen");
+    s.team = 3;
+    const Tint blue = TintOf(s);
+    s.team = 2;
+    CHECK(blue.b > blue.r && TintOf(s).r > TintOf(s).b);
+    s.colour = 9;
+    CHECK(TintOf(s).g > 0.99f && TintOf(s).r < 0.3f);
+    s.colour = 99;
+    CHECK(TintOf(s).r == TeamTint(2).r);
+    s.colour = 0;
+
+    check::Case("what the spare rounds come in");
+    CHECK(0 == strcmp("ammo_reserve_shotgun_shell", SpareIcon(35)) && 0 == strcmp("ammo_reserve_magazine", SpareIcon(4)) && 0 == strcmp("ammo_reserve_p90", SpareIcon(19)) && !*SpareIcon(9999));
 
     check::Case("who is alive, and what makes a panel be drawn again");
     State p;
@@ -73,7 +74,10 @@ static void TestSort() {
     p.players[1].alive = false;
     CHECK(teams != Key(p, kTeams) && health == Key(p, kHealth));
     p.health = 20;
-    CHECK(health != Key(p, kHealth) && Key(p, kMap) == Key(s, kMap));
+    const std::string ring = Key(p, kMap);
+    p.icons = "x";
+    CHECK(ring != Key(p, kMap));
+    CHECK(health != Key(p, kHealth) && Key(p, kMap) != Key(s, kMap));
 }
 
 static void RunTests() { TestPlaces(); TestFollow(); TestSort(); }

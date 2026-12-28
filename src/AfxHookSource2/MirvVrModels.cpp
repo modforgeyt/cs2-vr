@@ -1216,4 +1216,13 @@ const char * MagazineModel(int item) {
     return nullptr;
 }
 
+bool ReadData(const Bytes & file, size_t & at, size_t & size) {
+    std::vector<Block> blocks;
+    const Block * data = ReadBlocks(file, blocks) ? Named(blocks, "DATA") : nullptr;
+    if (!data) return false;
+    at = data->at;
+    size = data->size;
+    return true;
+}
+
 } // namespace MirvVrModels

@@ -1,6 +1,7 @@
 #include "stdafx.h"
 
 #include "MirvVrText.h"
+#include "MirvVrIcons.h"
 
 #include <windows.h>
 #include <math.h>

@@ -168,6 +168,20 @@ endif()
 
 add_test(NAME models COMMAND test-models)
 
+# CS2's own icons for the display, with drawings made here. In a folder of its own, because its
+# package has CS2's name.
+add_executable(test-icons test-icons.cpp ../src/AfxHookSource2/MirvVrModels.cpp)
+target_include_directories(test-icons PRIVATE ../src/third-party)
+target_link_libraries(test-icons PRIVATE unpack)
+
+if(MSVC)
+    target_compile_options(test-icons PRIVATE /W4)
+else()
+    target_compile_options(test-icons PRIVATE -Wall -Wextra)
+endif()
+
+add_test(NAME icons COMMAND test-icons)
+
 # The belts and what hangs on them.
 add_executable(test-gear test-gear.cpp ../src/AfxHookSource2/MirvVrGear.cpp)
 

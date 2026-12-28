@@ -43,6 +43,8 @@ void Prepare();
 bool DrawNote(Picture & out);
 // One panel of the display in a match. Always from the same thread.
 bool DrawHud(int panel, const AfxVrHud::State & state, Picture & out);
+// How much of it is CS2's own, in words, for the log. From the same thread.
+std::string HudIcons();
 bool DrawLine(const std::string & text, int width, int height, Picture & out);
 
 } // namespace MirvVrText

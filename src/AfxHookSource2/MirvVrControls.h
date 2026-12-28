@@ -73,11 +73,11 @@ struct Raw {
 
 // And what that comes to.
 //
-//   Vive wands, left    thumb on the pad: walk. Pressed: middle, slow walk; left, scoreboard;
-//                       right, buy menu. Menu button: VR menu
+//   Vive wands, left    thumb on the pad: walk. Pressed: middle, slow walk; left, who is alive
+//                       and the scoreboard; right, buy menu. Menu button: VR menu
 //   Vive wands, right   the pad pressed: left and right, turn; up, jump; down, the other fire;
 //                       middle, magazine out. Menu button: look the weapon over
-//   Windows MR, left    the pad pressed: up, scoreboard; down, buy menu
+//   Windows MR, left    the pad pressed: up, who is alive and the scoreboard; down, buy menu
 //   Windows MR, right   the pad pressed: up, jump; down, the other fire; else look it over
 struct Made {
     bool hasStick = false, stickClick = false, lower = false, upper = false, look = false;
@@ -148,7 +148,8 @@ inline const Binding * Bindings(int & count) {
         { 0, kTrigger,    kPress, kAnyGun | kThrow | kBlade | kC4, "Use: defuse, open, pick up" },
         { 0, kTrigger,    kPress, kPair, "Dual Berettas: fire the left one" },
         { 0, kSqueeze,    kPress, kPlaying | kBeltOff, "Grab: ammo, slide, gun, pin, radio" },
-        { 0, kLower,      kPress, kPlaying | kBeltOff, "Scoreboard" },
+        { 0, kLower,      kTap,   kPlaying | kBeltOff, "Who is alive, on and off" },
+        { 0, kLower,      kHold,  kPlaying | kBeltOff, "Scoreboard" },
         { 0, kUpper,      kTap,   kPlaying | kBeltOff, "Buy menu" },
         { 0, kUpper,      kHold,  kPlaying | kBeltOff, "This VR menu" },
         { 0, kMenu,       kTap,   kPlaying | kBeltOff, "This VR menu" },

@@ -6,11 +6,10 @@
 using namespace AfxVrHud;
 
 static void TestPlaces() {
-    check::Case("map top left, teams top right, guns bottom left, health bottom right, the middle free");
-    const Place m = PlaceOf(kMap), t = PlaceOf(kTeams), g = PlaceOf(kGuns), h = PlaceOf(kHealth);
+    check::Case("map top left without an arm for it, teams top right, health bottom right, the middle free");
+    const Place m = PlaceOf(kMap), t = PlaceOf(kTeams), h = PlaceOf(kHealth);
     CHECK(m.left > 0 && m.up > 0);
     CHECK(t.left < 0 && t.up > 0);
-    CHECK(g.left > 0 && g.up < 0);
     CHECK(h.left < 0 && h.up < 0);
     for (int p = 0; p < kPanels; p++) {
         const Place a = PlaceOf(p);
@@ -41,17 +40,49 @@ static void TestFollow() {
     CHECK(f.pitch > 50.0f);                                              // no time, no move
 }
 
-static void TestSort() {
-    check::Case("what is carried goes to its place");
-    State s;
-    const int all[] = { 42, 4, 7, 43, 43, 44, 49, 9999 };
-    Sort(all, 8, s);
-    CHECK(7 == s.main && 4 == s.pistol);
-    CHECK((std::vector<int>{ 43, 43, 44, 49 }) == s.others);              // the knife is always there
-    State none;
-    Sort(nullptr, 0, none);
-    CHECK(0 == none.main && 0 == none.pistol && none.others.empty());
+static void TestWatch() {
+    check::Case("the map on the arm comes on when it is looked at, and only then");
+    const float eyes[3] = { 0, 1.6f, 0 }, down[3] = { 0, -0.6f, -0.8f }, ahead[3] = { 0, 0, -1 };
+    const float face[3] = { -0.05f, 1.36f, -0.32f };
+    float to[3], away = 0;                                              // from the face to the eyes
+    for (int k = 0; k < 3; k++) { to[k] = eyes[k] - face[k]; away += to[k] * to[k]; }
+    for (int k = 0; k < 3; k++) to[k] /= sqrtf(away);
+    const float back[3] = { -to[0], -to[1], -to[2] };
+    Watch w;
+    CHECK(w.Step(eyes, down, face, to));
+    CHECK(!w.Step(eyes, down, face, back));                              // the palm is up
+    CHECK(w.Step(eyes, ahead, face, to));                                // at the edge of the view, and still seen
+    const float up[3] = { 0, 0.5f, -0.866f };
+    CHECK(!w.Step(eyes, up, face, to));
+    const float far1[3] = { -0.1f, 0.9f, -1.0f };
+    CHECK(!w.Step(eyes, down, far1, to));
+    CHECK(!w.Step(eyes, down, eyes, to));
 
+    check::Case("it does not flicker at the edge");
+    const float side[3] = { 0.857f, 0, 0.515f };                         // 59 degrees off for somebody straight ahead
+    const float near1[3] = { 0, 1.6f, -0.4f };
+    Watch a, b;
+    b.on = true;
+    CHECK(!a.Step(eyes, ahead, near1, side) && b.Step(eyes, ahead, near1, side));
+
+    check::Case("a gun held in front of it puts it out, one beside it does not");
+    const float from[3] = { 0.10f, 1.42f, -0.15f }, over[3] = { -0.20f, 1.55f, -0.18f }, beside[3] = { 0.10f, 1.42f, -0.90f };
+    Watch g;
+    CHECK(!g.Step(eyes, down, face, to, from, over));
+    CHECK(g.Step(eyes, down, face, to, from, beside));
+    const float behind0[3] = { -0.3f, 1.2f, -0.5f }, behind1[3] = { 0.3f, 1.2f, -0.5f };
+    CHECK(g.Step(eyes, down, face, to, behind0, behind1));
+
+    check::Case("how near two lines come");
+    const float p[3] = { 0, 0, 0 }, q[3] = { 1, 0, 0 }, m[3] = { 0.5f, 1, 0 }, n[3] = { 0.5f, 0.25f, 0 }, o[3] = { 3, 0, 0 };
+    CHECK(fabsf(Between(p, q, m, n) - 0.25f) < 1e-5f && fabsf(Between(p, q, o, o) - 2.0f) < 1e-5f && fabsf(Between(p, q, p, q)) < 1e-5f && fabsf(Between(p, p, q, q) - 1.0f) < 1e-5f);
+
+    check::Case("as large as a watch for a soldier, and its ring on the case");
+    CHECK(WatchWide() > 0.085f && WatchWide() < 0.095f);
+}
+
+static void TestState() {
+    State s;
     check::Case("the colour of CS2's display: the team's, or the one that was chosen");
     s.team = 3;
     const Tint blue = TintOf(s);
@@ -62,9 +93,6 @@ static void TestSort() {
     s.colour = 99;
     CHECK(TintOf(s).r == TeamTint(2).r);
     s.colour = 0;
-
-    check::Case("what the spare rounds come in");
-    CHECK(0 == strcmp("ammo_reserve_shotgun_shell", SpareIcon(35)) && 0 == strcmp("ammo_reserve_magazine", SpareIcon(4)) && 0 == strcmp("ammo_reserve_p90", SpareIcon(19)) && !*SpareIcon(9999));
 
     check::Case("who is alive, and what makes a panel be drawn again");
     State p;
@@ -78,7 +106,10 @@ static void TestSort() {
     p.icons = "x";
     CHECK(ring != Key(p, kMap));
     CHECK(health != Key(p, kHealth) && Key(p, kMap) != Key(s, kMap));
+    const std::string bare = Key(p, kMap);
+    p.worn = true;
+    CHECK(bare != Key(p, kMap));
 }
 
-static void RunTests() { TestPlaces(); TestFollow(); TestSort(); }
+static void RunTests() { TestPlaces(); TestFollow(); TestWatch(); TestState(); }
 CHECK_MAIN()

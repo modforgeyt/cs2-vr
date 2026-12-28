@@ -71,7 +71,7 @@ bool g_SessionRunning = false;
 // 0 and 1 are the eyes. 2 is the panel: the main pass's image, which still has the HUD and
 // the demo menu composited into it, carried as a flat quad in space rather than smeared
 // across both eyes at screen depth. See MirvVrXr_RenderThread_SubmitPanel.
-const int kSwapchainCount = 15;
+const int kSwapchainCount = 14;
 const int kPanelSwapchain = 2;
 // Eight pixels of solid white, for the pointer dot. Tiny and its own swapchain, because
 // pointing a quad at a corner of the sheet would draw whatever menu pixel happened to be
@@ -87,9 +87,9 @@ const int kHintSwapchain = 6;                // a few words over the gun or the 
 const int kHintWidth = 640, kHintHeight = 72;
 const int kPadSwapchain = 7;                 // the bomb's keypad
 const int kNoteSwapchain = 8;                // and the note with its code, stuck on the bomb
-const int kHudSwapchain = 9;                 // the four panels of MirvVrHud.h
-const int kSignSwapchain = 13;               // the sign in front of the two sides, see MirvVrXrStage.inl
-const int kDarkSwapchain = 14;               // and the blink on the way there
+const int kHudSwapchain = 9;                 // the three panels of MirvVrHud.h
+const int kSignSwapchain = 12;               // the sign in front of the two sides, see MirvVrXrStage.inl
+const int kDarkSwapchain = 13;               // and the blink on the way there
 const int kDarkTexels = 16;
 const int kMostOwnQuads = 12;
 
@@ -185,6 +185,9 @@ struct FrameRecord {
     // The display of MirvVrHud.h: which way it points, and how big it is.
     bool hud = false, alive = false;
     float hudYaw = 0.0f, hudPitch = 0.0f, hudSize = 1.0f, hudSpread = 1.0f;
+    bool hudList = false;                      // with who is alive
+    bool hudWorn = false, hudRead = false;     // the map is on the arm, and is being looked at
+    XrPosef hudWatch = {};
 
     bool menuOpen = false;
     XrPosef menuPose = {};
@@ -1975,7 +1978,7 @@ void PrintControls() {
         "                     at the radio on your chest: hold it to talk; the trigger is its button.\n"
         "                     at the front of the gun: hold it with both hands; the trigger crouches.\n"
         "                     anywhere else: crouch  (held)\n"
-        "    A (X)            scoreboard  (held)\n"
+        "    A (X)            who is alive, on and off.  held: the scoreboard\n"
         "    B (Y)            buy menu\n"
         "    trackpad         the VR menu.  held: Escape\n"
         "                     no trackpad: the menu button, or hold the stick down\n"
@@ -1989,7 +1992,7 @@ void PrintControls() {
         "    trackpad         look the weapon over (inspect).  no trackpad: push the stick up\n"
         "  With the belt turned off in the VR menu: stick up and down and the right\n"
         "  trackpad change weapon (hold it to inspect). With the hand reload off: the stick click reloads.\n"
-        "  Vive wands: walk with a thumb on the left pad; press it left for the scoreboard, right to\n"
+        "  Vive wands: walk with a thumb on the left pad; press it left for who is alive, right to\n"
         "  buy, in the middle for slow walk. Press the right pad left and right to turn, up to jump,\n"
         "  down for the other fire, in the middle for the magazine. Right menu button: inspect.\n"
         "  Windows MR: the left pad pressed up is A and down is B; so is the right one, else inspect.\n"
@@ -2785,6 +2788,7 @@ void StickAim(float dt, int & sentX, int & sentY) {
 void StopPlaying() {
     g_ReloadOrDrop = AfxVrPlay::TapOrHold();
     g_PadHold = AfxVrPlay::TapOrHold();
+    g_ListOrScore = AfxVrPlay::TapOrHold();
     StopBody();
     StopBomb();
     g_ScoreboardUp = false;
@@ -3383,6 +3387,10 @@ void PublishFrameRecord(const XrView * rendered) {
     record.hudPitch = g_HudFollow.pitch;
     record.hudSize = 0.01f * (float)g_Settings.hudSize;
     record.hudSpread = g_PanelSpread;
+    record.hudList = g_ListOpen;
+    record.hudWorn = g_WatchWorn;
+    record.hudRead = g_Watch.on;
+    record.hudWatch = g_WatchPose;
     record.menuOpen = g_VrMenuOpen;
     record.menuPose = g_VrMenuPose;
     { const float t = AfxVrSettings::ClampFloat((float)(NowSeconds() - g_VrMenuSince) / 0.18f, 0.0f, 1.0f, 1.0f); record.menuGrown = 0.35f + 0.65f * (1.0f - (1.0f - t) * (1.0f - t)); }

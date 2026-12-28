@@ -562,9 +562,23 @@ void Weigh(const Fig::Build & b, int part, const float at[3], Skin & out) {
 
 Girth GirthOf(const Mesh & figure, const std::vector<Skin> & skin, const Fig::Build & build) {
     // Of what the trunk of the body moves: arms and legs do not count.
-    std::vector<float> side, front, back, chest;
+    std::vector<float> side, front, back, chest, armOut, armIn, armSide;
+    Fig::Frame rest[Fig::kBones];
+    Fig::Rest(build, rest);
+    const Fig::Frame & hand = rest[Fig::Of(0, Fig::kHand)];
+    const Fig::V3 down = rest[Fig::Of(0, Fig::kForearm)].turn.y, out = Fig::Unit(hand.turn.z - down * Fig::Dot(hand.turn.z, down), rest[Fig::Of(0, Fig::kForearm)].turn.z), across = Fig::Cross(down, out);
     for (size_t i = 0; i < figure.vertices.size() && i < skin.size(); i++) {
-        float trunk = 0;
+        float trunk = 0, arm = 0;
+        for (int k = 0; k < 4; k++) if (skin[i].bone[k] >= Fig::Of(0, Fig::kForearm) && skin[i].bone[k] <= Fig::Of(0, Fig::kHand)) arm += skin[i].share[k];
+        if (arm > 0.6f) {
+            const Fig::V3 p = Fig::Vec(figure.vertices[i].at) - hand.at;
+            if (fabsf(Fig::Dot(p, down) + kWatchUp) < 0.022f) {
+                const float o = Fig::Dot(p, out), a = fabsf(Fig::Dot(p, across));
+                armSide.push_back(a);
+                if (a < 0.02f) (o > 0 ? armOut : armIn).push_back(fabsf(o));
+            }
+            continue;
+        }
         for (int k = 0; k < 4; k++) if (skin[i].bone[k] <= Fig::kChest) trunk += skin[i].share[k];
         if (trunk < 0.6f) continue;
         const float * at = figure.vertices[i].at, y = at[1] - (build.eyes.y - 0.62f), z = at[2] - build.eyes.z - kBehind;
@@ -582,6 +596,9 @@ Girth GirthOf(const Mesh & figure, const std::vector<Skin> & skin, const Fig::Bu
     g.ahead = most(front, g.ahead, 0.10f, 0.25f);
     g.behind = most(back, g.behind, 0.10f, 0.25f);
     g.chest = most(chest, g.chest, 0.10f, 0.25f);
+    g.armOut = most(armOut, g.armOut, 0.022f, 0.065f);
+    g.armIn = most(armIn, g.armIn, 0.022f, 0.065f);
+    g.armSide = most(armSide, g.armSide, 0.022f, 0.065f);
     return g;
 }
 

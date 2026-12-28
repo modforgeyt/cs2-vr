@@ -237,6 +237,8 @@ AfxVrPlay::TapOrHold g_PadHold;
 bool g_UpperTapped = false;                  // the left B, or Y, was tapped: see ProcessInput
 bool g_Crouching = false, g_PrevPad = false;
 bool g_ScoreboardUp = false;
+bool g_ListOpen = false;                     // who is alive: a tap on the left A, or X
+AfxVrPlay::TapOrHold g_ListOrScore;
 XrPosef g_ScorePose = {};
 
 // The trigger that closed a menu is still down when the game gets the hands back, and must
@@ -564,7 +566,9 @@ void PlayingInput(float dt) {
     }
     g_PrevWalkToggle = walkPress;
 
-    const bool score = GetPressed(g_PrevAction);             // left A (X)
+    // The left A, or X: a tap shows who is alive or takes that away, and held it is the scoreboard.
+    if (1 == g_ListOrScore.Step(GetPressed(g_PrevAction), NowSeconds(), 0.35)) { g_ListOpen = !g_ListOpen; Buzz(0, 0.3f, 15.0f); }
+    const bool score = g_ListOrScore.down && g_ListOrScore.fired;
     if (score && !g_ScoreboardUp) {
         std::lock_guard<std::mutex> lock(g_ViewMutex);
         if (g_ViewsValid) g_ScorePose = InFrontOf(MiddleOf(g_Views), g_MenuDistanceMetres);

@@ -153,6 +153,38 @@ void RadioLights(const Pen & p) {
     lamp.In(Shift(0.0015f, kRadioY, -0.004f)).Lathe({ V2(0.0030f, -0.001f), V2(0.0030f, 0.0020f), V2(0.0022f, 0.0036f), V2(0, 0.0043f) }, 16);
 }
 
+// The map's case, round, as wide as the ring of MirvVrHud.h: a bezel, a dark glass in it that the
+// map is laid over, a crown on the side of the hand and four bumpers.
+void Watch(const Pen & p) {
+    const Pen shell = p.With(kPolymer, 0xd8d8dc), rubber = p.With(kRubber, 0xb0b0b4);
+    shell.Lathe({ V2(0, 0), V2(0.0340f, 0), V2(0.0440f, 0.0022f), V2(0.0462f, 0.0045f), V2(0.0462f, 0.0098f), V2(0.0452f, 0.0112f) }, 56, 0.2f);
+    p.With(kSteel, 0xd0d0d4).Lathe({ V2(0.0454f, 0.0100f), V2(0.0466f, 0.0104f), V2(0.0466f, 0.0118f), V2(0.0448f, 0.0136f), V2(0.0412f, 0.0140f), V2(0.0404f, 0.0132f), V2(0.0402f, 0.0116f) }, 56, 0.35f);
+    p.With(kGlass, 0x2a3036).Lathe({ V2(0.0406f, 0.0112f), V2(0.0403f, 0.0122f), V2(0.0200f, 0.0126f), V2(0, 0.0127f) }, 56);
+    for (int i = 0; i < 4; i++) {
+        const Pen at = rubber.In(About(1, 45.0f + 90.0f * (float)i));
+        at.Box(0.0462f, 0.0064f, 0, 0.0030f, 0.0050f, 0.0125f, 0.0022f, 1, 3);
+        for (int k = -1; k <= 1; k++) at.Box(0.0488f, 0.0064f, 0.0060f * (float)k, 0.0010f, 0.0036f, 0.0014f, 0.0008f);
+    }
+    p.With(kSteel).Rod(V3(0.0455f, 0.0064f, 0), V3(0.0520f, 0.0064f, 0), 0.0042f, 20, 0.0008f);
+    for (int s = -1; s <= 1; s += 2) shell.Box(0, 0.0036f, 0.0440f * (float)s, 0.0165f, 0.0036f, 0.0050f, 0.0020f, 1, 3);
+}
+// Its strap, closed round the arm.
+void WatchStrap(const Pen & p, bool ct) {
+    std::vector<Step> round;
+    for (int i = 0; i < 48; i++) { const float a = 2 * kPi * (float)i / 48; const V3 out(0, cosf(a), sinf(a)); const Step s = { out * (kArm + 0.0015f), V3(1, 0, 0), out }; round.push_back(s); }
+    const Pen band = ct ? p.With(kWebbing, 0x6a6e76) : p.With(kLeather, 0xb08a60);
+    band.Strap(round, 0.0150f, 0.0015f, true);
+    std::vector<Step> under;
+    for (int i = 15; i <= 33; i++) { Step s = round[(size_t)i]; s.at = s.out * (kArm + 0.0042f); under.push_back(s); }
+    band.Strap(under, 0.0125f, 0.0012f, false);
+    if (!ct) for (int s = -1; s <= 1; s += 2) p.With(kPaper, kTan).Stitches(under, 0.0100f * (float)s, 0.0013f, 0.0036f, 0.0018f, 0.0005f);
+    // The buckle on the inside, and the loop for what is left over.
+    const float y = -(kArm + 0.0065f);
+    for (int s = -1; s <= 1; s += 2) p.With(kSteel).Box(0.0150f * (float)s, y, 0.004f, 0.0016f, 0.0016f, 0.0095f, 0.0012f);
+    for (int s = -1; s <= 1; s += 2) p.With(kSteel).Box(0, y, 0.004f + 0.0090f * (float)s, 0.0150f, 0.0016f, 0.0014f, 0.0012f);
+    band.Box(0, y + 0.0006f, 0.0230f, 0.0145f, 0.0024f, 0.0032f, 0.0014f);
+}
+
 // The strap over a shoulder, `a` along its curve: see Rig.
 V3 OverShoulder(float x, float a, bool body) {
     const V3 from = Chest(x, body);
@@ -1162,6 +1194,8 @@ bool Draw(int thing, const Pen & p) {
     case kRadio: RadioSet(p); return true;
     case kRadioLight: RadioLights(p); return true;
     case kRadioClipT: case kRadioClipCt: RadioClip(p, kRadioClipCt == thing); return true;
+    case kWatch: Watch(p); return true;
+    case kWatchStrapT: case kWatchStrapCt: WatchStrap(p, kWatchStrapCt == thing); return true;
     case kBox: BeltBox(p, false); Centre(p.out); return true;
     case kGlowBall: p.With(kPlastic, 0xffffff).Lathe({ V2(0, -1), V2(0.38f, -0.92f), V2(0.71f, -0.71f), V2(0.92f, -0.38f), V2(1, 0), V2(0.92f, 0.38f), V2(0.71f, 0.71f), V2(0.38f, 0.92f), V2(0, 1) }, 20); return true;
     }

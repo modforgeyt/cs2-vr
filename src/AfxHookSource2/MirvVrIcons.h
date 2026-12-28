@@ -601,21 +601,7 @@ inline bool Words(const MirvVrModels::Bytes & file, std::string & out) {
     return true;
 }
 
-const char * const kEquipment = "panorama/images/icons/equipment/", * const kHud = "panorama/images/hud/", * const kUi = "panorama/images/icons/ui/";
-
-// The name of a weapon's icon, by CS2's own item number.
-inline const char * NameOf(int item) {
-    static const struct { int item; const char * name; } all[] = {
-        { 1, "deagle" }, { 2, "elite" }, { 3, "fiveseven" }, { 4, "glock" }, { 7, "ak47" }, { 8, "aug" }, { 9, "awp" }, { 10, "famas" },
-        { 11, "g3sg1" }, { 13, "galilar" }, { 14, "m249" }, { 16, "m4a1" }, { 17, "mac10" }, { 19, "p90" }, { 23, "mp5sd" }, { 24, "ump45" },
-        { 25, "xm1014" }, { 26, "bizon" }, { 27, "mag7" }, { 28, "negev" }, { 29, "sawedoff" }, { 30, "tec9" }, { 31, "taser" }, { 32, "hkp2000" },
-        { 33, "mp7" }, { 34, "mp9" }, { 35, "nova" }, { 36, "p250" }, { 38, "scar20" }, { 39, "sg556" }, { 40, "ssg08" }, { 41, "knifegg" }, { 42, "knife" },
-        { 43, "flashbang" }, { 44, "hegrenade" }, { 45, "smokegrenade" }, { 46, "molotov" }, { 47, "decoy" }, { 48, "incgrenade" }, { 49, "c4" }, { 59, "knife_t" },
-        { 60, "m4a1_silencer" }, { 61, "usp_silencer" }, { 63, "cz75a" }, { 64, "revolver" },
-    };
-    for (const auto & a : all) if (a.item == item) return a.name;
-    return nullptr;
-}
+const char * const kHud = "panorama/images/hud/", * const kUi = "panorama/images/icons/ui/";
 
 // The icons of one installed game. For one thread.
 class Set {
@@ -627,7 +613,7 @@ public:
         m_Folder = folder;
         m_Icons.clear();
         m_Package = MirvVrModels::Package();
-        m_Open = !folder.empty() && m_Package.Open(folder + "/pak01_dir.vpk", { "panorama/images/icons/equipment", "panorama/images/icons/ui", "panorama/images/hud" }) && m_Package.Count() > 0;
+        m_Open = !folder.empty() && m_Package.Open(folder + "/pak01_dir.vpk", { "panorama/images/icons/ui", "panorama/images/hud" }) && m_Package.Count() > 0;
         m_Read = m_Missed = 0;
     }
     bool Open() const { return m_Open; }
@@ -647,7 +633,6 @@ public:
         else { icon = Icon(); m_Missed++; }
         return icon;
     }
-    const Icon & OfItem(int item) { static const Icon none; const char * name = NameOf(item); return name ? Of(std::string(kEquipment) + name) : none; }
 private:
     MirvVrModels::Package m_Package;
     std::map<std::string, Icon> m_Icons;

@@ -335,16 +335,21 @@ Only you see it, in the headset:
 
 | | |
 |---|---|
-| Top left | the minimap, CS2's own |
-| Top right | who is still alive, T and CT. It never says where anybody is |
-| Bottom left | your main gun and, smaller, your pistol, then your grenades and the bomb |
+| Your left wrist | the minimap, CS2's own, in a wristband. It lights up when you look at it, like a watch, and turns to stay upright |
 | Bottom right | your health, armor and money |
+| Top right | who is still alive, T and CT, after a tap on the left A (Quest: X). Tap again and it is gone. It never says where anybody is |
+
+Your weapons are on your belt and in your hand, so the display does not repeat them. How many rounds are left in
+the gun is not shown either. The number on your left hip is what you have left to reload with.
 
 It has CS2's look: its icons, opened in your installed CS2 while it runs, and the HUD color you chose there. An
 icon that cannot be read is drawn by the mod instead. The letters are Windows' own, because CS2's are sealed.
 
-VR menu, Play page: Display in a match changes between this one and CS2's own, and the two rows under it make it
-bigger and move its corners apart.
+With both hands on a gun the wristband is turned away from you. Let go with the left hand for a look. The map stays
+dark while your gun is in front of it. While you are dead, or the left controller is off, it is at the top left.
+
+VR menu, Body page: Minimap puts it at the top left for good. Play page: Display in a match changes between this
+one and CS2's own, which has the rounds as well, and the other rows make it bigger and move its corners apart.
 
 ### On the PC's screen
 
@@ -368,7 +373,7 @@ others come after it.
 | Trigger | use: defuse, open, pick up the bomb; the radio's channel while you hold it; the left one of the Dual Berettas | fire, slash, throw, plant |
 | Index finger | the keys of the bomb's keypad | |
 | Grip squeeze | grab: ammo, the slide, a grenade's pin, the lighter, the front of the gun, the walkie-talkie | take from the belt |
-| A | scoreboard while held | jump |
+| A | tap: who is alive, on and off; hold: the scoreboard | jump |
 | B | tap, buy menu; hold, VR menu | second fire: scope, silencer, stab, short throw |
 | Trackpad press | VR menu; hold for Escape | look at your weapon |
 
@@ -380,7 +385,7 @@ trackpads. The VR menu is **hold Y**. The left menu button does it too, where St
 | | Left | Right |
 |---|---|---|
 | Thumb on the pad | walk | |
-| Pad pressed left / right | scoreboard / buy menu | turn |
+| Pad pressed left / right | who is alive (hold: scoreboard) / buy menu | turn |
 | Pad pressed up / down | | jump / second fire |
 | Pad pressed in the middle | slow walk on / off | old magazine out; hold to drop the gun |
 | Menu button | VR menu; hold for Escape | look at your weapon |
@@ -423,6 +428,7 @@ Start a match in Practice, first with bots off, and stop at the first check that
 7. The same with a Nova, an AWP, a Negev and the R8 revolver.
 8. Pull the trigger halfway through a reload: it must not fire. Then pull the slide of a loaded AK-47
    and Glock four times. Three rounds should fly out, and CS2's own number should go down by three.
+   To see that number, set Display in a match to CS2's.
    Pump a loaded Nova the same way. Fire with your left hand on the gun: nothing may fly out.
 9. Take the knife: a swing slashes once, a thrust stabs once, and walking or reaching for the
    belt does nothing. Press the right trackpad (Quest: right stick up) to inspect it.
@@ -437,9 +443,12 @@ Start a match in Practice, first with bots off, and stop at the first check that
     sights. Each should be steadier than the one before. Is one hand too shaky, or not enough? Do
     the same with a Glock, which should be fine in one.
 15. On your private server, ask a friend whether your name says [VR].
-16. In a match, does the display show CS2's icons for your guns, grenades, health and armor? In Competitive,
-    let the sides switch: do you see your team through your own character's eyes, and does the view hold still?
-17. On the server, grab the radio and talk to a friend on your team. Let go: they must hear nothing. With the
+16. In a match, look at your left wrist as at a watch. Does the minimap light up in the ring, whole and upright, and
+    does the wristband sit on your sleeve? Tap the left A (Quest: X): does the list of who is alive come and go, and
+    does holding it still show the scoreboard? Are the icons for health and armor CS2's?
+17. In Competitive, let the sides switch: do you see your team through your own character's eyes, and does the view
+    hold still?
+18. On the server, grab the radio and talk to a friend on your team. Let go: they must hear nothing. With the
     VR add-on, switch to red and ask somebody on the other side.
 
 Then close the game and send back `game\csgo\console.log`. It has the frame timing, a line for

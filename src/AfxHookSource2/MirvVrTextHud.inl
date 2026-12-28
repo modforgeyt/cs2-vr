@@ -67,66 +67,6 @@ struct Glass {
     }
 };
 
-// The side of a gun, out of the mod's own model of it, pale and lit from above.
-struct GunPicture { int w = 0, h = 0; std::vector<float> a, light; };
-const GunPicture & PictureOf(int item) {
-    static std::vector<std::pair<int, GunPicture>> all;          // the one thread that draws
-    for (const auto & p : all) if (p.first == item) return p.second;
-    all.push_back({ item, GunPicture() });
-    GunPicture & out = all.back().second;
-    MirvVrGear::Mesh mesh;
-    if (!MirvVrGear::Build(MirvVrGear::kWeapon + item, mesh) || mesh.vertices.empty()) return out;
-    float lo[3] = { 1e9f, 1e9f, 1e9f }, hi[3] = { -1e9f, -1e9f, -1e9f };
-    for (const MirvVrGear::Vertex & v : mesh.vertices) for (int k = 0; k < 3; k++) { lo[k] = std::min(lo[k], v.at[k]); hi[k] = std::max(hi[k], v.at[k]); }
-    const float longest = hi[2] - lo[2], tall = hi[1] - lo[1];
-    if (!(longest > 0.01f && tall > 0.005f)) return out;
-    const int fine = 3, w = 600, h = std::min(260, std::max(40, (int)(600 * tall / longest) + 1));
-    const float scale = std::min((w * fine - 2) / longest, (h * fine - 2) / tall);
-    const int W = w * fine, H = h * fine;
-    std::vector<float> depth((size_t)W * H, -1e9f), light((size_t)W * H, 0.0f);
-    for (size_t i = 0; i + 2 < mesh.indices.size(); i += 3) {
-        float x[3], y[3], z[3], n = 0;
-        for (int k = 0; k < 3; k++) {
-            const MirvVrGear::Vertex & v = mesh.vertices[mesh.indices[i + k]];
-            x[k] = (hi[2] - v.at[2]) * scale + 1; y[k] = (hi[1] - v.at[1]) * scale + 1; z[k] = v.at[0];
-            n += (0.62f + 0.38f * v.out[1] + 0.12f * fabsf(v.out[0])) / 3;
-        }
-        const float area = (x[1] - x[0]) * (y[2] - y[0]) - (x[2] - x[0]) * (y[1] - y[0]);
-        if (fabsf(area) < 1e-6f) continue;
-        const int x0 = std::max(0, (int)std::min(x[0], std::min(x[1], x[2]))), x1 = std::min(W - 1, (int)std::max(x[0], std::max(x[1], x[2])) + 1);
-        const int y0 = std::max(0, (int)std::min(y[0], std::min(y[1], y[2]))), y1 = std::min(H - 1, (int)std::max(y[0], std::max(y[1], y[2])) + 1);
-        for (int py = y0; py <= y1; py++) for (int pq = x0; pq <= x1; pq++) {
-            const float a = ((x[1] - pq) * (y[2] - py) - (x[2] - pq) * (y[1] - py)) / area, b = ((x[2] - pq) * (y[0] - py) - (x[0] - pq) * (y[2] - py)) / area, c = 1 - a - b;
-            if (a < 0 || b < 0 || c < 0) continue;
-            const float d = a * z[0] + b * z[1] + c * z[2];
-            const size_t at = (size_t)py * W + pq;
-            if (d > depth[at]) { depth[at] = d; light[at] = n; }
-        }
-    }
-    out.w = w; out.h = h;
-    out.a.assign((size_t)w * h, 0.0f); out.light.assign((size_t)w * h, 0.0f);
-    for (int py = 0; py < H; py++) for (int pq = 0; pq < W; pq++) {
-        const size_t at = (size_t)py * W + pq, to = (size_t)(py / fine) * w + pq / fine;
-        if (depth[at] > -1e8f) { out.a[to] += 1.0f; out.light[to] += light[at]; }
-    }
-    for (size_t i = 0; i < out.a.size(); i++) if (out.a[i] > 0) { out.light[i] /= out.a[i]; out.a[i] /= fine * fine; }
-    return out;
-}
-void DrawGun(Glass & g, int item, float l, float t, float r, float b, float strong) {
-    const GunPicture & p = PictureOf(item);
-    if (!p.w) return;
-    const float scale = std::min((r - l) / p.w, (b - t) / p.h), w = p.w * scale, h = p.h * scale, x0 = (l + r - w) * 0.5f, y0 = (t + b - h) * 0.5f;
-    for (int y = (int)y0; y < (int)(y0 + h); y++) for (int x = (int)x0; x < (int)(x0 + w); x++) {
-        // The mean of what falls on this point.
-        const int sx0 = (int)((x - x0) / scale), sx1 = std::max(sx0 + 1, (int)((x + 1 - x0) / scale)), sy0 = (int)((y - y0) / scale), sy1 = std::max(sy0 + 1, (int)((y + 1 - y0) / scale));
-        float a = 0, light = 0; int n = 0;
-        for (int sy = std::max(0, sy0); sy < std::min(p.h, sy1); sy++) for (int sx = std::max(0, sx0); sx < std::min(p.w, sx1); sx++) { const size_t i = (size_t)sy * p.w + sx; a += p.a[i]; light += p.light[i] * p.a[i]; n++; }
-        if (!n || a <= 0) continue;
-        const float s = light / a;
-        g.Dot(x, y, { 0.90f * s, 0.94f * s, 0.99f * s }, a / n * strong);
-    }
-}
-
 const wchar_t * const kHudFace = L"Bahnschrift";
 
 // CS2's own icons, out of the installed game. For the one thread that draws.
@@ -160,11 +100,11 @@ float DrawIcon(Glass & g, const MirvVrIcons::Icon & p, float l, float t, float r
 const MirvVrIcons::Icon & HudIcon(const char * name) { return Icons().Of(std::string(MirvVrIcons::kHud) + name); }
 const MirvVrIcons::Icon & UiIcon(const char * name) { return Icons().Of(std::string(MirvVrIcons::kUi) + name); }
 
-// The dark behind CS2's display: no frame, strongest at the outer edge of the view and gone
-// towards the middle.
-void Shade(Glass & g, float t, float b, bool left) {
+// The dark behind CS2's display: no frame, strongest at the outer edge of the view, which is the
+// right one, and gone towards the middle.
+void Shade(Glass & g, float t, float b) {
     for (int y = std::max(0, (int)t); y < std::min(g.h, (int)b); y++) for (int x = 0; x < g.w; x++) {
-        const float in = (left ? x + 0.5f : g.w - x - 0.5f) / g.w;
+        const float in = (g.w - x - 0.5f) / g.w;
         const float side = std::min(in / 0.03f, 1.0f) * (in < 0.70f ? 1.0f : std::max(0.0f, 1.0f - (in - 0.70f) / 0.30f));
         const float end = std::min(std::min(y + 0.5f - t, b - y - 0.5f) / 14.0f, 1.0f);
         const float soft = side * side * (3 - 2 * side);
@@ -172,7 +112,7 @@ void Shade(Glass & g, float t, float b, bool left) {
     }
 }
 
-const Colour kNameCt = { 0.710f, 0.831f, 0.933f }, kNameT = { 0.918f, 0.820f, 0.541f }, kGone = { 0.55f, 0.57f, 0.60f }, kBomb = { 1.0f, 0.694f, 0.212f }, kCritical = { 1.0f, 0.16f, 0.12f };
+const Colour kNameCt = { 0.710f, 0.831f, 0.933f }, kNameT = { 0.918f, 0.820f, 0.541f }, kGone = { 0.55f, 0.57f, 0.60f }, kCritical = { 1.0f, 0.16f, 0.12f };
 
 void DrawTeams(const AfxVrHud::State & s, Glass & g) {
     const int teams[2] = { 2, 3 };
@@ -212,88 +152,12 @@ void DrawTeams(const AfxVrHud::State & s, Glass & g) {
     });
 }
 
-// A weapon's icon, or the side of the mod's own model where CS2's cannot be read. Says how much
-// of its place it takes, from the left.
-float DrawWeapon(Glass & g, int item, float l, float t, float r, float b, const Colour & c, bool held) {
-    const float w = DrawIcon(g, Icons().OfItem(item), l, t, r, b, held ? Mixed(c, kWhite, 0.45f) : c, held ? 1.0f : 0.55f, false);
-    if (w > 0) return w;
-    DrawGun(g, item, l, t, r, b, held ? 1.0f : 0.62f);
-    return r - l;
-}
-
-void DrawGuns(const AfxVrHud::State & s, Glass & g) {
-    const Colour c = Of(AfxVrHud::TintOf(s));
-    const bool first = s.main && s.hand == s.main, second = s.pistol && s.hand == s.pistol;
-    if (s.main) Shade(g, 2, 208, true);
-    if (s.pistol) Shade(g, 212, 290, true);
-    if (!s.others.empty()) Shade(g, 294, 352, true);
-    if (first) g.Box(6, 12, 13, 198, 3, c, 1.0f);
-    if (second) g.Box(6, 220, 13, 282, 3, c, 1.0f);
-    if (s.main) DrawWeapon(g, s.main, 34, 18, 390, 140, c, first);
-    const int name = s.pistol ? 34 + (int)DrawWeapon(g, s.pistol, 34, 225, 176, 277, c, second) + 16 : 0;
-    // What is left for the one in the hand: the rounds in it, and what the others come in.
-    const AfxVrBody::Gun * a = AfxVrBody::GunByIndex(s.main), * b = AfxVrBody::GunByIndex(s.pistol), * hand = AfxVrBody::GunByIndex(s.hand);
-    const bool counts = (first || second) && hand && AfxVrBody::kFeedNone != hand->feed && s.rounds >= 0;
-    const bool few = counts && (s.noMagazine || s.rounds * 4 <= AfxVrBody::AmmoFor(hand).rounds);
-    // At the end of its row, behind the name.
-    const float at = first ? 143.0f : 221.0f, end = 460.0f;
-    bool spare = false;
-    if (counts && s.spare >= 0) spare = DrawIcon(g, HudIcon(AfxVrHud::SpareIcon(s.hand)), end + 12, at + 14, end + 40, at + 47, s.spare ? c : kCritical, 0.95f, true) > 0;
-    // The rest of the belt, one by one.
-    float x = 34;
-    std::string rest;
-    std::vector<std::pair<float, int>> twos;
-    for (size_t i = 0; i < s.others.size(); i++) {
-        const int item = s.others[i];
-        int many = 0;
-        bool before = false;
-        for (size_t k = 0; k < s.others.size(); k++) if (s.others[k] == item) { many++; before = before || k < i; }
-        if (before) continue;
-        const float w = DrawIcon(g, Icons().OfItem(item), x, 305, x + 64, 340, 49 == item ? kBomb : s.hand == item ? Mixed(c, kWhite, 0.45f) : c, s.hand == item || 49 == item ? 1.0f : 0.80f, false);
-        if (w > 0) {
-            x += w + 8;
-            if (many > 1) { twos.push_back(std::make_pair(x, many)); x += 24; }
-            x += 16;
-        } else {
-            const AfxVrBody::Gun * gun = AfxVrBody::GunByIndex(item);
-            if (!rest.empty()) rest += ", ";
-            if (many > 1) rest += std::to_string(many) + " ";
-            rest += std::string(gun ? gun->name : "") + (many > 1 ? "s" : "");
-        }
-    }
-    const COLORREF bright = RGB(255, 255, 255), dim = Ref(Mixed(c, { 0.6f, 0.6f, 0.6f }, 0.35f)), low = RGB(255, 74, 60);
-    g.Words([&](Canvas & w) {
-        if (a) w.Text(a->name, 34, 143, 270, 60, 40, DT_LEFT, first ? bright : dim, first, kHudFace);
-        const std::string rounds = !counts ? "" : s.noMagazine ? "empty" : std::to_string(s.rounds);
-        const int tall = s.noMagazine ? 36 : first ? 62 : 54, wide = counts ? w.Wide(rounds, tall, true, kHudFace) : 0;
-        if (b) {
-            // As large as fits before the rounds.
-            const int room = (second && counts ? (int)end - wide - 14 : 570) - name;
-            int size = 36;
-            while (size > 22 && w.Wide(b->name, size, second, kHudFace) > room) size--;
-            w.Text(b->name, name, 223, room, 56, size, DT_LEFT, second ? bright : dim, second, kHudFace);
-        }
-        if (counts) {
-            w.Text(rounds, (int)end - 160, (int)at - 4, 160, 68, tall, DT_RIGHT, few ? low : bright, true, kHudFace);
-            if (s.spare >= 0) {
-                const std::string left = std::to_string(s.spare);
-                if (spare) w.Text(left, (int)end + 46, (int)at + 2, 74, 56, 38, DT_LEFT, s.spare ? Ref(c) : low, true, kHudFace);
-                else w.Text(left + (AfxVrBody::kFeedShells == hand->feed ? "" : 1 == s.spare ? " mag" : " mags"), (int)end + 12, (int)at + 3, 108, 54, 30, DT_LEFT, s.spare ? Ref(c) : low, true, kHudFace);
-            }
-        }
-        for (const auto & t : twos) w.Text(std::to_string(t.second), (int)t.first, 299, 28, 46, 32, DT_LEFT, bright, true, kHudFace);
-        int size = 26;
-        while (size > 18 && w.Wide(rest, size, false, kHudFace) > 560 - (int)x) size--;
-        w.Text(rest, (int)x, 300, 570 - (int)x, 46, size, DT_LEFT, dim, false, kHudFace);
-    });
-}
-
 void DrawHealth(const AfxVrHud::State & s, Glass & g) {
     const Colour mine = Of(AfxVrHud::TintOf(s));
     const float part = std::min(std::max((float)s.health / 100.0f, 0.0f), 1.0f);
     const bool low = s.health <= 20;
     const Colour c = low ? kCritical : mine;
-    Shade(g, 2, 212, false);
+    Shade(g, 2, 212);
     g.Box(487, 12, 494, 202, 3, c, 1.0f);
     if (!(DrawIcon(g, HudIcon("health_cross"), 100, 46, 144, 90, c, 1.0f, true) > 0)) {
         g.Box(101, 60, 143, 75, 2, c, 1.0f);
@@ -315,7 +179,8 @@ void DrawHealth(const AfxVrHud::State & s, Glass & g) {
     });
 }
 
-// A ring with a point at the top, for CS2's own round map to sit in.
+// A ring for CS2's own round map to sit in, with a point at the top. In the case on the arm it is
+// a ring alone.
 void DrawRing(const AfxVrHud::State & s, Glass & g) {
     const Colour line = Of(AfxVrHud::TintOf(s));
     using namespace AfxVrHud;
@@ -324,7 +189,7 @@ void DrawRing(const AfxVrHud::State & s, Glass & g) {
     const float up = kRingY - kRingPoint, cosine = outer / up, sine = sqrtf(1.0f - cosine * cosine);
     for (int y = 0; y < g.h; y++) for (int x = 0; x < g.w; x++) {
         const float dx = fabsf(x + 0.5f - kRingX), dy = kRingY - (y + 0.5f), r = sqrtf(dx * dx + dy * dy);
-        const bool point = -dx * cosine + dy * sine > 0.0f;
+        const bool point = !s.worn && -dx * cosine + dy * sine > 0.0f;
         const float out = point ? dx * sine + dy * cosine - outer : r - outer;
         const float hole = kRingHole - r;
         const float a = std::min(std::max(0.5f - out, 0.0f), 1.0f) * std::min(std::max(0.5f - hole, 0.0f), 1.0f);
@@ -341,7 +206,6 @@ bool DrawHud(int panel, const AfxVrHud::State & state, Picture & out) {
     Glass g(AfxVrHud::PanelWidth(panel), AfxVrHud::PanelHeight(panel));
     switch (panel) {
     case AfxVrHud::kTeams:  DrawTeams(state, g); break;
-    case AfxVrHud::kGuns:   DrawGuns(state, g); break;
     case AfxVrHud::kHealth: DrawHealth(state, g); break;
     default:                DrawRing(state, g); break;
     }

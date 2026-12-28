@@ -108,8 +108,10 @@ change made here.
     graphics settings.
   - The mod starts beside a private server on the same PC.
 - 1.3.0:
-  - The display in a match has CS2's look, with its own icons for guns, grenades, health and armor, read from the
-    installed game while it runs. Each icon that cannot be read is drawn by the mod, as before.
+  - The display in a match: the minimap is on a wristband on the left arm and lights up when it is looked at. Who
+    is alive comes and goes with a tap on the left A (X); held, that button is still the scoreboard. The guns,
+    grenades and rounds are not in it any more. It has CS2's look, with its own icons for health, armor and the
+    teams, read from the installed game while it runs. What cannot be read is drawn by the mod.
   - Picking a side: standing in front of CS2's own T and CT, life-size, and pointing at one.
   - The teams coming on, at the start and at a side switch: through the eyes of the player's own character, with a
     view that holds still. One setting puts both back on CS2's screen.

@@ -93,6 +93,8 @@ enum Thing {
     kRadio,                          // the walkie-talkie, its front to -z and its antenna up
     kRadioLight,                     // what is coloured on it, white to be tinted: lamp, display, button, band
     kRadioClipT, kRadioClipCt,       // what it hangs in
+    kWatch,                          // the map's case: its face to y, the hand to x, nought where it lies on the arm
+    kWatchStrapT, kWatchStrapCt,     // round an arm that is kArm thick each way, for its size to fit to the one there is
     kWeapon = 100,                   // and CS2's item number
     kMagazine = 1000,                // the same
     kBlock = 1999,                   // from -1 to 1 each way
@@ -126,6 +128,8 @@ Frame OnRing(float degrees, float radius, float y);
 Frame OnStrap(bool body);                    // the middle of the walkie-talkie, on the strap over the left shoulder
 const float kRing = 0.188f;                  // the belt's own radius
 const float kBehind = 0.06f;                 // its middle is this far behind the eyes
+const float kArm = 0.034f;                   // half of a forearm where the watch is worn
+const float kWatchFace = 0.0145f;            // how far its face is from the arm
 const float kChest = 0.279f;                 // the middle of the chest strap is this far over it
 
 // What somebody has on them. The slots are AfxVrBody's, in its order: the long gun, the pistol,
@@ -133,8 +137,10 @@ const float kChest = 0.279f;                 // the middle of the chest strap is
 const int kSlots = 10;
 enum Feed { kNoFeed = 0, kShortMagazines, kLongMagazines, kShells, kBoxes, kLoaders };
 // How far a body goes to its sides, ahead and behind where the belt is, from the belt's middle,
-// and ahead at the chest strap.
-struct Girth { float half = 0.180f, ahead = 0.150f, behind = 0.140f, chest = 0.146f; };
+// and ahead at the chest strap. And its left forearm where the watch is worn, from the line
+// between elbow and wrist: to the back of the hand, to the palm and to either side.
+struct Girth { float half = 0.180f, ahead = 0.150f, behind = 0.140f, chest = 0.146f, armOut = kArm, armIn = kArm, armSide = kArm; };
+const float kWatchUp = 0.058f;               // that far from the wrist
 Girth GirthOf(const Mesh & figure, const std::vector<Skin> & skin, const MirvVrFigure::Build & build);
 struct Worn {
     int team = kCt;

@@ -6,7 +6,6 @@
 #include <fstream>
 #include <string>
 #include "check.h"
-#include "../src/AfxHookSource2/MirvVrBody.h"
 #include "../src/AfxHookSource2/MirvVrIcons.h"
 
 using namespace MirvVrIcons;
@@ -83,7 +82,7 @@ static void TestSet() {
     const std::string gun = Svg("<path fill=\"#fff\" d=\"M0 0h20v3h-8v7h-4V3H0z\"/>");
     const std::vector<std::pair<std::string, std::string>> files = { { "ak47", gun }, { "awp", "<svg viewBox=\"0 0 1" }, { "deagle", "no drawing" } };
     MirvVrModels::Bytes tree, data;
-    Put(tree, std::string("vsvg_c")); Put(tree, std::string("panorama/images/icons/equipment"));
+    Put(tree, std::string("vsvg_c")); Put(tree, std::string("panorama/images/icons/ui"));
     for (const auto & f : files) {
         const MirvVrModels::Bytes b = Packed(f.second);
         Put(tree, f.first); Put(tree, Crc(b), 4); Put(tree, 0, 2); Put(tree, 0x7fff, 2); Put(tree, (uint32_t)data.size(), 4); Put(tree, (uint32_t)b.size(), 4); Put(tree, 0xffff, 2);
@@ -96,19 +95,17 @@ static void TestSet() {
     pak.insert(pak.end(), tree.begin(), tree.end()); pak.insert(pak.end(), data.begin(), data.end());
     { std::ofstream f("./pak01_dir.vpk", std::ios::binary); f.write((const char *)pak.data(), (std::streamsize)pak.size()); CHECK((bool)f); }
     Set s;
-    CHECK(!s.OfItem(7).Is());
+    const auto of = [&s](const char * name) -> const Icon & { return s.Of(std::string(kUi) + name); };
+    CHECK(!of("ak47").Is());
     s.Use(".");
-    CHECK(s.Open() && 480 == s.OfItem(7).w && 240 == s.OfItem(7).h);
-    CHECK(1 == s.ReadSoFar() && !s.OfItem(9).Is() && !s.OfItem(1).Is() && !s.OfItem(16).Is() && !s.OfItem(9999).Is() && !s.OfItem(9).Is());
+    CHECK(s.Open() && 480 == of("ak47").w && 240 == of("ak47").h);
+    CHECK(1 == s.ReadSoFar() && !of("awp").Is() && !of("deagle").Is() && !of("m4a1").Is() && !of("awp").Is());
     CHECK(3 == s.Missed());                          // each is tried once
     s.Use("");
-    CHECK(!s.Open() && !s.OfItem(7).Is());
+    CHECK(!s.Open() && !of("ak47").Is());
     s.Use("./nowhere");
     CHECK(!s.Open());
     remove("./pak01_dir.vpk");
-
-    check::Case("every weapon has a name for its icon");
-    for (int k = 1; k < 70; k++) CHECK((nullptr != AfxVrBody::GunByIndex(k)) == (nullptr != NameOf(k)));
 }
 
 static void TestBroken() {

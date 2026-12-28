@@ -70,6 +70,7 @@ static double T = 1.0; static const double DT = 1.0/90;
 struct Pose { float yaw, pitch; float x,y,z; };
 static Pose head = {0,0,0,1.6f,0}, hand[2] = {{0,0,-.2f,1.3f,-.3f},{0,0,.2f,1.3f,-.3f}};
 static XrQuaternionf Q(float yaw, float pitch) { float y=yaw*(float)M_PI/360, p=pitch*(float)M_PI/360; return { cosf(y)*sinf(p), sinf(y)*cosf(p), -sinf(y)*sinf(p), cosf(y)*cosf(p) }; }
+static bool g_wrung; static XrQuaternionf g_leftTurn;                    // the left hand turned some other way
 static XrPosef PP(const Pose & p) { return { Q(p.yaw,p.pitch), {p.x,p.y,p.z} }; }
 struct Act { XrActionType type; std::string name; std::vector<XrPath> subs; };
 struct SC { int w,h; std::vector<ID3D11Texture2D*> img; int next=0; int acquired=-1; bool waited=false; int released=-1; };
@@ -136,7 +137,7 @@ F(XrResult,xrGetActionStateVector2f_m)(XrSession,const XrActionStateGetInfo*g,Xr
 F(XrResult,xrGetActionStatePose_m)(XrSession,const XrActionStateGetInfo*,XrActionStatePose*s){s->isActive=XR_TRUE;return XR_SUCCESS;}
 F(XrResult,xrApplyHapticFeedback_m)(XrSession,const XrHapticActionInfo*h,const XrHapticBaseHeader*b){EXPECT(acts[U(h->action)].type==XR_ACTION_TYPE_VIBRATION_OUTPUT,"buzz type");auto*v=(const XrHapticVibration*)b;EXPECT(v->amplitude>=0&&v->amplitude<=1,"amp");haptics++;return XR_SUCCESS;}
 F(XrResult,xrCreateActionSpace_m)(XrSession,const XrActionSpaceCreateInfo*c,XrSpace*s){spaces[++nextH]={1,c->action,strstr(S(c->subactionPath),"right")?1:0};EXPECT(acts[U(c->action)].type==XR_ACTION_TYPE_POSE_INPUT,"space type");*s=(XrSpace)nextH;return XR_SUCCESS;}
-F(XrResult,xrLocateSpace_m)(XrSpace s,XrSpace b,XrTime t,XrSpaceLocation*l){auto it=spaces.find(U(s));if(it==spaces.end()||!spaces.count(U(b))){EXPECT(0,"locate dead space");return XR_ERROR_HANDLE_INVALID;}l->locationFlags=it->second.kind==1&&(it->second.hand==0?g_leftOff:g_rightOff)?3:15;l->pose=PP(hand[it->second.hand]);
+F(XrResult,xrLocateSpace_m)(XrSpace s,XrSpace b,XrTime t,XrSpaceLocation*l){auto it=spaces.find(U(s));if(it==spaces.end()||!spaces.count(U(b))){EXPECT(0,"locate dead space");return XR_ERROR_HANDLE_INVALID;}l->locationFlags=it->second.kind==1&&(it->second.hand==0?g_leftOff:g_rightOff)?3:15;l->pose=PP(hand[it->second.hand]);if(it->second.kind==1&&it->second.hand==0&&g_wrung)l->pose.orientation=g_leftTurn;
  // The handle stands 76 degrees up from where the controller points, which is how a gun's grip lies to its barrel: so here a gun points where the controller does.
  if(it->second.kind==1&&acts[U(it->second.a)].name=="hand"){const float h=76*(float)M_PI/360;const XrQuaternionf q=l->pose.orientation,x={sinf(h),0,0,cosf(h)};l->pose.orientation={q.w*x.x+q.x*x.w,q.y*x.w+q.z*x.x,q.z*x.w-q.y*x.x,q.w*x.w-q.x*x.x};}
  return XR_SUCCESS;}
@@ -792,7 +793,7 @@ static bool g_withBelt; static void With() {
   // magazine out: with the hand reload off this is the reload key
   keys.clear();if(wand)pad(R,0,0,1);else val[R "thumbstick/click"]=1;Frames(5);up();EXPECT(keys.size()==2&&IsKey(keys[0].first,'R'),"reload %d",(int)keys.size());
   // scoreboard, buy
-  if(touch)val[L "x/click"]=1;else if(wand)pad(L,-.9f,0,1);else pad(L,0,.9f,1);Frames(4);EXPECT(sheet()==1,"scoreboard");up();EXPECT(sheet()==0,"scoreboard away");
+  if(touch)val[L "x/click"]=1;else if(wand)pad(L,-.9f,0,1);else pad(L,0,.9f,1);For(450);EXPECT(sheet()==1,"scoreboard");up();EXPECT(sheet()==0,"scoreboard away");
   keys.clear();if(touch)val[L "y/click"]=1;else if(wand)pad(L,.9f,0,1);else pad(L,0,-.9f,1);Frames(4);up();{int b=0;for(auto&k:keys)b+=IsKey(k.first,'B')?1:0;EXPECT(b==2,"buy %d of %d",b,(int)keys.size());}/* a wand walks where it is pressed */
   // slow walk: a tap
   auto stick=[&](int d){if(wand)pad(L,0,0,d);else val[L "thumbstick/click"]=(float)d;};
@@ -808,6 +809,18 @@ static bool g_withBelt; static void With() {
 
 static void SomePlayers(){const char*names[]={"Greg","Ava","Max","Zoe","Ivan","Bot Kyle","Bot Nate","Bot Ringo","Bot Vitaliy","Bot Gunner"};players.clear();for(int i=0;i<10;i++){AfxVrHud::Player p;p.team=i<5?3:2;p.alive=i!=2&&i!=7&&i!=8;p.me=!i;strcpy(p.name,names[i]);players.push_back(p);}}
 // What came with 1.2.0: a gun in each hand, reloading by itself, the display in a match.
+// The left forearm across the chest, its hand to the right. `lean` degrees the back of it comes up
+// from the front: 90 is level, 0 looks at the chest.
+static void WatchArm(float x,float y,float z,float lean){
+  const float a=lean*(float)M_PI/180;const MirvVrFigure::V3 f=MirvVrFigure::Unit(MirvVrFigure::Vec(1,0,-.12f),MirvVrFigure::Vec(1,0,0)),b0=MirvVrFigure::Vec(0,sinf(a),cosf(a)),b=MirvVrFigure::Unit(b0-f*MirvVrFigure::Dot(b0,f),b0),t=MirvVrFigure::Cross(f,b);
+  MirvVrFigure::Turn3 g;g.y=f*-1.f;g.z=t*-1.f;g.x=MirvVrFigure::Cross(g.y,g.z);const float w=sqrtf(fmaxf(0,1+g.x.x+g.y.y+g.z.z))/2;
+  // the largest part first, as this can be half way round
+  const float X=sqrtf(fmaxf(0,1+g.x.x-g.y.y-g.z.z))/2,Y=sqrtf(fmaxf(0,1-g.x.x+g.y.y-g.z.z))/2,Z=sqrtf(fmaxf(0,1-g.x.x-g.y.y+g.z.z))/2;
+  if(w>=X&&w>=Y&&w>=Z)g_leftTurn={(g.y.z-g.z.y)/(4*w),(g.z.x-g.x.z)/(4*w),(g.x.y-g.y.x)/(4*w),w};
+  else if(X>=Y&&X>=Z)g_leftTurn={X,(g.y.x+g.x.y)/(4*X),(g.z.x+g.x.z)/(4*X),(g.y.z-g.z.y)/(4*X)};
+  else if(Y>=Z)g_leftTurn={(g.y.x+g.x.y)/(4*Y),Y,(g.z.y+g.y.z)/(4*Y),(g.z.x-g.x.z)/(4*Y)};
+  else g_leftTurn={(g.z.x+g.x.z)/(4*Z),(g.z.y+g.y.z)/(4*Z),Z,(g.x.y-g.y.x)/(4*Z)};
+  g_wrung=true;hand[0]={0,0,x,y,z};}
 static void NewRun(){
   printf("== a pair\n");hand[1]={0,0,.2f,1.35f,-.35f};hand[0]={25,0,-.2f,1.35f,-.35f};strcpy(facts.weapon,"weapon_elite");facts.item=2;facts.weaponId=2002;facts.clip=30;magSize=30;facts.reserve=3;facts.reloadingKnown=true;Carry({2,42});Step(10);Built();Frames(80);
   auto Shoot=[&](const char*k,float want,const char*what){keys.clear();leftDown=leftUp=0;const float was=camYaw;val[k]=1;float at=999;int down=0;for(int i=0;i<40;i++){Step(1);if(leftDown>down){down=leftDown;at=camYaw;}Sleep(8);if(i==15)val[k]=0;}EXPECT(leftDown==1&&leftUp==1,"%s: %d shots, %d ups",what,leftDown,leftUp);EXPECT(Diff(at,was+want)<1.5f,"%s went to %.1f, want %.1f",what,at,was+want);EXPECT(!KeyDown('E'),"%s uses",what);Frames(60);EXPECT(Diff(camYaw,was)<1,"the aim did not come back, %.1f from %.1f",camYaw,was);};
@@ -817,8 +830,23 @@ static void NewRun(){
   g_leftOff=true;For(2600);keys.clear();leftDown=leftUp=0;Tap(R "trigger/value");EXPECT(leftDown==1,"no left controller, no shot");g_leftOff=false;For(400);
   printf("== reloading by itself\n");g_server=true;asked=0;keyAt=0;keys.clear();strcpy(facts.weapon,"weapon_ak47");facts.item=7;facts.weaponId=2007;facts.clip=3;facts.reserve=2;Carry({7,42});Step(10);For(700);EXPECT(asked==0,"reloads a gun with rounds in it");facts.clip=0;for(int i=0;i<40&&facts.clip==0;i++){For(150);}EXPECT(asked==1&&facts.clip==30,"asked %d times, %d in it",asked,facts.clip);For(900);leftDown=0;Tap(R "trigger/value");EXPECT(leftDown==1,"does not fire after it");
   facts.clip=0;facts.reserve=0;asked=0;For(1500);EXPECT(asked==0,"asks with nothing left");facts.reserve=2;facts.clip=30;For(300);
-  printf("== the display\n");SomePlayers();For(600);const int w[4]={480,640,580,500};for(int i=0;i<4;i++){const Lay*l=ByW(w[i]);EXPECT(l,"panel %d is not there",i);if(l){char n[20];sprintf(n,"hud%d.pam",i);Dump(n,l->sc);const auto&q=l->pose.position;const float x=atan2f(q.x-head.x,-(q.z-head.z))*57.3f,y=asinf((q.y-head.y)/sqrtf(powf(q.x-head.x,2)+powf(q.y-head.y,2)+powf(q.z-head.z,2)))*57.3f;printf("panel %d at %.0f right %.0f up, %.2f wide\n",i,x,y,l->w);EXPECT((i%2?x>8:x<-8)&&(i<2?y>4:y<-8)&&fabsf(x)<40,"panel %d in the wrong corner",i);}}
-  EXPECT((int)last.size()<=16,"%d layers",(int)last.size());facts.alive=false;facts.health=0;Step(8);EXPECT(!ByW(580)&&!ByW(500),"guns and health of a dead player");facts.alive=true;facts.health=100;Step(8);cursorShowing=true;Wait(500);EXPECT(!ByW(500),"over a menu");cursorShowing=false;Wait(500);
+  printf("== the display\n");SomePlayers();head={0,0,0,1.6f,0};hand[0]={0,0,-.25f,1.05f,-.15f};For(600);
+  const auto Panel=[&](int w,int h)->const Lay*{for(auto&l:last)if(l.kind==1&&l.sw==w&&l.r.extent.height==h)return &l;return 0;};
+  const auto Corner=[&](const Lay*l,bool right,bool up,const char*what){EXPECT(l,"%s is not there",what);if(!l)return;const auto&q=l->pose.position;const float x=atan2f(q.x-head.x,-(q.z-head.z))*57.3f,y=asinf((q.y-head.y)/sqrtf(powf(q.x-head.x,2)+powf(q.y-head.y,2)+powf(q.z-head.z,2)))*57.3f;printf("%s at %.0f right %.0f up, %.2f wide\n",what,x,y,l->w);EXPECT((right?x>8:x<-8)&&(up?y>4:y<-8)&&fabsf(x)<40,"%s in the wrong corner",what);};
+  Corner(Panel(500,214),true,false,"health");EXPECT(!Panel(640,560),"the list is open by itself");EXPECT(!Panel(480,560),"the map, with the arm down");
+  Tap(L "a/click");For(200);Corner(Panel(640,560),true,true,"list");if(Panel(640,560))Dump("hud1.pam",Panel(640,560)->sc);
+  keys.clear();val[L "a/click"]=1;For(450);EXPECT(KeyDown(VK_TAB),"held, it is no scoreboard");EXPECT(!Panel(640,560),"the list over the scoreboard");val[L "a/click"]=0;For(200);EXPECT(!KeyDown(VK_TAB),"the scoreboard stays");EXPECT(Panel(640,560),"a hold closed the list");
+  Tap(L "a/click");For(100);EXPECT(!Panel(640,560),"the list stays");
+  printf("== the map on the arm\n");
+  // held up as one looks at a watch, then the palm turned up, then a gun before it, then no arm at all
+  head={0,-32,0,1.6f,0};WatchArm(-.02f,1.33f,-.34f,40);Step(60);{const Lay*l=Panel(480,560);EXPECT(l,"no map on the arm");if(l){const float d=sqrtf(powf(l->pose.position.x-hand[0].x,2)+powf(l->pose.position.y-hand[0].y,2)+powf(l->pose.position.z-hand[0].z,2));printf("map %.3f from the hand, %.3f wide\n",d,l->w);EXPECT(d>.05f&&d<.22f&&l->w<.1f,"the map is not on the arm");float u[3];const auto&q=l->pose.orientation;AfxVrMath::QuatRotate(q.x,q.y,q.z,q.w,0,.02f,0,u[0],u[1],u[2]);
+    // what the eyes see of it: its top straight above its middle
+    const XrQuaternionf h=Q(head.yaw,head.pitch);const auto See=[&](float x,float y,float z,float&sx,float&sy){float v[3];AfxVrMath::QuatRotate(-h.x,-h.y,-h.z,h.w,x-head.x,y-head.y,z-head.z,v[0],v[1],v[2]);sx=v[0]/-v[2];sy=v[1]/-v[2];};float ax,ay,bx,by;const auto&p=l->pose.position;See(p.x,p.y,p.z,ax,ay);See(p.x+u[0],p.y+u[1],p.z+u[2],bx,by);printf("up is %.3f %.3f\n",bx-ax,by-ay);EXPECT(by-ay>.02f&&fabsf(bx-ax)<.2f*(by-ay),"the map stands askew");}}
+  WatchArm(-.02f,1.33f,-.34f,-140);Step(60);EXPECT(!Panel(480,560),"the map through the arm");
+  WatchArm(-.02f,1.33f,-.34f,40);Step(60);EXPECT(Panel(480,560),"the map does not come back");
+  {const Pose was=hand[1];hand[1]={60,0,.16f,1.44f,-.20f};Step(8);EXPECT(!Panel(480,560),"the map over the gun");hand[1]=was;Step(8);EXPECT(Panel(480,560),"the map stays away");}
+  head={0,0,0,1.6f,0};g_wrung=false;g_leftOff=true;For(2600);Corner(Panel(480,560),false,true,"map");g_leftOff=false;For(400);EXPECT(!Panel(480,560),"the map stays in its corner");
+  EXPECT((int)last.size()<=16,"%d layers",(int)last.size());facts.alive=false;facts.health=0;Step(8);EXPECT(!Panel(500,214),"health of a dead player");Corner(Panel(480,560),false,true,"map of a dead player");facts.alive=true;facts.health=100;Step(8);cursorShowing=true;Wait(500);EXPECT(!Panel(500,214),"over a menu");cursorShowing=false;Wait(500);
 }
 // The first time: it asks to be measured, and keeps what it finds.
 static void MeasureRun(){
@@ -894,7 +922,7 @@ int main(int argc,char**argv){bool hands=argc>1;if(argc>1&&!strncmp(argv[1],"wit
   // jump crouch use
   keys.clear();val[R "a/click"]=1;Duck(1);val[L "trigger/value"]=1;Frames(4);EXPECT(KeyDown(VK_SPACE)&&KeyDown('E')&&KeyDown(VK_CONTROL),"jump/use/crouch");EXPECT(keys.size()==3,"held %d",(int)keys.size());val[R "a/click"]=0;Duck(0);val[L "trigger/value"]=0;Frames(4);EXPECT(keys.size()==6,"rel");keys.clear();val[L "squeeze/force"]=1;Frames(4);val[L "squeeze/force"]=0;Frames(4);EXPECT(keys.empty(),"an empty grip presses something");
   // scoreboard
-  val[L "a/click"]=1;Frames(4);{int full=0;for(auto&l:last)if(l.kind==1&&l.r.extent.height==560)full++;EXPECT(full==1,"scoreboard %d",full);}val[L "a/click"]=0;Frames(3);
+  val[L "a/click"]=1;For(450);{int full=0;for(auto&l:last)if(l.kind==1&&l.r.extent.height==560)full++;EXPECT(full==1,"scoreboard %d",full);}val[L "a/click"]=0;Frames(3);
   // scope
   facts.scoped=true;strcpy(facts.weapon,"weapon_awp");Frames(60);{const Lay*s=ByW(504);printf("scope: %d layers rect %d %d %d size %.2f\n",(int)last.size(),s?s->r.offset.x:0,s?s->r.offset.y:0,s?s->r.extent.width:0,s?s->w:0);EXPECT(s&&s->w>1.4f&&s->w<1.8f,"scope");EXPECT(!ByW(32),"crosshair in scope");if(s){float cy,cp;Dir(s->pose.position,cy,cp);printf("  at %.1f %.1f\n",cy,cp);}}facts.scoped=false;Frames(10);
   // every kind of gun: a tap is one press, a hold stays down, B is the other fire, and the shot goes where the hand points

@@ -589,8 +589,8 @@ AfxVrStage::Kind KindOfEntity(CEntityInstance * entity) {
     if (at != known.end()) return at->second;
     char name[96];
     AfxVrStage::Kind kind = AfxVrStage::kOther;
+    // Read and never called: a place in the list that is something else must not matter.
     if (AfxVrStage::ClassName(ReadSafely, functions, name)) kind = AfxVrStage::KindOf(name);
-    if (AfxVrStage::kOther == kind) kind = AfxVrStage::KindOf(entity->GetClientClassName());
     known[functions] = kind;
     return kind;
 }
@@ -650,6 +650,8 @@ void AfxVr_FindStage(AfxVrStage::Seen & seen) {
         CEntityInstance * entity = (CEntityInstance*)g_GetEntityFromIndex(*g_pEntityList, i);
         const Kind kind = entity ? KindOfEntity(entity) : kOther;
         if (kOther == kind || kRules == kind) continue;
+        const unsigned char * node = nullptr;
+        if (!g_Offsets.haveNode || !ReadSafely((const unsigned char *)entity + g_Offsets.node, &node, sizeof(node)) || !node) continue;
         float at[3];
         entity->GetOrigin(at[0], at[1], at[2]);
         if (!Sane(at)) continue;

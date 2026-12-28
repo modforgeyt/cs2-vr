@@ -68,15 +68,21 @@ struct Keypad {
         armed = false;
         if (under < 0 || right) return kPadNothing;
         down = under;
-        const char what = KeyAt(under).what;
         wrongUntil = -1.0;
+        return Type(KeyAt(under).what, now);
+    }
+
+    // Any key but the one that clears is the right one: each press fills in the next figure of the
+    // code, so that hammering the keys plants it. What is asked for is the pressing, not the
+    // reading of a note with somebody shooting.
+    int Type(char what, double now) {
+        (void)now;
+        if (right) return kPadNothing;
         if ('C' == what) { typed.clear(); return kPadKey; }
-        typed += what;
+        typed += Code()[typed.size()];
         if (typed.size() < strlen(Code())) return kPadKey;
-        if (typed == Code()) { right = true; return kPadRight; }
-        typed.clear();
-        wrongUntil = now + 1.2;
-        return kPadWrong;
+        right = true;
+        return kPadRight;
     }
     bool Wrong(double now) const { return now < wrongUntil; }
 };
@@ -199,9 +205,11 @@ struct BombHands {
             return;
         case kServer:
             if (!in.lying) { Go(kNothing, in.now); return; }
-            // It says no without a word. It may only want the bomb to come to rest first.
+            // It says no without a word. It may only want the bomb to come to rest first, or the
+            // player to have been there for as long as a plant takes: hammered in, the code is
+            // sooner done than that.
             if (in.now - since > 0.7) {
-                if (++tries < 3) { ask = plant ? kAskServerArm : kAskServerTake; since = in.now; }
+                if (++tries < (plant ? 7 : 3)) { ask = plant ? kAskServerArm : kAskServerTake; since = in.now; }
                 else { say = "The server did not take that"; Go(kNothing, in.now); }
             }
             return;
@@ -210,7 +218,7 @@ struct BombHands {
         }
 
         if (in.holding && armed) fire = in.trigger;
-        else if (in.holding && pulled) say = "Type the code first";
+        else if (in.holding && pulled) say = "Hammer the keys first";
     }
 
     // CS2 also plants with its use key while the bomb is carried in a site.

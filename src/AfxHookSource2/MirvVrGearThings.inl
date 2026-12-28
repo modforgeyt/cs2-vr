@@ -514,6 +514,24 @@ void Shell(const Pen & p, float length) {
 
 // kinds: 0 a pistol's, 1 straight, 2 curved like an AK's, 3 slightly curved, 4 long and thin,
 // 5 a tube, 6 the flat clear one of a P90, 7 short and wide
+struct MagazineOf { int item, kind; float high, deep, thick; int stuff; uint32_t tint; float caliber; };
+const MagazineOf kMagazines[] = {
+    { 1, 0, 0.125f, 0.044f, 0.0220f, kBare, 0xc0c0c4, 0.0062f }, { 2, 0, 0.115f, 0.034f, 0.0210f, kSteel, 0xffffff, 0.0048f }, { 3, 0, 0.122f, 0.040f, 0.0200f, kPolymer, 0xffffff, 0.0030f },
+    { 4, 0, 0.118f, 0.033f, 0.0220f, kPolymer, 0xffffff, 0.0048f }, { 7, 2, 0.225f, 0.062f, 0.0260f, kSteel, 0xffffff, 0.0055f }, { 8, 3, 0.190f, 0.062f, 0.0240f, kGlass, 0xb0a088, 0.0046f },
+    { 9, 1, 0.095f, 0.086f, 0.0240f, kSteel, 0xffffff, 0.0070f }, { 10, 1, 0.175f, 0.062f, 0.0230f, kSteel, 0xffffff, 0.0046f }, { 11, 3, 0.170f, 0.076f, 0.0250f, kSteel, 0xffffff, 0.0058f },
+    { 13, 2, 0.215f, 0.062f, 0.0250f, kSteel, 0xffffff, 0.0046f }, { 16, 3, 0.185f, 0.062f, 0.0230f, kSteel, 0xe0e0e4, 0.0046f }, { 17, 1, 0.200f, 0.036f, 0.0220f, kSteel, 0xffffff, 0.0055f },
+    { 19, 6, 0.255f, 0.028f, 0.0360f, kGlass, 0, 0.0028f }, { 23, 3, 0.200f, 0.036f, 0.0210f, kSteel, 0xffffff, 0.0048f }, { 24, 1, 0.200f, 0.038f, 0.0240f, kPolymer, 0xffffff, 0.0055f },
+    { 26, 5, 0.250f, 0.050f, 0.0560f, kSteel, 0xd8d8d8, 0.0040f }, { 27, 7, 0.130f, 0.064f, 0.0270f, kSteel, 0xffffff, 0.0090f }, { 30, 1, 0.170f, 0.036f, 0.0230f, kPolymer, 0xffffff, 0.0048f },
+    { 32, 0, 0.115f, 0.033f, 0.0220f, kSteel, 0xffffff, 0.0048f }, { 33, 1, 0.165f, 0.034f, 0.0210f, kPolymer, 0xffffff, 0.0030f }, { 34, 1, 0.190f, 0.036f, 0.0220f, kGlass, 0xa09888, 0.0048f },
+    { 36, 0, 0.112f, 0.033f, 0.0220f, kSteel, 0xffffff, 0.0048f }, { 38, 3, 0.170f, 0.076f, 0.0250f, kPaint, 0xe8d8b0, 0.0058f }, { 39, 2, 0.200f, 0.062f, 0.0240f, kGlass, 0xa89c88, 0.0046f },
+    { 40, 1, 0.090f, 0.078f, 0.0230f, kPolymer, 0xffffff, 0.0058f }, { 60, 3, 0.150f, 0.062f, 0.0230f, kSteel, 0xe0e0e4, 0.0046f }, { 61, 0, 0.116f, 0.033f, 0.0210f, kSteel, 0xffffff, 0.0050f },
+    { 63, 0, 0.115f, 0.034f, 0.0220f, kSteel, 0xffffff, 0.0048f },
+};
+const MagazineOf * MagazineFor(int item) {
+    for (size_t i = 0; i < sizeof(kMagazines) / sizeof(kMagazines[0]); i++) if (kMagazines[i].item == item) return &kMagazines[i];
+    return nullptr;
+}
+
 void Magazine(const Pen & p, int kind, float high, float deep, float thick, int stuff, uint32_t tint, float caliber) {
     const Pen body = p.With(stuff, tint);
     const float h = high * 0.5f, d = deep * 0.5f, t = thick * 0.5f;
@@ -575,6 +593,7 @@ void BeltBox(const Pen & p, bool cloth) {
 const uint32_t kGunmetal = 0xffffff, kGreen = 0x8a9466, kSand = 0xc8b48c;
 
 void TriggerAndGuard(const Pen & p, float f, float u, float size = 0.022f) {
+    if (p.marks) p.marks->trigger = V2(f + 0.004f - p.place.at.z, u - 0.011f);
     std::vector<V3> w;
     for (int i = 0; i <= 12; i++) { const float a = kPi * (float)i / 12; w.push_back(V3(0, u - sinf(a) * size * 1.05f, -(f + cosf(a) * size * 1.35f))); }
     p.With(kSteel).Wire(w, 0.0024f, false, 8);
@@ -582,6 +601,13 @@ void TriggerAndGuard(const Pen & p, float f, float u, float size = 0.022f) {
 }
 
 void Grip(const Pen & p, float f, float u, float high, int stuff, uint32_t tint, float half = 0.0140f, float lean = 0.030f) {
+    if (p.marks) {
+        // The web of the hand is right under what is over the grip, so its middle is this far down.
+        const float down = std::min(0.046f, 0.52f * high), t = down / high;
+        p.marks->grip = true;
+        p.marks->gripAt = V2(f - lean * (t < 0.35f ? t * 0.93f : 0.325f + (t - 0.35f) * 1.04f), u - down);
+        p.marks->gripHalf = half;
+    }
     p.With(stuff, tint).Cut({ { f + 0.024f, u, 0.004f }, { f + 0.022f - lean * 0.3f, u - high * 0.35f, 0.012f }, { f + 0.020f - lean, u - high, 0.007f }, { f - 0.020f - lean, u - high * 0.96f, 0.007f }, { f - 0.020f - lean * 0.35f, u - high * 0.35f, 0.02f }, { f - 0.026f, u, 0.005f } }, half, 0.0060f);
 }
 
@@ -629,11 +655,13 @@ void Ak(const Pen & p, int item) {
     metal.Cut({ { -0.055f, 0.006f, 0.001f }, { 0.150f, 0.006f, 0.001f }, { 0.150f, 0.024f, 0.004f }, { -0.045f, 0.028f, 0.012f }, { -0.055f, 0.018f, 0.005f } }, 0.0148f, 0.0075f);
     for (int i = 0; i < 5; i++) metal.Box(0, 0.0255f, -(-0.010f + 0.030f * (float)i), 0.0110f, 0.0022f, 0.0030f, 0.0016f);
     p.With(kPolymer, 0x505054).Box(0.0142f, 0.0085f, -0.105f, 0.0022f, 0.0060f, 0.035f, 0.0012f);
-    metal.Rod(V3(0.010f, 0.010f, -0.118f), V3(0.034f, 0.012f, -0.121f), 0.0038f, 12, 0.001f);
+    metal.As(kPartSlide).Rod(V3(0.010f, 0.010f, -0.118f), V3(0.034f, 0.012f, -0.121f), 0.0042f, 12, 0.001f);
+    metal.As(kPartSlide).Box(0.0142f, 0.0100f, -0.100f, 0.0030f, 0.0045f, 0.024f, 0.0014f);
     metal.Cut({ { -0.022f, 0.002f, 0.002f }, { 0.010f, 0.004f, 0.002f }, { 0.062f, -0.004f, 0.002f }, { 0.062f, -0.009f, 0.002f }, { 0.004f, -0.006f, 0.002f }, { -0.022f, -0.010f, 0.003f } }, 0.0180f, 0.0008f);
     Pins(p, 0.0155f, { V2(-0.036f, -0.020f), V2(0.012f, -0.026f), V2(0.034f, -0.022f), V2(0.196f, -0.010f) });
     // Wood in front, over and under the barrel.
     p.With(stuff).Cut({ { 0.212f, 0.004f, 0.002f }, { 0.212f, -0.032f, 0.007f }, { 0.300f, -0.036f, 0.02f }, { 0.375f, -0.028f, 0.005f }, { 0.375f, 0.004f, 0.002f } }, 0.0200f, 0.0085f);
+    p.Front(0.215f, 0.370f, -0.036f, 0.036f);
     p.With(stuff).Cut({ { 0.222f, 0.012f, 0.002f }, { 0.370f, 0.012f, 0.002f }, { 0.370f, 0.036f, 0.007f }, { 0.222f, 0.038f, 0.007f } }, 0.0150f, 0.0080f);
     for (int s = -1; s <= 1; s += 2) for (int i = 0; i < 3; i++) p.With(kPolymer, 0x303030).Box((float)s * 0.0146f, 0.024f, -(0.262f + 0.032f * (float)i), 0.0014f, 0.0028f, 0.0110f, 0.0010f, 1, 1);
     metal.Box(0, 0.004f, -0.380f, 0.0165f, 0.026f, 0.0065f, 0.003f);
@@ -675,6 +703,10 @@ void Ar(const Pen & p, int item) {
     Pins(p, 0.0140f, { V2(-0.044f, -0.020f), V2(0.010f, -0.026f), V2(0.030f, -0.024f), V2(0.160f, -0.018f) });
     for (int s = -1; s <= 1; s += 2) { p.With(kSteel).In(Sideways((float)s * 0.0138f, -0.022f, 0.024f, (float)s)).Lathe({ V2(0.0050f, 0), V2(0.0050f, 0.0016f), V2(0.0038f, 0.0024f), V2(0, 0.0024f) }, 16, 0.4f); p.With(kSteel).Box((float)s * 0.0160f, -0.0185f, 0.018f, 0.0010f, 0.0022f, 0.0085f, 0.0009f); }
     Rail(p, -0.055f, 0.165f, 0.022f);
+    // The handle to cock it by, a T at the back under the rail.
+    p.As(kPartSlide).With(kSteel, 0xd0d0d4).Box(0, 0.0170f, 0.0640f, 0.0230f, 0.0042f, 0.0052f, 0.0018f);
+    p.As(kPartSlide).With(kSteel, 0xd0d0d4).Box(0, 0.0170f, 0.0540f, 0.0060f, 0.0036f, 0.0100f, 0.0012f);
+    p.Front(0.175f, far, -0.026f, 0.026f);
     // The handguard: vents and rails.
     p.With(kPolymer, sand ? 0xf8e0b0 : 0xd8d8dc).Cut({ { 0.168f, -0.026f, 0.007f }, { far, -0.024f, 0.007f }, { far, 0.026f, 0.007f }, { 0.168f, 0.027f, 0.007f } }, 0.0225f, 0.010f);
     for (int s = -1; s <= 1; s += 2) for (int i = 0; i < 5; i++) p.With(kPolymer, 0x303030).Box((float)s * 0.0222f, 0.008f, -(0.190f + (far - 0.21f) * (float)i / 4), 0.0012f, 0.0036f, 0.0095f, 0.0010f, 1, 1);
@@ -705,6 +737,9 @@ void Bullpup(const Pen & p, int item) {
     p.With(kSteel).Cut({ { 0.040f, 0.010f, 0.003f }, { 0.150f, 0.010f, 0.003f }, { 0.150f, 0.040f, 0.004f }, { -0.090f, 0.042f, 0.006f }, { -0.090f, 0.026f, 0.003f } }, 0.0130f, 0.004f);
     Barrel(p, 0.10f, 0.330f, 0.0085f);
     p.With(kSteel).Rod(V3(0, 0, -0.325f), V3(0, 0, -0.372f), 0.0112f, 18, 0.001f);
+    if (aug) p.As(kPartSlide).With(kSteel).Rod(V3(-0.012f, 0.026f, -0.128f), V3(-0.036f, 0.026f, -0.128f), 0.0046f, 14, 0.001f);
+    else p.As(kPartSlide).With(kSteel).Box(0, 0.052f, -0.070f, 0.0060f, 0.0075f, 0.0100f, 0.002f);
+    if (aug) p.Front(0.100f, 0.185f, -0.040f, 0.020f); else p.Front(0.100f, 0.250f, -0.030f, 0.012f);
     p.With(kSteel).Cut({ { 0.150f, -0.012f, 0.003f }, { 0.185f, -0.012f, 0.003f }, { 0.180f, 0.030f, 0.003f }, { 0.150f, 0.036f, 0.003f } }, 0.0115f, 0.003f);
     if (aug) {
         Scope(p, -0.045f, 0.125f, 0.070f, 0.0155f);
@@ -714,6 +749,7 @@ void Bullpup(const Pen & p, int item) {
         std::vector<V3> w;
         for (int i = 0; i <= 14; i++) { const float a = kPi * (float)i / 14; w.push_back(V3(0, -0.040f - sinf(a) * 0.088f, -(0.030f + cosf(a) * 0.062f))); }
         p.With(kPaint, tint).Wire(w, 0.0062f, false, 10);
+        if (p.marks) p.marks->trigger = V2(0.040f, -0.055f);
     } else {
         p.With(kPolymer).Cut({ { -0.070f, 0.040f, 0.004f }, { -0.050f, 0.085f, 0.008f }, { 0.150f, 0.085f, 0.012f }, { 0.175f, 0.036f, 0.004f }, { 0.150f, 0.036f, 0.004f }, { 0.135f, 0.068f, 0.010f }, { -0.036f, 0.068f, 0.010f }, { -0.045f, 0.040f, 0.004f } }, 0.0100f, 0.0035f);
         p.With(kPolymer, 0xd0d0d0).Cut({ { 0.095f, -0.030f, 0.004f }, { 0.255f, -0.022f, 0.008f }, { 0.255f, 0.010f, 0.006f }, { 0.095f, 0.012f, 0.004f } }, 0.0185f, 0.008f);
@@ -731,15 +767,18 @@ void Sniper(const Pen & p, int item) {
     p.With(kSteel).Rod(V3(0, 0.006f, 0.060f), V3(0, 0.006f, -0.190f), 0.0165f, 26, 0.002f);
     p.With(kPolymer, 0x404040).Box(0.0130f, 0.010f, -0.055f, 0.0045f, 0.0080f, 0.040f, 0.002f);
     // The bolt.
-    p.With(kBare, 0xe8e8ec).Rod(V3(0, 0.006f, 0.095f), V3(0, 0.006f, 0.030f), 0.0100f, 18, 0.0015f);
-    p.With(kBare, 0xe8e8ec).Wire({ V3(0.008f, 0.004f, 0.046f), V3(0.024f, -0.004f, 0.044f), V3(0.040f, -0.020f, 0.042f), V3(0.048f, -0.032f, 0.042f) }, 0.0042f, false, 12);
-    p.With(kPolymer).In(Shift(0.051f, -0.037f, 0.042f)).Lathe({ V2(0, -0.0095f), V2(0.0060f, -0.0075f), V2(0.0092f, 0), V2(0.0060f, 0.0075f), V2(0, 0.0095f) }, 18);
+    const Pen bolt = p.As(kPartSlide);
+    bolt.With(kBare, 0xe8e8ec).Rod(V3(0, 0.006f, 0.095f), V3(0, 0.006f, 0.030f), 0.0100f, 18, 0.0015f);
+    bolt.With(kBare, 0xe8e8ec).Wire({ V3(0.008f, 0.004f, 0.046f), V3(0.024f, -0.004f, 0.044f), V3(0.040f, -0.020f, 0.042f), V3(0.048f, -0.032f, 0.042f) }, 0.0042f, false, 12);
+    bolt.With(kPolymer).In(Shift(0.051f, -0.037f, 0.042f)).Lathe({ V2(0, -0.0095f), V2(0.0060f, -0.0075f), V2(0.0092f, 0), V2(0.0060f, 0.0075f), V2(0, 0.0095f) }, 18);
     p.With(kSteel).In(About(0, -90)).Lathe({ V2(0.0150f, 0.180f), V2(0.0150f, 0.210f), V2(0.0118f, 0.300f), V2(0.0098f, awp ? 0.660f : 0.600f) }, 24);
     Barrel(p, 0.55f, awp ? 0.665f : 0.605f, 0.0098f);
     if (awp) { p.With(kSteel).Cut({ { 0.655f, -0.012f, 0.003f }, { 0.725f, -0.014f, 0.004f }, { 0.725f, 0.014f, 0.004f }, { 0.655f, 0.012f, 0.003f } }, 0.0150f, 0.004f); for (int s = -1; s <= 1; s += 2) for (int i = 0; i < 2; i++) p.With(kPolymer, 0x202020).Box((float)s * 0.0148f, 0, -(0.678f + 0.024f * (float)i), 0.0010f, 0.0075f, 0.0070f, 0.0008f, 1, 1); }
     Scope(p, -0.060f, 0.270f, 0.056f, 0.0205f);
     TriggerAndGuard(p, 0.010f, -0.040f);
     GunMagazine(p, item, 0.110f, -0.036f, 0.0f);
+    if (p.marks) { p.marks->grip = true; p.marks->gripAt = V2(-0.037f, -0.082f); p.marks->gripHalf = 0.0190f; }
+    p.Front(0.160f, 0.330f, -0.044f, 0.000f);
 }
 
 void Smg(const Pen & p, int item) {
@@ -748,7 +787,8 @@ void Smg(const Pen & p, int item) {
         p.With(kSteel).Cut({ { -0.090f, -0.022f, 0.002f }, { 0.150f, -0.022f, 0.002f }, { 0.150f, 0.026f, 0.003f }, { -0.090f, 0.026f, 0.003f } }, 0.0225f, 0.0025f);
         p.With(kSteel, 0xe0e0e0).Cut({ { -0.090f, -0.050f, 0.004f }, { 0.150f, -0.046f, 0.004f }, { 0.150f, -0.020f, 0.002f }, { -0.090f, -0.020f, 0.002f } }, 0.0200f, 0.0025f);
         p.With(kPolymer, 0x404040).Box(0.0222f, 0.004f, -0.040f, 0.0012f, 0.0090f, 0.026f, 0.001f);
-        p.With(kSteel).Rod(V3(0, 0.024f, -0.060f), V3(0, 0.046f, -0.060f), 0.0065f, 16, 0.0015f);
+        p.Front(0.090f, 0.150f, -0.046f, 0.020f);
+        p.As(kPartSlide).With(kSteel).Rod(V3(0, 0.024f, -0.060f), V3(0, 0.046f, -0.060f), 0.0065f, 16, 0.0015f);
         Barrel(p, 0.14f, 0.215f, 0.0095f);
         Grip(p, 0.012f, -0.044f, 0.100f, kSteel, 0xd8d8d8, 0.0165f, 0.004f);
         TriggerAndGuard(p, 0.062f, -0.048f);
@@ -763,7 +803,10 @@ void Smg(const Pen & p, int item) {
         p.With(kSteel).Rod(V3(0, 0, -0.215f), V3(0, 0, -0.258f), 0.0122f, 18, 0.0015f);
         for (int s = -1; s <= 1; s += 2) p.With(kSteel).Box((float)s * 0.012f, 0.066f, -0.060f, 0.0030f, 0.026f, 0.016f, 0.002f);
         p.With(kSteel).In(Shift(0, 0.084f, 0)).In(About(0, -90)).Lathe({ V2(0.0110f, 0.012f), V2(0.0135f, 0.010f), V2(0.0135f, 0.108f), V2(0.0110f, 0.110f) }, 24, 0.3f);
-        Magazine(p.In(Shift(0, 0.054f, 0.062f)), 6, 0.255f, 0.028f, 0.036f, kGlass, 0, 0.0028f);
+        if (p.marks) { p.marks->grip = true; p.marks->gripAt = V2(-0.016f, -0.082f); p.marks->gripHalf = 0.0200f; p.marks->trigger = V2(0.040f, -0.055f); }
+        p.Front(0.080f, 0.145f, -0.108f, -0.040f);
+        for (int s = -1; s <= 1; s += 2) p.As(kPartSlide).With(kSteel).Box((float)s * 0.0270f, 0.004f, -0.120f, 0.0050f, 0.0060f, 0.0090f, 0.002f);
+        Magazine(p.As(kPartMagazine).In(Shift(0, 0.054f, 0.062f)), 6, 0.255f, 0.028f, 0.036f, kGlass, 0, 0.0028f);
         return;
     default: break;
     }
@@ -772,6 +815,9 @@ void Smg(const Pen & p, int item) {
         p.With(kSteel).Rod(V3(0, 0.006f, 0.150f), V3(0, 0.006f, -0.170f), 0.0185f, 26, 0.003f);
         p.With(kSteel, 0xe0e0e0).Cut({ { -0.140f, -0.036f, 0.005f }, { 0.150f, -0.030f, 0.004f }, { 0.170f, 0.004f, 0.004f }, { -0.150f, 0.004f, 0.004f } }, 0.0155f, 0.003f);
         p.With(kPolymer, 0x404040).Box(0.0168f, 0.010f, -0.060f, 0.0030f, 0.0070f, 0.024f, 0.0015f);
+        if (mp5) p.As(kPartSlide).With(kSteel).Rod(V3(-0.012f, 0.024f, -0.200f), V3(-0.040f, 0.030f, -0.200f), 0.0050f, 14, 0.0012f);
+        else p.As(kPartSlide).With(kSteel).Rod(V3(0.012f, 0.012f, -0.080f), V3(0.036f, 0.013f, -0.082f), 0.0042f, 12, 0.001f);
+        p.Front(0.170f, 0.290f, bizon ? -0.070f : -0.030f, bizon ? 0.034f : 0.006f);
         if (mp5) { Silencer(p, 0.165f, 0.400f, 0.0205f); p.With(kPolymer).Cut({ { 0.168f, -0.030f, 0.006f }, { 0.290f, -0.028f, 0.008f }, { 0.290f, 0.004f, 0.005f }, { 0.168f, 0.006f, 0.005f } }, 0.0245f, 0.010f); }
         else { p.With(kPolymer).Cut({ { 0.165f, 0.004f, 0.004f }, { 0.300f, 0.002f, 0.006f }, { 0.300f, 0.032f, 0.006f }, { 0.165f, 0.034f, 0.006f } }, 0.0185f, 0.008f); Barrel(p, 0.28f, 0.400f, 0.0085f); }
         for (int s = -1; s <= 1; s += 2) p.With(kSteel).Rod(V3((float)s * 0.0125f, 0.004f, 0.145f), V3((float)s * 0.0125f, 0.000f, 0.300f), 0.0042f, 10);
@@ -780,7 +826,7 @@ void Smg(const Pen & p, int item) {
         p.With(kSteel).Rod(V3(0, 0.024f, 0.120f), V3(0, 0.044f, 0.120f), 0.0088f, 16, 0.002f);
         Grip(p, -0.040f, -0.034f, 0.095f, kPolymer, 0xffffff);
         TriggerAndGuard(p, 0.010f, -0.038f);
-        if (bizon) Magazine(p.In(Shift(0, -0.038f, -0.190f)), 5, 0.250f, 0.05f, 0.056f, kSteel, 0xd8d8d8, 0.004f);
+        if (bizon) Magazine(p.As(kPartMagazine).In(Shift(0, -0.038f, -0.190f)), 5, 0.250f, 0.05f, 0.056f, kSteel, 0xd8d8d8, 0.004f);
         else GunMagazine(p, item, 0.095f, -0.030f, 5.0f);
         return;
     }
@@ -791,6 +837,9 @@ void Smg(const Pen & p, int item) {
     p.With(kPolymer, 0x404040).Box(0.0205f, 0.006f, -0.050f, 0.0014f, 0.0080f, 0.028f, 0.001f);
     Pins(p, 0.0205f, { V2(back + 0.02f, -0.022f), V2(0.045f, -0.026f), V2(front - 0.02f, -0.020f) });
     Barrel(p, front - 0.01f, front + 0.055f, 0.0098f);
+    if (mp7) { p.As(kPartSlide).With(kSteel, 0xd0d0d4).Box(0, 0.0230f, 0.1260f, 0.0200f, 0.0045f, 0.0060f, 0.002f); }
+    else { p.As(kPartSlide).With(kSteel).Rod(V3(-0.012f, 0.018f, -(front - 0.045f)), V3(-0.034f, 0.019f, -(front - 0.045f)), 0.0046f, 14, 0.001f); }
+    if (mp9) p.Front(front - 0.070f, front, -0.036f, 0.020f); else p.Front(front - 0.075f, front, -0.034f, 0.018f);
     if (!mp9) { p.With(kPolymer, 0xe0e0e0).Cut({ { front - 0.070f, -0.034f, 0.003f }, { front - 0.030f, -0.034f, 0.003f }, { front - 0.034f, -0.105f, 0.008f }, { front - 0.062f, -0.105f, 0.008f } }, 0.0130f, 0.006f); }
     for (int s = -1; s <= 1; s += 2) p.With(kSteel).Rod(V3((float)s * 0.013f, 0.000f, -back - 0.01f), V3((float)s * 0.013f, 0.000f, -back + 0.095f), 0.0038f, 10);
     p.With(kPolymer).Cut({ { back - 0.092f, 0.022f, 0.005f }, { back - 0.092f, -0.070f, 0.007f }, { back - 0.106f, -0.072f, 0.005f }, { back - 0.108f, 0.022f, 0.005f } }, 0.0175f, 0.005f);
@@ -811,9 +860,12 @@ void Shotgun(const Pen & p, int item) {
     const int wood = sawn ? kWood : kPolymer;
     if (pump) {
         const float f0 = sawn || mag7 ? 0.175f : 0.230f, f1 = f0 + (sawn || mag7 ? 0.095f : 0.140f);
-        p.With(wood).Cut({ { f0, -0.046f, 0.008f }, { f1, -0.044f, 0.008f }, { f1, -0.008f, 0.005f }, { f0, -0.006f, 0.005f } }, 0.0225f, 0.010f);
-        for (int s = -1; s <= 1; s += 2) for (int i = 0; i < 9; i++) p.With(wood, 0xd0d0d0).Box((float)s * 0.0222f, -0.027f, -(f0 + 0.012f + (f1 - f0 - 0.024f) * (float)i / 8), 0.0016f, 0.0125f, 0.0022f, 0.0010f, 1, 1);
-    } else p.With(kPolymer).Cut({ { 0.160f, -0.046f, 0.010f }, { 0.340f, -0.042f, 0.010f }, { 0.340f, 0.004f, 0.006f }, { 0.160f, 0.010f, 0.006f } }, 0.0215f, 0.010f);
+        p.Front(f0, f1, -0.046f, -0.006f);
+        p.As(kPartSlide).With(wood).Cut({ { f0, -0.046f, 0.008f }, { f1, -0.044f, 0.008f }, { f1, -0.008f, 0.005f }, { f0, -0.006f, 0.005f } }, 0.0225f, 0.010f);
+        for (int s = -1; s <= 1; s += 2) for (int i = 0; i < 9; i++) p.As(kPartSlide).With(wood, 0xd0d0d0).Box((float)s * 0.0222f, -0.027f, -(f0 + 0.012f + (f1 - f0 - 0.024f) * (float)i / 8), 0.0016f, 0.0125f, 0.0022f, 0.0010f, 1, 1);
+        p.As(kPartSlide).With(kSteel).Rod(V3(0, -0.026f, -(f0 - 0.040f)), V3(0, -0.026f, -f0), 0.0060f, 12);
+    } else p.As(kPartSlide).With(kSteel).Rod(V3(0.012f, 0.004f, -0.105f), V3(0.038f, 0.004f, -0.106f), 0.0042f, 12, 0.001f);
+    if (!pump) { p.Front(0.165f, 0.335f, -0.046f, 0.008f); p.With(kPolymer).Cut({ { 0.160f, -0.046f, 0.010f }, { 0.340f, -0.042f, 0.010f }, { 0.340f, 0.004f, 0.006f }, { 0.160f, 0.010f, 0.006f } }, 0.0215f, 0.010f); }
     p.With(kBrass).Rod(V3(0, 0.010f, -(muzzle - 0.012f)), V3(0, 0.0165f, -(muzzle - 0.012f)), 0.0024f, 12);
     if (sawn) Grip(p, -0.030f, -0.022f, 0.105f, wood, 0xffffff, 0.0165f, 0.045f);
     // This one's grip is the well of its magazine.
@@ -823,6 +875,8 @@ void Shotgun(const Pen & p, int item) {
         p.With(kRubber).Cut({ { -0.334f, 0.000f, 0.003f }, { -0.326f, -0.106f, 0.003f }, { -0.346f, -0.108f, 0.005f }, { -0.354f, 0.002f, 0.005f } }, 0.0180f, 0.005f);
     }
     TriggerAndGuard(p, 0.014f, -0.036f);
+    if (p.marks && mag7) { p.marks->grip = true; p.marks->gripAt = V2(-0.030f, -0.070f); p.marks->gripHalf = 0.0175f; }
+    if (p.marks && !sawn && !mag7) { p.marks->grip = true; p.marks->gripAt = V2(-0.078f, -0.050f); p.marks->gripHalf = 0.0185f; }
     if (mag7) GunMagazine(p, item, -0.031f, -0.034f, 0.0f);
 }
 
@@ -841,7 +895,9 @@ void MachineGun(const Pen & p, int item) {
     p.With(negev ? kPolymer : kSteel).Cut({ { -0.078f, 0.020f, 0.006f }, { -0.078f, -0.036f, 0.006f }, { -0.180f, -0.046f, 0.02f }, { -0.300f, -0.104f, 0.010f }, { -0.318f, -0.100f, 0.008f }, { -0.316f, 0.018f, 0.010f } }, 0.0195f, 0.008f);
     Grip(p, -0.020f, -0.042f, 0.095f, kPolymer, 0xffffff);
     TriggerAndGuard(p, 0.030f, -0.044f);
-    BeltBox(p.In(Shift(0, -0.108f, -0.110f)), negev);
+    p.Front(0.205f, 0.335f, -0.040f, 0.008f);
+    p.As(kPartSlide).With(kSteel).Rod(V3(0.020f, 0.006f, -0.140f), V3(0.046f, 0.006f, -0.142f), 0.0050f, 14, 0.0012f);
+    BeltBox(p.As(kPartMagazine).In(Shift(0, -0.108f, -0.110f)), negev);
     for (int i = 0; i < 5; i++) Round(p, V3(-0.024f - 0.004f * (float)i, 0.022f - 0.012f * (float)i, -0.100f), 0.0044f, 0.052f);
 }
 
@@ -860,18 +916,20 @@ void Pistol(const Pen & p, int item) {
         p.With(kSteel, 0xd8d8d8).Rod(V3(0, 0, -0.085f), V3(0, 0, -0.190f), 0.0145f, 22, 0.002f);
         for (int i = 0; i < 12; i++) { const float a = kPi / 2 * (float)(i % 4); p.With(kPolymer, 0x202020).In(About(2, a * 180 / kPi)).In(Shift(0, 0.0142f, -(0.108f + 0.028f * (float)(i / 4)))).Lathe({ V2(0, 0), V2(0.0046f, 0), V2(0.0046f, 0.0007f), V2(0, 0.0007f) }, 14); }
         Barrel(p, 0.18f, 0.205f, 0.0080f);
+        p.As(kPartSlide).With(kSteel).Rod(V3(-0.014f, 0.006f, -0.060f), V3(-0.034f, 0.007f, -0.060f), 0.0044f, 14, 0.001f);
         Grip(p, -0.045f, -0.026f, 0.090f, kPolymer, 0xe8e8e8, 0.0145f, 0.018f);
         TriggerAndGuard(p, -0.002f, -0.031f);
         GunMagazine(p, item, 0.055f, -0.028f, 0.0f);
         return;
     }
     const float back = -0.045f, front = back + s.length;
-    p.With(s.stuff, s.top).Cut({ { back, -0.008f, 0.002f }, { front, -0.008f, 0.002f }, { front, s.high - 0.008f, s.square ? 0.003f : 0.007f }, { back, s.high - 0.008f, 0.004f } }, s.wide, s.square ? 0.0022f : 0.0042f);
+    const Pen top = p.As(kPartSlide);
+    top.With(s.stuff, s.top).Cut({ { back, -0.008f, 0.002f }, { front, -0.008f, 0.002f }, { front, s.high - 0.008f, s.square ? 0.003f : 0.007f }, { back, s.high - 0.008f, 0.004f } }, s.wide, s.square ? 0.0022f : 0.0042f);
     // Grooves to pull it by, the port, and the sights.
-    for (int k = -1; k <= 1; k += 2) for (int i = 0; i < 7; i++) p.With(s.stuff, 0x707074).Box((float)k * (s.wide - 0.0004f), 0.004f, -(back + 0.010f + 0.0042f * (float)i), 0.0007f, s.high * 0.34f, 0.0011f, 0.0005f, 1, 1);
-    p.With(kBare, 0xc8c8cc).Box(0.0028f, s.high - 0.0108f, -(back + s.length * 0.52f), s.wide * 0.80f, 0.0034f, 0.0165f, 0.0012f);
-    p.With(kSteel).Box(0, s.high - 0.0050f, -(front - 0.012f), 0.0018f, 0.0034f, 0.0034f, 0.0008f);
-    for (int k = -1; k <= 1; k += 2) p.With(kSteel).Box((float)k * 0.0052f, s.high - 0.0048f, -(back + 0.010f), 0.0030f, 0.0034f, 0.0034f, 0.0008f);
+    for (int k = -1; k <= 1; k += 2) for (int i = 0; i < 7; i++) top.With(s.stuff, 0x707074).Box((float)k * (s.wide - 0.0004f), 0.004f, -(back + 0.010f + 0.0042f * (float)i), 0.0007f, s.high * 0.34f, 0.0011f, 0.0005f, 1, 1);
+    top.With(kBare, 0xc8c8cc).Box(0.0028f, s.high - 0.0108f, -(back + s.length * 0.52f), s.wide * 0.80f, 0.0034f, 0.0165f, 0.0012f);
+    top.With(kSteel).Box(0, s.high - 0.0050f, -(front - 0.012f), 0.0018f, 0.0034f, 0.0034f, 0.0008f);
+    for (int k = -1; k <= 1; k += 2) top.With(kSteel).Box((float)k * 0.0052f, s.high - 0.0048f, -(back + 0.010f), 0.0030f, 0.0034f, 0.0034f, 0.0008f);
     p.With(s.frameStuff, s.frame).Cut({ { back + 0.004f, -0.006f, 0.002f }, { back - 0.012f, -0.010f, 0.004f }, { back + 0.004f, -0.026f, 0.006f }, { 0.012f, -0.026f, 0.004f }, { front - 0.012f, -0.022f, 0.004f }, { front - 0.008f, -0.006f, 0.002f } }, s.wide * 0.96f, 0.0028f);
     Barrel(p, front - 0.01f, front + 0.0015f, 0.0068f, kBare, 0xc0c0c4);
     if (s.quiet) Silencer(p, front + 0.002f, front + 0.140f, 0.0145f);
@@ -883,7 +941,9 @@ void Pistol(const Pen & p, int item) {
     Pins(p, s.wide * 0.96f, { V2(back + 0.036f, -0.016f), V2(back + 0.070f, -0.016f) }, 0.0018f);
     if (1 == item || 2 == item || 61 == item) p.With(kSteel).Cut({ { back + 0.002f, 0.002f, 0.001f }, { back - 0.012f, 0.012f, 0.003f }, { back - 0.015f, 0.007f, 0.002f }, { back - 0.004f, -0.006f, 0.002f } }, 0.0042f, 0.001f);
     TriggerAndGuard(p, back + 0.082f, -0.024f, 0.0195f);
-    p.With(kPolymer).Box(0, -0.018f - s.grip * 0.985f, -(back + 0.012f), s.wide * 1.04f, 0.0040f, 0.0215f, 0.002f);
+    // The foot of the magazine, and the magazine it belongs to, which is in the grip.
+    if (const MagazineOf * m = MagazineFor(item)) Magazine(p.As(kPartMagazine).In(Shift(0, -0.018f - s.grip * 0.985f, -(back + 0.012f))).In(About(0, 10.0f)).In(Shift(0, m->high * 0.5f, 0)), m->kind, m->high, m->deep * 0.94f, std::min(m->thick, 1.7f * s.wide), m->stuff, m->tint, m->caliber);
+    p.As(kPartMagazine).With(kPolymer).Box(0, -0.018f - s.grip * 0.985f, -(back + 0.012f), s.wide * 1.04f, 0.0040f, 0.0215f, 0.002f);
 }
 
 void Revolver(const Pen & p) {
@@ -894,7 +954,7 @@ void Revolver(const Pen & p) {
     m.Cut({ { 0.050f, -0.024f, 0.004f }, { 0.200f, -0.014f, 0.006f }, { 0.204f, 0.026f, 0.005f }, { 0.050f, 0.028f, 0.004f } }, 0.0105f, 0.004f);
     Barrel(p, 0.19f, 0.206f, 0.0085f, kBare, 0xb8b8bc);
     p.With(kSteel).Cut({ { 0.170f, 0.024f, 0.001f }, { 0.200f, 0.024f, 0.001f }, { 0.194f, 0.036f, 0.002f } }, 0.0022f, 0.0006f);
-    m.Cut({ { -0.046f, 0.014f, 0.002f }, { -0.066f, 0.030f, 0.003f }, { -0.072f, 0.024f, 0.002f }, { -0.054f, 0.002f, 0.003f } }, 0.0045f, 0.001f);
+    m.As(kPartSlide).Cut({ { -0.046f, 0.014f, 0.002f }, { -0.066f, 0.030f, 0.003f }, { -0.072f, 0.024f, 0.002f }, { -0.054f, 0.002f, 0.003f } }, 0.0045f, 0.001f);
     Grip(p, -0.040f, -0.012f, 0.108f, kWood, 0xffffff, 0.0165f, 0.026f);
     TriggerAndGuard(p, 0.012f, -0.030f);
 }
@@ -910,6 +970,7 @@ void ZeusGun(const Pen & p) {
 }
 
 void KnifeOf(const Pen & p, bool ct) {
+    if (p.marks) { p.marks->grip = true; p.marks->gripAt = V2(-0.056f, 0.0f); p.marks->gripHalf = 0.0120f; }
     // Blade forward, edge down.
     p.With(kBare, ct ? 0xb0b0b6 : 0xf0f0f4).Cut({ { -0.002f, -0.015f, 0.002f }, { 0.090f, -0.016f, 0.02f }, { 0.150f, 0.006f, 0 }, { 0.105f, 0.012f, 0.02f }, { -0.002f, 0.013f, 0.001f } }, 0.0021f, 0.0014f);
     p.With(kBare, 0xffffff).Cut({ { 0.004f, -0.0165f, 0.001f }, { 0.090f, -0.0178f, 0.02f }, { 0.138f, 0.0010f, 0 }, { 0.088f, -0.0100f, 0.02f }, { 0.004f, -0.0090f, 0.001f } }, 0.0012f, 0.0010f);
@@ -1001,29 +1062,11 @@ void Bomb(const Pen & p) {
     }
 }
 
-struct MagazineOf { int item, kind; float high, deep, thick; int stuff; uint32_t tint; float caliber; };
-const MagazineOf kMagazines[] = {
-    { 1, 0, 0.125f, 0.044f, 0.0220f, kBare, 0xc0c0c4, 0.0062f }, { 2, 0, 0.115f, 0.034f, 0.0210f, kSteel, 0xffffff, 0.0048f }, { 3, 0, 0.122f, 0.040f, 0.0200f, kPolymer, 0xffffff, 0.0030f },
-    { 4, 0, 0.118f, 0.033f, 0.0220f, kPolymer, 0xffffff, 0.0048f }, { 7, 2, 0.225f, 0.062f, 0.0260f, kSteel, 0xffffff, 0.0055f }, { 8, 3, 0.190f, 0.062f, 0.0240f, kGlass, 0xb0a088, 0.0046f },
-    { 9, 1, 0.095f, 0.086f, 0.0240f, kSteel, 0xffffff, 0.0070f }, { 10, 1, 0.175f, 0.062f, 0.0230f, kSteel, 0xffffff, 0.0046f }, { 11, 3, 0.170f, 0.076f, 0.0250f, kSteel, 0xffffff, 0.0058f },
-    { 13, 2, 0.215f, 0.062f, 0.0250f, kSteel, 0xffffff, 0.0046f }, { 16, 3, 0.185f, 0.062f, 0.0230f, kSteel, 0xe0e0e4, 0.0046f }, { 17, 1, 0.200f, 0.036f, 0.0220f, kSteel, 0xffffff, 0.0055f },
-    { 19, 6, 0.255f, 0.028f, 0.0360f, kGlass, 0, 0.0028f }, { 23, 3, 0.200f, 0.036f, 0.0210f, kSteel, 0xffffff, 0.0048f }, { 24, 1, 0.200f, 0.038f, 0.0240f, kPolymer, 0xffffff, 0.0055f },
-    { 26, 5, 0.250f, 0.050f, 0.0560f, kSteel, 0xd8d8d8, 0.0040f }, { 27, 7, 0.130f, 0.064f, 0.0270f, kSteel, 0xffffff, 0.0090f }, { 30, 1, 0.170f, 0.036f, 0.0230f, kPolymer, 0xffffff, 0.0048f },
-    { 32, 0, 0.115f, 0.033f, 0.0220f, kSteel, 0xffffff, 0.0048f }, { 33, 1, 0.165f, 0.034f, 0.0210f, kPolymer, 0xffffff, 0.0030f }, { 34, 1, 0.190f, 0.036f, 0.0220f, kGlass, 0xa09888, 0.0048f },
-    { 36, 0, 0.112f, 0.033f, 0.0220f, kSteel, 0xffffff, 0.0048f }, { 38, 3, 0.170f, 0.076f, 0.0250f, kPaint, 0xe8d8b0, 0.0058f }, { 39, 2, 0.200f, 0.062f, 0.0240f, kGlass, 0xa89c88, 0.0046f },
-    { 40, 1, 0.090f, 0.078f, 0.0230f, kPolymer, 0xffffff, 0.0058f }, { 60, 3, 0.150f, 0.062f, 0.0230f, kSteel, 0xe0e0e4, 0.0046f }, { 61, 0, 0.116f, 0.033f, 0.0210f, kSteel, 0xffffff, 0.0050f },
-    { 63, 0, 0.115f, 0.034f, 0.0220f, kSteel, 0xffffff, 0.0048f },
-};
-const MagazineOf * MagazineFor(int item) {
-    for (size_t i = 0; i < sizeof(kMagazines) / sizeof(kMagazines[0]); i++) if (kMagazines[i].item == item) return &kMagazines[i];
-    return nullptr;
-}
-
 // In the gun: its top a little inside, leaning back at the bottom.
 void GunMagazine(const Pen & p, int item, float f, float u, float lean) {
     const MagazineOf * m = MagazineFor(item);
     if (!m) return;
-    Magazine(p.In(Shift(0, u, -f)).In(About(0, lean)).In(Shift(0, -m->high * 0.5f + 0.014f, 0)), m->kind, m->high, m->deep, m->thick, m->stuff, m->tint, m->caliber);
+    Magazine(p.As(kPartMagazine).In(Shift(0, u, -f)).In(About(0, lean)).In(Shift(0, -m->high * 0.5f + 0.014f, 0)), m->kind, m->high, m->deep, m->thick, m->stuff, m->tint, m->caliber);
 }
 
 bool Weapon(int item, const Pen & p) {
@@ -1047,7 +1090,7 @@ bool Weapon(int item, const Pen & p) {
     return false;
 }
 
-void Centre(std::vector<Triangle> & t) {
+void Centre(std::vector<Triangle> & t, Marks * marks = nullptr) {
     V3 lo(1e9f, 1e9f, 1e9f), hi(-1e9f, -1e9f, -1e9f);
     for (size_t i = 0; i < t.size(); i++) for (int k = 0; k < 3; k++) {
         const V3 & p = t[i].c[k].at;
@@ -1056,6 +1099,11 @@ void Centre(std::vector<Triangle> & t) {
     }
     const V3 mid = Mix(lo, hi, 0.5f);
     for (size_t i = 0; i < t.size(); i++) for (int k = 0; k < 3; k++) t[i].c[k].at = t[i].c[k].at - mid;
+    if (!marks) return;
+    const V2 by(-mid.z, mid.y);
+    marks->gripAt = V2(marks->gripAt.x - by.x, marks->gripAt.y - by.y);
+    marks->trigger = V2(marks->trigger.x - by.x, marks->trigger.y - by.y);
+    marks->front0 -= by.x; marks->front1 -= by.x; marks->frontLow -= by.y; marks->frontHigh -= by.y;
 }
 
 bool Draw(int thing, const Pen & p) {
@@ -1069,7 +1117,7 @@ bool Draw(int thing, const Pen & p) {
     }
     if (thing >= kWeapon) {
         if (!Weapon(thing - kWeapon, p)) return false;
-        Centre(p.out);
+        Centre(p.out, p.marks);
         return true;
     }
     switch (thing) {

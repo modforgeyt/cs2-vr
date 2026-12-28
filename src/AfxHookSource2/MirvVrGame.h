@@ -2,18 +2,22 @@
 
 #include <string>
 #include "MirvVrScene.h"
+#include "MirvVrHud.h"
 
 // What the game says about the player, read once a frame on the engine thread: enough to
 // know when a shot kicked, which way a grenade should go and when to buzz a controller.
 //
-// Only the local player's own entity is read, and nothing about anyone else: not where they
-// are, not that they are there. The one other thing is a bomb lying at a terrorist's own feet. This must never become a thing that knows more than the
+// Only the local player's own entity is read. Of anyone else only what CS2 shows everybody along
+// the top of its own display: their name, their side, and whether they are alive. Never where
+// they are. The one other thing is a bomb lying at a terrorist's own feet. This must never become a thing that knows more than the
 // person wearing the headset can see.
 
 struct AfxVrGameFacts {
     bool valid = false;       // the rest means something
     bool alive = false;
     int health = 0;
+    int armour = 0;
+    int money = -1;           // -1: not known
     int team = 0;             // 2 T, 3 CT
     bool scoped = false;
     bool defusing = false;
@@ -53,6 +57,7 @@ struct AfxVrGameFacts {
 void AfxVr_ReadGameOffsets();
 
 void AfxVr_ReadGameFacts(AfxVrGameFacts & facts);
+void AfxVr_ReadPlayers(std::vector<AfxVrHud::Player> & players);
 
 // Takes `rounds` out of the gun in the player's own hand, on the player's own server: the ones
 // that pulling its slide has thrown away. False anywhere else, and when it cannot be done for

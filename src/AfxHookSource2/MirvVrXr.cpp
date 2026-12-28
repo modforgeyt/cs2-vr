@@ -3,6 +3,7 @@
 #include "MirvVrXr.h"
 #include "MirvVr.h"
 #include "MirvVrMath.h"
+#include "MirvVrPose.h"
 #include "MirvVrPlay.h"
 #include "MirvVrSettings.h"
 #include "MirvVrGame.h"
@@ -11,6 +12,7 @@
 #include "MirvVrBomb.h"
 #include "MirvVrRadio.h"
 #include "MirvVrHold.h"
+#include "MirvVrHud.h"
 #include "MirvVrControls.h"
 #include "MirvVrGear.h"
 #include "MirvVrProps.h"
@@ -30,6 +32,8 @@
 #include <string>
 #include <vector>
 #include <mutex>
+#include <condition_variable>
+#include <thread>
 #include <algorithm>
 
 #define XR_USE_PLATFORM_WIN32
@@ -66,7 +70,7 @@ bool g_SessionRunning = false;
 // 0 and 1 are the eyes. 2 is the panel: the main pass's image, which still has the HUD and
 // the demo menu composited into it, carried as a flat quad in space rather than smeared
 // across both eyes at screen depth. See MirvVrXr_RenderThread_SubmitPanel.
-const int kSwapchainCount = 9;
+const int kSwapchainCount = 13;
 const int kPanelSwapchain = 2;
 // Eight pixels of solid white, for the pointer dot. Tiny and its own swapchain, because
 // pointing a quad at a corner of the sheet would draw whatever menu pixel happened to be
@@ -82,6 +86,7 @@ const int kHintSwapchain = 6;                // a few words over the gun or the 
 const int kHintWidth = 640, kHintHeight = 72;
 const int kPadSwapchain = 7;                 // the bomb's keypad
 const int kNoteSwapchain = 8;                // and the note with its code, stuck on the bomb
+const int kHudSwapchain = 9;                 // the four panels of MirvVrHud.h
 const int kMostOwnQuads = 7;
 
 // Enough for the HUD groups the sheet is cut into, with room to add one.
@@ -171,6 +176,10 @@ struct FrameRecord {
     bool scoped = false;
     float scopeFov = 0.0f;          // its width in degrees
     float scopeZoom = 1.0f;         // and how much it should enlarge
+
+    // The display of MirvVrHud.h: which way it points, and how big it is.
+    bool hud = false, alive = false;
+    float hudYaw = 0.0f, hudPitch = 0.0f, hudSize = 1.0f, hudSpread = 1.0f;
 
     bool menuOpen = false;
     XrPosef menuPose = {};
@@ -961,6 +970,8 @@ struct PanelRegion {
     bool enabled;
     bool demoOnly;             // a piece that only exists while watching a recording
     bool gameOnly;             // and one that only exists while playing
+    bool replaced = false;     // the mod's own display says it instead
+    bool hudOnly = false;      // and one that only goes with that
 };
 
 // Measured off docs/experiments/screenshots/exp16-sheet-full.png: the same 0.909 aspect as
@@ -974,9 +985,11 @@ struct PanelRegion {
 PanelRegion g_PanelRegions[] = {
     // Up high and wide, because it is what is being read at a glance. Both teams, the
     // score, the round timer, health and money.
-    { "score",   0.26f, 0.00f, 0.74f, 0.18f,    0.0f,  44.0f, 40.0f, 1.2f, true,  false, false },
+    { "score",   0.26f, 0.00f, 0.74f, 0.18f,    0.0f,  44.0f, 40.0f, 1.2f, true,  false, false, true },
+    // The clock and the rounds won, out of the middle of that, over the list of players.
+    { "clock",   0.41f, 0.00f, 0.59f, 0.075f, -25.5f,  27.5f, 13.0f, 1.2f, true,  false, true, false, true },
     // Low and to the left, where a spectator's eyes go when they want the map.
-    { "radar",   0.00f, 0.00f, 0.30f, 0.28f,   78.0f, -36.0f, 20.0f, 1.0f, true,  false, false },
+    { "radar",   0.00f, 0.00f, 0.30f, 0.28f,   78.0f, -36.0f, 20.0f, 1.0f, true,  false, false, true },
     // Low and central, like a dashboard. It is also what a controller ray will click one
     // day, so close and below the line of sight is right.
     //
@@ -994,12 +1007,13 @@ PanelRegion g_PanelRegions[] = {
     //
     // Health, armour, ammunition, money and the kills of the round are one strip along the
     // bottom: a dashboard, low enough to look down at and not through.
-    { "status",  0.00f, 0.80f, 1.00f, 1.00f,    0.0f, -34.0f, 50.0f, 1.10f, true,  false, true  },
+    { "status",  0.00f, 0.80f, 1.00f, 1.00f,    0.0f, -34.0f, 50.0f, 1.10f, true,  false, true, true },
     // What is being done or asked: planting, defusing, picking up, the round's messages.
     { "alerts",  0.18f, 0.58f, 0.82f, 0.80f,    0.0f, -17.0f, 28.0f, 1.30f, true,  false, true  },
     // The guns and grenades carried, down the right.
-    { "weapons", 0.70f, 0.36f, 1.00f, 0.80f,  -36.0f, -26.0f, 16.0f, 1.10f, true,  false, true  },
-    { "killfeed",0.55f, 0.06f, 1.00f, 0.32f,  -30.0f,  24.0f, 26.0f, 1.80f, true,  false, true  },
+    { "weapons", 0.70f, 0.36f, 1.00f, 0.80f,  -36.0f, -26.0f, 16.0f, 1.10f, true,  false, true, true },
+    { "killfeed",0.55f, 0.06f, 1.00f, 0.32f,  -30.0f,  24.0f, 26.0f, 1.80f, true,  false, true, true },
+    { "kills",   0.55f, 0.06f, 1.00f, 0.32f,  -28.0f,   1.0f, 20.0f, 1.80f, true,  false, true, false, true },
 };
 const int kPanelRegionCount = (int)(sizeof(g_PanelRegions) / sizeof(g_PanelRegions[0]));
 
@@ -1630,6 +1644,7 @@ bool EnsureSwapchains(ID3D11Texture2D * pTexture) {
         else if (kFpsSwapchain == eye) { info.width = kFpsWidth; info.height = kFpsHeight; }
         else if (kHintSwapchain == eye) { info.width = kHintWidth; info.height = kHintHeight; }
         else if (kPadSwapchain == eye) { info.width = AfxVrBomb::kPadWidth; info.height = AfxVrBomb::kPadHeight; }
+        else if (eye >= kHudSwapchain && eye < kHudSwapchain + AfxVrHud::kPanels) { info.width = AfxVrHud::PanelWidth(eye - kHudSwapchain); info.height = AfxVrHud::PanelHeight(eye - kHudSwapchain); }
         else if (kNoteSwapchain == eye) { info.width = MirvVrText::kNoteWidth; info.height = MirvVrText::kNoteHeight; }
         info.faceCount = 1;
         info.arraySize = 1;
@@ -2063,6 +2078,38 @@ bool GetPressed(XrAction action) {
 // The window the game presents into. Defined below; the pointer needs it.
 HWND SwapChainWindow();
 
+// Which controller it is, by how its two poses lie: measured for a moment and then kept.
+void KnowTheHandle(int hand) {
+    AfxVrPose::Handle & handle = g_Handle[hand];
+    if (handle.known) return;
+    const XrQuaternionf & g = g_HandPose[hand].orientation, & a = g_AimPose[hand].orientation;
+    const float grip[4] = { g.x, g.y, g.z, g.w }, aim[4] = { a.x, a.y, a.z, a.w };
+    handle.See(grip, aim);
+    if (!handle.known) return;
+    const float d[3] = { g_HandPose[hand].position.x - g_AimPose[hand].position.x, g_HandPose[hand].position.y - g_AimPose[hand].position.y, g_HandPose[hand].position.z - g_AimPose[hand].position.z };
+    advancedfx::Message("AFXVR: the %s controller points %.1f degrees off its handle, %.1f cm from it, so a gun in it points %.1f degrees below that%s.\n",
+        hand ? "right" : "left", handle.apart, 100.0f * sqrtf(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]), handle.Down(), handle.rebuilt ? ", with the hand worked out from where it points" : "");
+}
+
+// From what the runtime calls the grip to the player's own hand: rebuilt where it is none, and
+// moved the way they set it on the Hands page.
+void ToTheHand(int hand, const XrPosef & aim, XrPosef & grip) {
+    if (g_Handle[hand].rebuilt) {
+        const float at[3] = { aim.position.x, aim.position.y, aim.position.z }, q[4] = { aim.orientation.x, aim.orientation.y, aim.orientation.z, aim.orientation.w };
+        float p[3], t[4];
+        AfxVrPose::HandleOfAim(1 == hand, at, q, p, t);
+        grip.position.x = p[0]; grip.position.y = p[1]; grip.position.z = p[2];
+        grip.orientation.x = t[0]; grip.orientation.y = t[1]; grip.orientation.z = t[2]; grip.orientation.w = t[3];
+    }
+    if (0.0f != g_Settings.aimTilt) grip.orientation = QuatMul(grip.orientation, QuatAxisAngle(1.0f, 0.0f, 0.0f, g_Settings.aimTilt * (float)(M_PI / 180.0)));
+    if (0.0f == g_Settings.gunForward && 0.0f == g_Settings.gunRight && 0.0f == g_Settings.gunUp) return;
+    const XrQuaternionf q = AimOfGun(hand, aim.orientation);
+    const float inch = 0.0254f;
+    float x, y, z;
+    AfxVrMath::QuatRotate(q.x, q.y, q.z, q.w, (hand ? 1.0f : -1.0f) * g_Settings.gunRight * inch, g_Settings.gunUp * inch, -g_Settings.gunForward * inch, x, y, z);
+    grip.position.x += x; grip.position.y += y; grip.position.z += z;
+}
+
 // Where the two hands point, at the same instant the views were located.
 void LocateAim(XrTime displayTime) {
     for (int hand = 0; hand < 2; hand++) {
@@ -2094,6 +2141,8 @@ void LocateAim(XrTime displayTime) {
         if (needed != (palm.locationFlags & needed)) continue;
         g_HandPose[hand] = palm.pose;
         g_HandValid[hand] = true;
+        if (g_AimValid[hand]) KnowTheHandle(hand);
+        ToTheHand(hand, g_AimPose[hand], g_HandPose[hand]);
         if (1 == hand) g_RightTracked = 0 != (palm.locationFlags & XR_SPACE_LOCATION_POSITION_TRACKED_BIT);
         if (0 == hand) {
             XrActionStateGetInfo ask = { XR_TYPE_ACTION_STATE_GET_INFO };
@@ -2118,6 +2167,7 @@ void LocateAim(XrTime displayTime) {
     if (both != (grip.locationFlags & both) || both != (aim.locationFlags & both)) return;
     g_GunGrip = grip.pose;
     g_GunAim = aim.pose;
+    ToTheHand(1, g_GunAim, g_GunGrip);
     g_GunPoseValid = true;
 }
 
@@ -2728,6 +2778,7 @@ void StopPlaying() {
 }
 
 #include "MirvVrXrMenu.inl"
+#include "MirvVrXrHud.inl"
 #include "MirvVrXrScene.inl"
 
 void ForgetOwnPictures() {
@@ -2736,6 +2787,7 @@ void ForgetOwnPictures() {
     g_HintLayer.shown = 0;
     g_PadLayer.shown = 0;
     g_NoteLayer.shown = 0;
+    for (TextLayer & layer : g_HudLayer) layer.shown = 0;
 }
 
 // Fetch what the controllers are doing. Before the hands are located as well as before the
@@ -2751,7 +2803,7 @@ bool SyncActions() {
     return true;
 }
 
-AfxVrPlay::TapOrHold g_MenuTap, g_StickTap;
+AfxVrPlay::TapOrHold g_MenuTap, g_UpperTap;
 
 void ProcessInput(const AfxVrMath::ModeResult & mode) {
 
@@ -2762,7 +2814,7 @@ void ProcessInput(const AfxVrMath::ModeResult & mode) {
     if (!g_ActionsAttached || XR_SESSION_STATE_FOCUSED != g_State) {
         ReleaseHeldKeys();
         ReleaseGameButtons();
-        g_MenuTap = g_StickTap = AfxVrPlay::TapOrHold();
+        g_MenuTap = g_UpperTap = AfxVrPlay::TapOrHold();
         return;
     }
 
@@ -2788,9 +2840,13 @@ void ProcessInput(const AfxVrMath::ModeResult & mode) {
     // the viewer wanted to point at.
     {
         // An Index has no menu button that reaches a program, so it is the left trackpad. And
-        // SteamVR keeps a Quest's for itself, so there the left stick, held down, does it too.
+        // SteamVR keeps a Quest's for itself, so the left B, or Y, does it too when it is held.
+        // With the menu open a tap of it is enough to put it away.
         const bool pad = g_SoftPad[0].down && !g_PadIsButtons[0];
-        if (2 == g_StickTap.Step(!g_HasPad[0] && GetPressed(g_ResetAction), NowSeconds(), 0.6)) { OpenVrMenu(!g_VrMenuOpen); Buzz(0, 0.5f, 40.0f); }
+        const bool wasOpen = g_VrMenuOpen;
+        const int upper = g_UpperTap.Step(GetPressed(g_NextAction), NowSeconds(), 0.45);
+        if (2 == upper || (1 == upper && wasOpen)) { OpenVrMenu(!wasOpen); Buzz(0, 0.5f, 40.0f); }
+        g_UpperTapped = 1 == upper && !wasOpen;
         switch (g_MenuTap.Step(GetPressed(g_MenuButtonAction) || pad, NowSeconds(), 0.6)) {
         case 1: OpenVrMenu(!g_VrMenuOpen); break;
         case 2:
@@ -2804,7 +2860,7 @@ void ProcessInput(const AfxVrMath::ModeResult & mode) {
 
     // Our own menu has the hands while it is open. The gun still follows, so that moving it
     // about can be seen.
-    if (g_VrMenuOpen) { g_WalkTap.fired = true; return; }      // the stick that opened it is not a step
+    if (g_VrMenuOpen) return;
 
     // Picking a team, without needing the pointer to work.
     //
@@ -2819,13 +2875,11 @@ void ProcessInput(const AfxVrMath::ModeResult & mode) {
     // B puts it away again; joining the other side by mistake would cost the round.
     const bool noTeam = g_Facts.valid ? (2 != g_Facts.team && 3 != g_Facts.team) : false;
     if (AfxVrMath::kVrModePlay == mode.mode && mode.pointer && !noTeam) {
-        const bool away = GetPressed(g_NextAction);
-        if (away && !g_PrevBuy) QueueKeyTap('B');
-        g_PrevBuy = away;
+        if (g_UpperTapped) QueueKeyTap('B');
     }
     if (AfxVrMath::kVrModePlay == mode.mode && mode.pointer && noTeam) {
         bool t  = GetPressed(g_PrevAction);   // left A, X
-        bool ct = GetPressed(g_NextAction);   // left B, Y
+        bool ct = g_UpperTapped;              // left B, Y
         if (t && !g_PrevTeamT) {
             QueueCommand("jointeam 2");
             advancedfx::Message("AFXVR: joining T.\n");
@@ -3092,6 +3146,9 @@ void ProcessInput(const AfxVrMath::ModeResult & mode) {
 
 }
 
+XrPosef MiddleOf(const XrView views[2]);
+XrPosef HudPose(const XrVector3f & eyes, float follow[2], float left, float up);
+
 // Put the panel in front of a head pose, upright, at the configured distance. Only the
 // yaw is taken: a panel that inherits the pitch and roll of whatever angle someone happened
 // to be looking at when they pressed the button is a panel nobody can read.
@@ -3126,6 +3183,15 @@ void PlacePanelFrom(const XrPosef & head) {
 // piece was placed in.
 XrPosef PlaceRegion(const PanelRegion & region) {
     const double d2r = M_PI / 180.0;
+    // With the mod's own display on, everything goes with that.
+    if (g_SubmittedFrame.hud) {
+        float follow[2] = { g_SubmittedFrame.hudYaw, g_SubmittedFrame.hudPitch };
+        const XrVector3f eyes = MiddleOf(g_SubmittedFrame.rendered).position;
+        XrPosef pose = HudPose(eyes, follow, region.azimuthDegrees * g_SubmittedFrame.hudSpread, region.elevationDegrees * g_SubmittedFrame.hudSpread);
+        const float far_ = region.distanceMetres / AfxVrHud::kHudMetres;
+        pose.position = { eyes.x + (pose.position.x - eyes.x) * far_, eyes.y + (pose.position.y - eyes.y) * far_, eyes.z + (pose.position.z - eyes.z) * far_ };
+        return pose;
+    }
 
     double anchorYaw = 2.0 * atan2((double)g_PanelPose.orientation.y,
                                    (double)g_PanelPose.orientation.w);
@@ -3237,8 +3303,8 @@ void EngineThread_WaitAndLocate() {
     HoldTheGun();
 
     // Where the hand has been, for a throw.
-    if (g_AimValid[1]) {
-        const float at[3] = { g_AimPose[1].position.x, g_AimPose[1].position.y, g_AimPose[1].position.z };
+    if (g_HandValid[1]) {
+        const float at[3] = { g_HandPose[1].position.x, g_HandPose[1].position.y, g_HandPose[1].position.z };
         g_Throw.Feed(at, (double)g_FrameState.predictedDisplayTime / 1e9);
     } else {
         g_Throw.Reset();
@@ -3287,6 +3353,12 @@ void PublishFrameRecord(const XrView * rendered) {
         record.scopeFov = AfxVr_PassEntryFovDegrees();
         record.scopeZoom = 90.0f / AfxVr_BaseFovDegrees();
     }
+    record.hud = HudWanted() && g_HudFollow.valid;
+    record.alive = g_Facts.alive;
+    record.hudYaw = g_HudFollow.yaw;
+    record.hudPitch = g_HudFollow.pitch;
+    record.hudSize = 0.01f * (float)g_Settings.hudSize;
+    record.hudSpread = g_PanelSpread;
     record.menuOpen = g_VrMenuOpen;
     record.menuPose = g_VrMenuPose;
     record.menuCursor = g_VrMenuCursor;
@@ -3834,7 +3906,7 @@ void MirvVrXr_SessionStop() {
     g_ProjViewsValid = false;
     // An action set is attached to one session for good and its spaces went with it. The
     // next session needs its own, or it has a picture and no hands.
-    for (int hand = 0; hand < 2; hand++) { g_AimSpace[hand] = g_GripSpace[hand] = XR_NULL_HANDLE; g_AimValid[hand] = false; }
+    for (int hand = 0; hand < 2; hand++) { g_AimSpace[hand] = g_GripSpace[hand] = XR_NULL_HANDLE; g_AimValid[hand] = false; g_Handle[hand].Forget(); }
     g_GunPoseValid = false;
     g_ActionsAttached = false;
     g_VrMenuOpen = false;
@@ -4420,6 +4492,7 @@ void MirvVrXr_EngineThread_Frame() {
 
         EngineThread_PlaceGun(base, EffectiveFovDegrees(views[0].fov));
         EngineThread_BuildBody(base, dt);
+        EngineThread_BuildHud(base, dt);
         EngineThread_DrawHint();
         EngineThread_DrawBomb();
         EngineThread_TellHands();
@@ -5527,6 +5600,7 @@ void MirvVrXr_RenderThread_SubmitEye(int eyeIndex, ID3D11DeviceContext * pContex
             && BuildScopeQuad(quads[quadCount], g_SubmittedFrame)) quadCount++;
         else if (havePanelImage && !haveSheet && BuildScoreQuad(quads[quadCount], g_SubmittedFrame)) quadCount++;
 
+        quadCount += BuildHudQuads(pContext, g_SubmittedFrame, havePanel, panelFlags, quads + quadCount, kMaxPanelQuads - quadCount);
         if (havePanel && g_PanelCutUp) {
             for (int i = 0; i < kPanelRegionCount && quadCount < kMaxPanelQuads; i++) {
                 const PanelRegion & region = g_PanelRegions[i];
@@ -5536,6 +5610,8 @@ void MirvVrXr_RenderThread_SubmitEye(int eyeIndex, ID3D11DeviceContext * pContex
                 // carry whatever the player's own HUD happens to put in those rows.
                 if (region.demoOnly && AfxVrMath::kVrModeWatch != g_SubmittedFrame.mode.mode) continue;
                 if (region.gameOnly && AfxVrMath::kVrModePlay != g_SubmittedFrame.mode.mode) continue;
+                if (region.replaced && g_SubmittedFrame.hud) continue;
+                if (region.hudOnly && !g_SubmittedFrame.hud) continue;
 
                 int x0 = (int)(region.u0 * (float)g_SwapchainWidth  + 0.5f);
                 int x1 = (int)(region.u1 * (float)g_SwapchainWidth  + 0.5f);

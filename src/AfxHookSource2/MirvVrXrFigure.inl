@@ -6,6 +6,7 @@
 // without its own rather than showing four.
 bool OwnArms() {
     if (!g_Settings.ownArms) return false;
+    if (VrGun()) return true;                    // they go with the gun: see SceneSystem.cpp
     static unsigned hidden = 0, none = 0;        // and for how many pictures there were none
     static double since = 0.0, seen = -100.0;
     static bool given = false;
@@ -27,6 +28,7 @@ bool OwnArms() {
 // Which things of the game's own are not drawn, for the thread that draws them.
 void HideTheGames(bool body, bool arms) {
     g_HiddenFor = 1;
+    g_AfxVrHidden.gun.store(VrGun() ? 1 : 0, std::memory_order_relaxed);
     g_AfxVrHidden.pawnId.store(body ? g_Facts.pawnId : 0, std::memory_order_relaxed);
     g_AfxVrHidden.armsId.store(arms ? g_Facts.armsId : 0, std::memory_order_relaxed);
 }
@@ -96,6 +98,16 @@ void LeftHolds(int & what, MirvVrFigure::V3 & half, float & bow) {
     else if (g_Grenade.lighter) what = kHeldLighter;
     else if (g_Grenade.gripping || g_Grenade.ring) what = kHeldRing;
     else if (g_FingerShown) what = kPointing;
+    else if (IsDual(GunInHand()) && VrGun()) { what = kHeldPistol; half = Vec(g_Places.gripHalf, 0.050f, 0.0235f); }
+}
+
+// Where the trigger of the gun in the hand is, as the hand on its grip has it.
+MirvVrFigure::V3 PullOf() {
+    if (!VrGun() || 0.0f == g_Places.trigger[2]) return MirvVrFigure::Vec(0, 0, 0);
+    const float ahead = g_Places.grip[2] - g_Places.trigger[2], up = g_Places.trigger[1] - g_Places.grip[1];
+    if (!(ahead > 0.03f && ahead < 0.11f && up > -0.02f && up < 0.06f)) return MirvVrFigure::Vec(0, 0, 0);
+    // The thumb goes up along the grip and ahead: see MirvVrFigure::Body.
+    return MirvVrFigure::Vec(up * 0.97f + ahead * 0.24f, ahead * 0.97f - up * 0.24f, 0.0f);
 }
 
 // Where a thing lies in the left hand. The hand closes round it there, so whatever is drawn in it
@@ -124,7 +136,7 @@ bool EngineThread_BuildFigure(const XrPosef & head, const float eyes[3], float d
     using namespace MirvVrFigure;
     const int thing = 2 == g_Facts.team ? (int)MirvVrGear::kFigureT : (int)MirvVrGear::kFigureCt;
     static int was = 0;
-    if (!g_Settings.body || kAimHand != g_AimMethod) { StopFigure(); was = 0; return false; }
+    if (kAimHand != g_AimMethod) { StopFigure(); was = 0; return false; }
     if (thing != was) { g_FigureMoves.Stop(); was = thing; }
     MirvVrProps::UseCharacter(thing, g_Settings.gameModels ? g_Facts.character : "");
 
@@ -162,28 +174,42 @@ bool EngineThread_BuildFigure(const XrPosef & head, const float eyes[3], float d
         const XrVector3f & at = g_HandPose[h].position;
         o.at[0] = at.x; o.at[1] = at.y; o.at[2] = at.z;
         if (1 == h && gun && gun->slot <= AfxVrBody::kSlotZeus && AfxVrBody::kSlotKnife != gun->slot && !grenade) o.holds = gun->length < 0.30f || AfxVrBody::kSlotPrimary != gun->slot ? kHeldPistol : kHeldRifle;
-        const XrQuaternionf q = HoldsGun(o.holds) ? TiltedAim(g_AimPose[1].orientation) : g_HandPose[h].orientation;
+        if (0 == h) LeftHolds(o.holds, o.half, o.bow);
+        XrQuaternionf q = g_HandPose[h].orientation;
+        if (HoldsGun(o.holds)) {
+            // The hand is where the gun's grip is, and moves with it.
+            const XrPosef seen = GunSeen(h);
+            q = seen.orientation;
+            o.at[0] = seen.position.x; o.at[1] = seen.position.y; o.at[2] = seen.position.z;
+            o.pull = PullOf();
+            if (VrGun()) o.half = kHeldPistol == o.holds ? Vec(g_Places.gripHalf, 0.050f, 0.0235f) : Vec(g_Places.gripHalf, 0.048f, 0.0195f);
+        }
         o.turn[0] = q.x; o.turn[1] = q.y; o.turn[2] = q.z; o.turn[3] = q.w;
         float v = 0.0f;
         o.squeeze = GetFloatOf(g_SqueezeAction, h, v) ? v : 0.0f;
         v = 0.0f;
         o.trigger = GetFloatOf(g_TriggerAction, h, v) ? v : 0.0f;
-        if (0 == h) {
-            LeftHolds(o.holds, o.half, o.bow);
-        } else if (gun && !o.holds) {
+        if (1 == h && gun && !o.holds) {
             if (AfxVrBody::kSlotKnife == gun->slot) o.holds = kHeldKnife;
             else if (AfxVrBody::kSlotBomb == gun->slot) o.holds = kHeldBomb;
-            else if (grenade) { o.holds = kHeldGrenade; o.half = 44 == gun->index ? Vec(0.031f, 0.040f, 0.031f) : Vec(0.026f, 0.055f, 0.026f); }
+            else if (grenade) { o.holds = kHeldGrenade; o.half = ThrownHalf(gun->index); }
         }
         if (0 == h && g_Hold.both) {
             // Where it holds the gun, not a finger's width beside it.
             const bool pistol = AfxVrHold::kPistol == KindInHand();
-            const XrVector3f grip = OnGun(0.0f, 0.0f, 0.0f);
-            const XrQuaternionf a = TiltedAim(g_AimPose[1].orientation);
+            const XrPosef seen = GunSeen(1);
+            const XrVector3f & grip = seen.position;
+            const XrQuaternionf & a = seen.orientation;
             const float aim[4] = { a.x, a.y, a.z, a.w };
             V3 at;
             Turn3 turn;
-            LeftOnGun(pistol, Vec(grip.x, grip.y, grip.z), FromQuat(aim), g_Hold.along, at, turn);
+            float up = 0.050f;
+            if (!pistol && VrGun() && g_Places.frontHalf[0] > 0.0f) {
+                up = g_Places.front[1] - g_Places.grip[1];
+                o.half = Vec(g_Places.frontHalf[0], 0.100f, g_Places.frontHalf[1]);
+            }
+            const float along = g_Hold.along - (AfxVrBody::IsPump(gun) ? g_SlideBack : 0.0f);
+            LeftOnGun(pistol, Vec(grip.x, grip.y, grip.z), FromQuat(aim), along, at, turn, up);
             const XrQuaternionf t = TurnOf(turn);
             o.at[0] = at.x; o.at[1] = at.y; o.at[2] = at.z;
             o.turn[0] = t.x; o.turn[1] = t.y; o.turn[2] = t.z; o.turn[3] = t.w;
@@ -196,7 +222,18 @@ bool EngineThread_BuildFigure(const XrPosef & head, const float eyes[3], float d
     g_Scene.floorKnown = g_Facts.feetKnown && g_Facts.onGround;
     g_Scene.floor = in.floor;
     const bool arms = OwnArms();
-    HideTheGames(g_FigureShown, g_FigureShown && g_Settings.ownArms);
+    HideTheGames(g_FigureShown && g_Settings.body, g_FigureShown && g_Settings.ownArms);
+    if (g_FigureShown && !g_Settings.body) {
+        // Hands and forearms alone.
+        for (int i = 0; i < kBones; i++) {
+            const int k = i < kSide ? -1 : (i - kSide) % kPerSide;
+            if (k >= kForearm && k < kThigh) continue;
+            float * m = g_Scene.body.pose.bone[i];
+            const V3 & at = k < 0 || k >= kThigh ? g_Scene.body.pose.frame[kPelvis].at : g_Scene.body.pose.frame[Of((i - kSide) / kPerSide, kForearm)].at;
+            for (int n = 0; n < 12; n++) m[n] = 0.0f;
+            m[3] = at.x; m[7] = at.y; m[11] = at.z;
+        }
+    }
     if (g_FigureShown && !arms) {
         // Each sleeve ends at its shoulder.
         for (int h = 0; h < 2; h++) for (int k = kUpperArm; k < kThigh; k++) {

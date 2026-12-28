@@ -33,6 +33,7 @@ void HoldTheGun() {
     const double now = NowSeconds();
     const float dt = (float)(now - last);
     last = now;
+    UpdateTheGun();
     const bool grabbed = g_FrontGrabbed, shot = g_HoldShot;
     g_FrontGrabbed = g_HoldShot = false;
     const Kind kind = KindInHand();
@@ -55,7 +56,7 @@ void HoldTheGun() {
     in.scoped = g_Facts.scoped;
     in.busy = g_Settings.handReload && (g_Reload.inHand || g_Reload.gripping || AfxVrBody::kReady != g_Reload.StepNow());
     in.shot = shot;
-    in.walk = g_WalkNow;
+    in.sights = SightsUp();
     in.strength = Strength(g_Settings.sway);
 
     // Where the left hand and the eyes are in the gun, as the wrist alone holds it.
@@ -80,9 +81,9 @@ void HoldTheGun() {
     if (events & kLetGo) Buzz(0, 0.2f, 12.0f);
     if (0.0f == g_Hold.up && 0.0f == g_Hold.right) return;
 
-    const float tilt = g_Settings.aimTilt * (float)(M_PI / 180.0);
     const XrQuaternionf turn = QuatMul(QuatAxisAngle(0.0f, 1.0f, 0.0f, -g_Hold.right), QuatAxisAngle(1.0f, 0.0f, 0.0f, g_Hold.up));
-    const XrQuaternionf back = QuatAxisAngle(1.0f, 0.0f, 0.0f, -tilt);
+    // Back from the gun to the controller that holds it.
+    const XrQuaternionf none = { 0.0f, 0.0f, 0.0f, 1.0f }, down = AimOfGun(1, none), back = { -down.x, -down.y, -down.z, down.w };
     g_AimPose[1].orientation = QuatMul(QuatMul(wrist, turn), back);
     if (g_GunPoseValid) g_GunAim.orientation = QuatMul(QuatMul(TiltedAim(g_GunAim.orientation), turn), back);
 }

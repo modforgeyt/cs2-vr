@@ -48,7 +48,8 @@ struct Made {
     bool game = false;
     MirvVrGear::Mesh mesh;
     float half[3];
-    struct Piece { uint32_t start, count; int look; };       // look: -1 for our own stuffs
+    struct Piece { uint32_t start, count; int look, part; };       // look: -1 for our own stuffs; part: MirvVrGear::Part
+    MirvVrGear::GunPlaces places;
     std::vector<Piece> pieces;
     struct Look { MirvVrModels::Picture pictures[4]; bool packed = false; };      // colour, normal, rough and metal, open; packed: how rough it is stands in the normal
     std::vector<Look> looks;
@@ -68,7 +69,7 @@ struct Shop {
     std::set<int> asked;
     std::deque<std::shared_ptr<Made>> done;
     std::shared_ptr<Paints> paints;
-    struct Known { float half[3]; bool game; };
+    struct Known { float half[3]; bool game; MirvVrGear::GunPlaces places; };
     std::map<int, Known> known;
     std::string folder, character[2];                        // T, CT
     // What is on the card, for whoever works out how it stands.
@@ -88,9 +89,10 @@ void HalfOf(Made & m) {
 std::shared_ptr<Made> MakeOwn(int thing) {
     std::shared_ptr<Made> m = std::make_shared<Made>();
     m->thing = thing;
-    if (IsFigure(thing) ? !MirvVrGear::BuildFigure(thing, m->mesh, m->skin, m->build) : !MirvVrGear::Build(thing, m->mesh)) return nullptr;
-    const Made::Piece all = { 0, (uint32_t)m->mesh.indices.size(), -1 };
-    m->pieces.push_back(all);
+    if (IsFigure(thing) ? !MirvVrGear::BuildFigure(thing, m->mesh, m->skin, m->build) : !MirvVrGear::Build(thing, m->mesh, &m->places)) return nullptr;
+    uint32_t at = 0;
+    for (int k = 0; k < MirvVrGear::kParts; k++) if (const uint32_t n = m->mesh.parts[k]) { const Made::Piece piece = { at, n, -1, k }; m->pieces.push_back(piece); at += n; }
+    if (m->pieces.empty()) { const Made::Piece all = { 0, (uint32_t)m->mesh.indices.size(), -1, 0 }; m->pieces.push_back(all); }
     HalfOf(*m);
     return m;
 }
@@ -109,7 +111,9 @@ bool ReadGame(GameFiles & files, int thing, MirvVrModels::Model & model, std::st
     const char * name = magazine ? MagazineModel(item) : WeaponModel(item);
     if (!name) { why = ""; return false; }
     const MirvVrModels::ReadFile read = [&files](const std::string & n, Bytes & out, size_t most) { return files.package.Read(n, out, most); };
-    if (!ReadModel(read, std::string("weapons/models/") + name + ".vmdl", 0, model, why)) return false;
+    const std::string path = std::string("weapons/models/") + name + ".vmdl";
+    // With its bones, which say which part of it moves. It is drawn without them as well.
+    if ((magazine || !ReadModel(read, path, 0, model, why, true)) && !ReadModel(read, path, 0, model, why)) return false;
     const std::vector<float> * like = nullptr;
     if (magazine) {
         if (files.forward.end() == files.forward.find(item)) {
@@ -126,6 +130,35 @@ bool ReadGame(GameFiles & files, int thing, MirvVrModels::Model & model, std::st
     if (!Straighten(model, magazine ? MirvVrGear::MagazineLength(item) : MirvVrGear::WeaponLength(item), standing, like ? like->data() : nullptr, f)) { why = "it came out the wrong size"; return false; }
     if (!magazine) files.forward[item] = std::vector<float>(f, f + 3);
     return true;
+}
+
+// Which part each triangle of a weapon belongs to, by the names of the bones that carry it.
+void PartsByBone(const MirvVrModels::Model & model, std::vector<uint8_t> & part) {
+    using namespace MirvVrGear;
+    part.assign(model.indices.size() / 3, kPartBody);
+    if (model.weights.size() != model.vertices.size() || model.bones.empty()) return;
+    std::vector<uint8_t> of(model.bones.size(), kPartBody);
+    for (size_t i = 0; i < of.size(); i++) {
+        std::string name = model.bones[i].name;
+        for (size_t k = 0; k < name.size(); k++) if (name[k] >= 'A' && name[k] <= 'Z') name[k] += 32;
+        const auto has = [&name](const char * w) { return std::string::npos != name.find(w); };
+        if (has("release") || has("catch") || has("button")) continue;
+        if (has("mag") || has("clip")) of[i] = kPartMagazine;
+        else if (has("slide") || has("bolt") || has("charg") || has("pump") || has("cock")) of[i] = kPartSlide;
+        // What hangs from one of those goes with it.
+        else if (model.bones[i].parent >= 0) of[i] = of[(size_t)model.bones[i].parent];
+    }
+    size_t count[kParts] = {};
+    for (size_t i = 0; i < part.size(); i++) {
+        const MirvVrModels::Weight & w = model.weights[model.indices[3 * i]];
+        int most = 0;
+        for (int k = 1; k < 4; k++) if (w.share[k] > w.share[most]) most = k;
+        const size_t bone = (size_t)w.bone[most];
+        part[i] = bone < of.size() ? of[bone] : (uint8_t)kPartBody;
+        count[part[i]]++;
+    }
+    // Most of a gun is neither.
+    for (int k = 1; k < kParts; k++) if (count[k] > part.size() * 7 / 10) for (size_t i = 0; i < part.size(); i++) if (part[i] == k) part[i] = kPartBody;
 }
 
 std::shared_ptr<Made> MakeFromGame(GameFiles & files, int thing, const std::string & character, std::string & why) {
@@ -149,7 +182,19 @@ std::shared_ptr<Made> MakeFromGame(GameFiles & files, int thing, const std::stri
         o.tint = 0xffffffffu;
         o.kind = 0;
     }
+    const bool weapon = thing >= MirvVrGear::kWeapon && thing < MirvVrGear::kMagazine;
+    std::vector<uint8_t> part;
+    if (weapon) PartsByBone(model, part);
     m->mesh.indices.swap(model.indices);
+    if (weapon) {
+        const int item = thing - MirvVrGear::kWeapon;
+        MirvVrGear::Mesh own;
+        MirvVrGear::GunPlaces places;
+        const bool by = part.end() != std::find(part.begin(), part.end(), (uint8_t)MirvVrGear::kPartMagazine);
+        if (!MirvVrGear::Build(thing, own, &places) || !MirvVrGear::FitPlaces(item, own, places, m->mesh, part, m->places)) { why = "no hand fits on it, so the mod's own is held"; return nullptr; }
+        advancedfx::Message("AFXVR: weapon %i is CS2's own model: grip found %.0f%%, %.1f cm behind its middle and %.1f under it, magazine %s, slide %s.\n", item, 100.0f * m->places.fits,
+            100.0f * m->places.grip[2], -100.0f * m->places.grip[1], !m->places.hasMagazine ? "not found" : by ? "by its bone" : "by its shape", m->places.hasSlide ? "by its bone" : "not found");
+    }
     const auto picture = [&files](const std::string & name, Picture & out) {
         if (name.empty()) return false;
         Bytes start, file;
@@ -177,8 +222,21 @@ std::shared_ptr<Made> MakeFromGame(GameFiles & files, int thing, const std::stri
             }
         }
         if (looks[(size_t)which] < 0) continue;
-        const Made::Piece piece = { model.pieces[i].start, model.pieces[i].count, looks[(size_t)which] };
-        m->pieces.push_back(piece);
+        const Made::Piece piece = { model.pieces[i].start, model.pieces[i].count, looks[(size_t)which], 0 };
+        if (!weapon) m->pieces.push_back(piece);
+        else {
+            // Its triangles in the order of the parts they belong to.
+            std::vector<uint32_t> sorted;
+            uint32_t at = piece.start;
+            for (int k = 0; k < MirvVrGear::kParts; k++) {
+                const size_t had = sorted.size();
+                for (uint32_t t = piece.start; t + 2 < piece.start + piece.count; t += 3) if (part[t / 3] == k) sorted.insert(sorted.end(), m->mesh.indices.begin() + t, m->mesh.indices.begin() + t + 3);
+                const uint32_t n = (uint32_t)(sorted.size() - had);
+                if (n) { const Made::Piece some = { at, n, piece.look, k }; m->pieces.push_back(some); }
+                at += n;
+            }
+            std::copy(sorted.begin(), sorted.end(), m->mesh.indices.begin() + piece.start);
+        }
         if (m->looks[(size_t)piece.look].packed) for (uint32_t k = piece.start; k < piece.start + piece.count; k++) m->mesh.vertices[m->mesh.indices[k]].kind = 1;
     }
     if (m->pieces.empty()) { why = "its pictures could not be read"; return nullptr; }
@@ -226,6 +284,7 @@ void Work() {
                 Shop::Known k;
                 memcpy(k.half, m->half, sizeof(k.half));
                 k.game = m->game;
+                k.places = m->places;
                 shop.known[m->thing] = k;
             };
             // Ours first, which takes no time, and the game's in its place when that is read.
@@ -784,10 +843,12 @@ bool InSight(const Eye & eye, const float e[9], const float at[3], float r) {
         && y - z * eye.up < r * sqrtf(1 + eye.up * eye.up) && z * eye.down - y < r * sqrtf(1 + eye.down * eye.down);
 }
 
-// `looks` is which of the two shaders is set: 0 the game's, -1 ours, -2 neither.
-void DrawPieces(ID3D11DeviceContext * context, const OnCard & it, bool shadow, int & looks) {
+// `looks` is which of the two shaders is set: 0 the game's, -1 ours, -2 neither. `part` is the
+// only part of a weapon that is drawn, or -1 for all of it.
+void DrawPieces(ID3D11DeviceContext * context, const OnCard & it, bool shadow, int & looks, int part = -1) {
     for (size_t p = 0; p < it.pieces.size(); p++) {
         const Made::Piece & piece = it.pieces[p];
+        if (part >= 0 && piece.part != part) continue;
         if (!shadow) {
             if (piece.look >= 0) {
                 ID3D11ShaderResourceView * views[4];
@@ -872,7 +933,12 @@ void DrawItems(ID3D11DeviceContext * context, const Scene & scene, const Eye * e
         const UINT stride = sizeof(Vertex), offset = 0;
         context->IASetVertexBuffers(0, 1, &it.vertices, &stride, &offset);
         context->IASetIndexBuffer(it.indices, DXGI_FORMAT_R32_UINT, 0);
-        DrawPieces(context, it, shadow, looks);
+        if (!item.noMagazine && 0.0f == item.slide) { DrawPieces(context, it, shadow, looks); continue; }
+        DrawPieces(context, it, shadow, looks, MirvVrGear::kPartBody);
+        if (!item.noMagazine) DrawPieces(context, it, shadow, looks, MirvVrGear::kPartMagazine);
+        for (int r = 0; r < 3; r++) c.world[r * 4 + 3] += c.world[r * 4 + 2] * item.slide;
+        if (!Write(context, g.item, c)) return;
+        DrawPieces(context, it, shadow, looks, MirvVrGear::kPartSlide);
     }
 }
 
@@ -1107,6 +1173,18 @@ bool FigureBuild(int thing, Figure & out) {
 }
 
 int DepthProved() { return g_Proved.load(); }
+
+bool PlacesOf(int item, MirvVrGear::GunPlaces & out) {
+    const int thing = MirvVrGear::kWeapon + item;
+    Shop & shop = TheShop();
+    {
+        std::lock_guard<std::mutex> lock(shop.mutex);
+        const auto found = shop.known.find(thing);
+        if (shop.known.end() != found) { out = found->second.places; return out.known; }
+    }
+    Ask(thing);
+    return false;
+}
 
 bool HalfSize(int thing, float out[3]) {
     Shop & shop = TheShop();

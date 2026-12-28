@@ -4,6 +4,8 @@
 // --- the aim --------------------------------------------------------------------------
 
 AfxVrGameFacts g_Facts;
+XrVector3f OnGun(float forward, float up, float right);
+float SightsUp();
 AfxVrPlay::HandFilter g_FilterYaw, g_FilterPitch;
 AfxVrPlay::SteadyAim g_SteadyYaw, g_SteadyPitch;
 AfxVrPlay::ThrowTracker g_Throw;
@@ -34,6 +36,15 @@ struct Strike {
 } g_Strike;
 // A lying bomb about to be picked up: the game's use key takes what the game is aiming at.
 struct BombAim { bool on = false; int frames = 0; float yaw = 0.0f, pitch = 0.0f; } g_BombAim;
+// The second of the Dual Berettas. CS2 has one aim: for the length of a shot it is the left hand's.
+struct LeftGun {
+    bool pending = false;      // on its way to where the left hand points
+    int frames = 0;
+    double asked = 0.0, downUntil = 0.0, until = 0.0, next = 0.0;
+    float yaw = 0.0f, pitch = 0.0f;
+} g_Left;
+double NowSeconds();
+bool LeftFired() { return g_Left.downUntil > 0.0 && NowSeconds() < g_Left.downUntil + 0.25; }
 unsigned g_HeldWeapon = 0;                    // what was in the hand when a fire button went down
 
 double NowSeconds() {
@@ -57,11 +68,8 @@ void ReadGameNumbers() {
     g_Numbers.zoom = AfxVr_ReadNumber("zoom_sensitivity_ratio", 0.01f, 10.0f, 1.0f);
 }
 
-// The pointing pose with the player's own tilt on it.
-XrQuaternionf TiltedAim(const XrQuaternionf & q) {
-    if (0.0f == g_Settings.aimTilt) return q;
-    return QuatMul(q, QuatAxisAngle(1.0f, 0.0f, 0.0f, g_Settings.aimTilt * (float)(M_PI / 180.0)));
-}
+// The gun in the right hand, from where its controller points.
+XrQuaternionf TiltedAim(const XrQuaternionf & q) { return AimOfGun(1, q); }
 
 XrPosef MiddleOf(const XrView views[2]) {
     XrPosef head;
@@ -81,8 +89,8 @@ XrPosef MiddleOf(const XrView views[2]) {
 // Not the hand's direction copied onto the eye: the hand is half a metre from the eye, so
 // two parallel lines miss by that much at every distance. Aim the eye at a point fifteen
 // metres along the hand's ray instead, and the two cross where it matters.
-bool HandAimWorld(float & outYaw, float & outPitch) {
-    if (!g_AimValid[1]) return false;
+bool HandAimWorld(float & outYaw, float & outPitch, int hand = 1) {
+    if (!g_AimValid[hand] || !g_HandValid[hand]) return false;
 
     XrPosef head;
     {
@@ -91,14 +99,18 @@ bool HandAimWorld(float & outYaw, float & outPitch) {
         head = MiddleOf(g_Views);
     }
 
-    const XrQuaternionf q = TiltedAim(g_AimPose[1].orientation);
+    const XrQuaternionf q = AimOfGun(hand, g_AimPose[hand].orientation);
     float d[3];
     AfxVrMath::QuatRotate(q.x, q.y, q.z, q.w, 0.0f, 0.0f, -1.0f, d[0], d[1], d[2]);
 
+    // From the line of the sights, which is what somebody behind them looks along.
     const float reach = 15.0f;
-    double ex = g_AimPose[1].position.x + d[0] * reach - head.position.x;
-    double ey = g_AimPose[1].position.y + d[1] * reach - head.position.y;
-    double ez = g_AimPose[1].position.z + d[2] * reach - head.position.z;
+    XrVector3f from;
+    AfxVrMath::QuatRotate(q.x, q.y, q.z, q.w, 0.0f, SightsUp(), 0.0f, from.x, from.y, from.z);
+    from.x += g_HandPose[hand].position.x; from.y += g_HandPose[hand].position.y; from.z += g_HandPose[hand].position.z;
+    double ex = from.x + d[0] * reach - head.position.x;
+    double ey = from.y + d[1] * reach - head.position.y;
+    double ez = from.z + d[2] * reach - head.position.z;
 
     double horizontal = sqrt(ex * ex + ez * ez);
     if (horizontal < 1e-4) return false;
@@ -120,6 +132,7 @@ void StopHandAim() {
     g_Release = Release();
     g_Swing.Reset();
     g_Strike = Strike();
+    g_Left = LeftGun();
     g_ServoYaw.Cancel();
     g_ServoPitch.Cancel();
 }
@@ -145,6 +158,7 @@ void AimWithHand(float dt, int & sentX, int & sentY) {
     const double now = NowSeconds();
     if (g_Release.pending || now < g_Release.until) { yaw = g_Release.yaw; pitch = g_Release.pitch; }
     else if (g_Strike.pending || now < g_Strike.until) { yaw = g_Strike.yaw; pitch = g_Strike.pitch; }
+    else if (g_Left.pending || now < g_Left.until) { yaw = g_Left.yaw; pitch = g_Left.pitch; }
     else if (g_BombAim.on) { yaw = g_BombAim.yaw; pitch = g_BombAim.pitch; }
 
     float base[3];
@@ -208,7 +222,7 @@ void EngineThread_PlaceGun(const XrPosef & head, float eyeFov) {
         g_GunGrip.position.y - head.position.y,
         g_GunGrip.position.z - head.position.z, hand);
     AfxVrPlay::GunOffsets(hand, angles, right, forward, up);
-    AfxVr_SetGun(true, angles, right + g_Settings.gunRight, forward + g_Settings.gunForward, up + g_Settings.gunUp,
+    AfxVr_SetGun(true, angles, right, forward, up,
                  eyeFov, AspectOfImage());
 }
 
@@ -219,8 +233,9 @@ void EngineThread_PlaceGun(const XrPosef & head, float eyeFov) {
 
 AfxVrPlay::TapOrHold g_ReloadOrDrop;
 AfxVrPlay::Flick g_WeaponFlick;
-AfxVrPlay::TapOrHold g_PadHold, g_WalkTap;
-bool g_PrevBuy = false, g_PrevPad = false;
+AfxVrPlay::TapOrHold g_PadHold;
+bool g_UpperTapped = false;                  // the left B, or Y, was tapped: see ProcessInput
+bool g_Crouching = false, g_PrevPad = false;
 bool g_ScoreboardUp = false;
 XrPosef g_ScorePose = {};
 
@@ -266,7 +281,7 @@ void SwingTheKnife(bool & fire, bool & alt) {
     }
     const float eyes[3] = { head.position.x, head.position.y, head.position.z };
     if (in.valid) {
-        const XrQuaternionf q = TiltedAim(g_AimPose[1].orientation);
+        const XrQuaternionf q = HeldTurn();
         AfxVrMath::QuatRotate(q.x, q.y, q.z, q.w, 0.0f, 0.0f, -1.0f, in.points[0], in.points[1], in.points[2]);
         const float palm[3] = { g_HandPose[1].position.x, g_HandPose[1].position.y, g_HandPose[1].position.z };
         for (int k = 0; k < 3; k++) { in.blade[k] = palm[k] + 0.18f * in.points[k]; in.head[k] = eyes[k]; }
@@ -312,15 +327,45 @@ void SwingTheKnife(bool & fire, bool & alt) {
     else if (fire || alt) g_KnifePace.Attacked(now, alt);
 }
 
+// The left trigger fires the left one of a pair: the aim goes there, then the button, and back.
+void FireTheLeftGun(bool & fire) {
+    const double now = NowSeconds();
+    static bool was = false;
+    const bool both = IsDual(GunInHand()) && !g_AutoReload.busy && g_AimValid[0] && g_HandValid[0] && !LeftHandGone();
+    const bool down = both && GetPressed(g_SeekBackAction);
+    if (!both) { g_Left = LeftGun(); was = GetPressed(g_SeekBackAction); return; }
+    if (down && !was && !g_Left.pending && now >= g_Left.next) {
+        float yaw, pitch;
+        if (g_SteadyLive && HandAimWorld(yaw, pitch, 0)) { g_Left.pending = true; g_Left.frames = 0; g_Left.asked = now; g_Left.yaw = yaw; g_Left.pitch = pitch; }
+    }
+    was = down;
+    if (g_Left.pending) {
+        g_Left.frames++;
+        HandAimWorld(g_Left.yaw, g_Left.pitch, 0);
+        const bool there = fabsf(AfxVrMath::NormalizeDegrees((float)g_SteadyYaw.aim - g_Left.yaw)) < 0.6f && fabsf((float)g_SteadyPitch.aim - g_Left.pitch) < 0.6f;
+        // The button has to have been up, or CS2 takes this for the same shot.
+        if (!g_FireHeld && ((there && g_Left.frames >= g_SteadyYaw.lag + 1) || g_Left.frames >= 8)) {
+            g_Left.pending = false;
+            g_Left.downUntil = now + 0.045;
+            g_Left.until = now + 0.075;
+            g_Left.next = now + 0.10;
+        } else if (now - g_Left.asked > 0.5) g_Left = LeftGun();
+        fire = false;                         // the right one waits its turn
+    }
+    if (now < g_Left.downUntil) fire = true;
+    else if (now < g_Left.until) fire = false;
+}
+
 // Trigger and B: fire, the other fire, and - with a grenade in the hand - the throw.
 void FireButtons() {
     bool fire = FireAllowed(GetPressed(g_SeekForwardAction), g_TriggerBack);     // right trigger
-    bool alt = GetPressed(g_SlowMoAction);                 // B
+    bool alt = GetPressed(g_SlowMoAction) && !IsDual(GunInHand());                 // B
     // The revolver's other fire is a shot like any other, so it waits for the reload as well.
     if (g_Facts.valid && 64 == g_Facts.item) alt = FireAllowed(alt, g_OtherFireBack);
     const double now = NowSeconds();
     const bool grenade = g_Facts.valid && AfxVrPlay::IsGrenade(g_Facts.weapon);
     SwingTheKnife(fire, alt);
+    FireTheLeftGun(fire);
 
     // A grenade in hand waits for its pin or its flame. One whose button is down already is
     // left alone: letting go of it is the throw. A button still down from another weapon
@@ -414,7 +459,7 @@ void FeelTheGame() {
             const bool counted = g_Facts.shotsFired > was.shotsFired;
             if (counted) countedAt = at;
             const bool shot = counted || (at > g_ClipQuietUntil && at - countedAt > 0.25 && g_Facts.clip >= 0 && was.clip >= 0 && g_Facts.clip == was.clip - 1 && 0 == strcmp(g_Facts.weapon, was.weapon));
-            if (shot) { g_ShotNow = g_HoldShot = true; LogShot(); g_LastKickAt = NowSeconds(); Buzz(1, 0.8f, 35.0f); }
+            if (shot) { g_ShotNow = g_HoldShot = true; (LeftFired() ? g_LeftShotAt : g_ShotAt) = NowSeconds(); LogShot(); g_LastKickAt = NowSeconds(); Buzz(LeftFired() ? 0 : 1, 0.8f, 35.0f); }
             if (g_Facts.health < was.health) {
                 float hurt = 0.3f + (float)(was.health - g_Facts.health) / 60.0f;
                 if (hurt > 1.0f) hurt = 1.0f;
@@ -431,24 +476,12 @@ void FeelTheGame() {
 // Everything held down is held by a button that is down, and every way out of playing goes
 // through ReleaseHeldKeys and ReleaseGameButtons.
 //
-//                left hand                          right hand
-//   stick        walk                               turn
-//   stick click  slow walk on and off               magazine out; held, drop the weapon
-//   trigger      use: defuse, open, pick up         fire, throw, plant
-//                                                   a knife is swung or thrust instead
-//   grip         take ammo, a lighter; pull the    take a weapon off the belt
-//                slide or a grenade's pin; hold
-//                the radio to talk, its button
-//                is the trigger; hold the front
-//                of the gun, and then the
-//                trigger crouches; anywhere
-//                else, crouch
-//   A            scoreboard, while held             jump
-//   B            buy menu                           the other fire: scope, silencer, burst
-//   trackpad     VR menu; held, Escape              look the weapon over (inspect)
+// Which button does what is in MirvVrControls.h, Bindings: the VR menu shows that list and a
+// test sees to it that nothing in it does two things at once. What is changed here is changed
+// there too.
 //
-// With the belt or the hand reload turned off in the VR menu, the right stick's up and down
-// and the right trackpad change weapon (held, it inspects), and the stick's click reloads.
+// Vive wands have no stick to push down, and a thumb rests on the pad: there the left grip still
+// crouches where there is nothing to take.
 void PlayingInput(float dt) {
     float x = 0.0f, y = 0.0f;
 
@@ -477,19 +510,22 @@ void PlayingInput(float dt) {
             float t = ShapeStick(across);
             if (t) AfxVr_AddYaw(-t * g_TurnSpeed * dt);
         }
-        // Up is the weapon before, down the one after, as on a mouse wheel.
-        int flick = g_WeaponFlick.Step(y, x);
-        if (flick && !BeltWorks()) QueueMouseWheel(flick);
-        // A Quest has no trackpad to look the weapon over with, so there it is the stick, up.
+        // Up: without the belt the next weapon, else the one in the hand is looked over where
+        // there is no trackpad for that. Down is the crouch, for as long as it is held.
+        const int flick = g_WeaponFlick.Step(y, x);
+        if (!BeltWorks()) { if (flick > 0 || (flick && g_Made[1].hasStick)) QueueMouseWheel(flick); }
         else if (flick > 0 && !g_HasPad[1]) { QueueKeyTap('F'); Buzz(1, 0.3f, 15.0f); }
     }
 
     if (sentX || sentY) QueueMouseMove(sentX, sentY);
 
     // The right stick, clicked: the magazine out, or held, the weapon dropped.
-    bool eject = false;
-    switch (g_ReloadOrDrop.Step(GetPressed(g_RecenterAction), NowSeconds(), 0.7)) {
-    case 1: eject = true; break;
+    // Not while the stick is held down: that thumb is crouching.
+    bool eject = false, crouch = false;
+    if (kAimStick != g_AimMethod && !g_Made[1].hasStick && GetVec2(g_TurnAction, x, y)) crouch = AfxVrPlay::StickDown(x, y, g_Crouching);
+    g_Crouching = crouch;
+    switch (g_ReloadOrDrop.Step(GetPressed(g_RecenterAction) && (g_ReloadOrDrop.down || !crouch), NowSeconds(), 1.0)) {
+    case 1: eject = !crouch; break;
     case 2: QueueKeyTap('G'); Buzz(1, 0.5f, 40.0f); break;
     default: break;
     }
@@ -498,24 +534,25 @@ void PlayingInput(float dt) {
     TakeTheFront();
     RadioInHand();
 
-    // A grip that took something is not also a crouch. With both hands on the gun the left
-    // trigger crouches, as that grip is busy.
-    const bool leftTrigger = GetPressed(g_SeekBackAction);
-    static bool crouchBoth = false;
-    if (!leftTrigger || g_Radio.held) crouchBoth = false; else if (g_Hold.both && !g_HeldKey[kHeldUse]) crouchBoth = true;
-    SetHeldKey(kHeldCrouch, (!g_LeftTaken && GetPressed(g_FreeLookAction)) || crouchBoth);   // left grip
+    if (g_Made[1].hasStick) crouch = !g_LeftTaken && !g_Hold.both && GetPressed(g_FreeLookAction);
+    SetHeldKey(kHeldCrouch, crouch);
     if (!GetPressed(g_SeekBackAction) && !GetPressed(g_SeekForwardAction) && !GetPressed(g_SlowMoAction)) g_HandsFree = true;
     BombWithHands(sqrtf(walkX * walkX + walkY * walkY) > 0.5f);
-    SetHeldKey(kHeldUse,    NowSeconds() < g_BombUseUntil                  // left trigger
-        || (g_HandsFree && GetPressed(g_SeekBackAction) && !g_Radio.held && !crouchBoth && !g_LeftAtBomb && !g_Bomb.HoldsBackUse(g_BombSeen)));
+    // The left trigger; with a gun in each hand that one fires, and B does it.
+    const bool pair = IsDual(GunInHand()) && kAimHand == g_AimMethod;
+    SetHeldKey(kHeldUse,    NowSeconds() < g_BombUseUntil
+        || (g_HandsFree && GetPressed(pair ? g_SlowMoAction : g_SeekBackAction) && !g_Radio.held && !g_LeftAtBomb && !g_Bomb.HoldsBackUse(g_BombSeen)));
     SetHeldKey(kHeldJump,   GetPressed(g_PauseAction));      // right A
 
     if (g_HandsFree) FireButtons();
 
-    // The left stick's click. Where holding it opens the VR menu, it counts when it is let go.
+    // The left stick's click: slow walk, at the press.
     const bool walkPress = GetPressed(g_ResetAction);
-    const bool tapped = 1 == g_WalkTap.Step(walkPress, NowSeconds(), 0.6);
-    if (g_HasPad[0] ? walkPress && !g_PrevWalkToggle : tapped) SetHeldKey(kHeldWalk, !g_HeldKey[kHeldWalk]);
+    if (walkPress && !g_PrevWalkToggle) {
+        SetHeldKey(kHeldWalk, !g_HeldKey[kHeldWalk]);
+        Buzz(0, 0.4f, g_HeldKey[kHeldWalk] ? 40.0f : 15.0f);
+        SayOnce(g_HeldKey[kHeldWalk] ? "Slow walk: nobody hears you" : "Slow walk off");
+    }
     g_PrevWalkToggle = walkPress;
 
     const bool score = GetPressed(g_PrevAction);             // left A (X)
@@ -526,9 +563,7 @@ void PlayingInput(float dt) {
     g_ScoreboardUp = score;
     SetHeldKey(kHeldScore, score);
 
-    const bool buy = GetPressed(g_NextAction);               // left B (Y)
-    if (buy && !g_PrevBuy) QueueKeyTap('B');
-    g_PrevBuy = buy;
+    if (g_UpperTapped) QueueKeyTap('B');                     // left B (Y); held, it is the VR menu
 
     // The right trackpad looks the weapon over. Without the belt a press there picks a weapon,
     // and holding it looks that one over.

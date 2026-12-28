@@ -50,10 +50,11 @@ static bool g_own; static int g_ownClip, g_behind, g_thrown;
 void AfxVr_ReadGameFacts(AfxVrGameFacts & f) { if (g_own && facts.clip != g_ownClip && ++g_behind > 4) { facts.clip = g_ownClip; g_behind = 0; } facts.ownClip = g_own ? g_ownClip : -1; f = facts; }
 bool AfxVr_ThrowRounds(const AfxVrGameFacts & f, int n) { if (!g_own || n <= 0 || g_ownClip < n || facts.reloading) return false; g_ownClip -= n; g_thrown += n; return true; }
 void AfxVr_ReadGameOffsets() {}
+static std::vector<AfxVrHud::Player> players; void AfxVr_ReadPlayers(std::vector<AfxVrHud::Player> & p) { p = players; }
 static float g_infinite; float AfxVr_ReadNumber(const char * n, float, float, float d) { return strcmp(n,"sv_infinite_ammo") ? d : g_infinite; }
 static AfxVrScene::Marks marks; static bool g_noRoom; static std::string g_room="de_mirage_vanity";
 std::string AfxVr_MenuRoom() { return g_room; } bool AfxVr_HaveMap(const std::string & m) { return !g_noRoom; } std::string AfxVr_ModelFolder() { return std::string(); } void AfxVr_FindMarks(AfxVrScene::Marks & m) { m = marks; }
-static bool g_armsGone, g_inStep; static float g_eyeZ = 64; static float camYaw = 40, camPitch = 0, kickPitch = 0; static std::deque<std::pair<int,int>> flight;
+static bool g_armsGone, g_gunGone, g_inStep; static float g_eyeZ = 64; static float camYaw = 40, camPitch = 0, kickPitch = 0; static std::deque<std::pair<int,int>> flight;
 static int leftDown, leftUp, rightDown, rightUp, wheel; static std::vector<std::pair<int,bool>> keys; static bool cursorShowing;
 UINT MockSendInput(UINT n, LPINPUT in, int) { int dx=0,dy=0; for (UINT i=0;i<n;i++) { if (in[i].type==INPUT_MOUSE) { DWORD f=in[i].mi.dwFlags; if ((f&MOUSEEVENTF_MOVE)&&!(f&MOUSEEVENTF_ABSOLUTE)) { dx+=in[i].mi.dx; dy+=in[i].mi.dy; } if (f&MOUSEEVENTF_LEFTDOWN) leftDown++; if (f&MOUSEEVENTF_LEFTUP) leftUp++; if (f&MOUSEEVENTF_RIGHTDOWN) rightDown++; if (f&MOUSEEVENTF_RIGHTUP) rightUp++; if (f&MOUSEEVENTF_WHEEL) wheel += (int)in[i].mi.mouseData; } else keys.push_back({in[i].ki.wVk?in[i].ki.wVk:-(int)in[i].ki.wScan, !(in[i].ki.dwFlags&KEYEVENTF_KEYUP)}); }
  if (flight.empty()) flight.push_back({0,0}); flight.back().first+=dx; flight.back().second+=dy; return n; }
@@ -132,7 +133,10 @@ F(XrResult,xrGetActionStateVector2f_m)(XrSession,const XrActionStateGetInfo*g,Xr
 F(XrResult,xrGetActionStatePose_m)(XrSession,const XrActionStateGetInfo*,XrActionStatePose*s){s->isActive=XR_TRUE;return XR_SUCCESS;}
 F(XrResult,xrApplyHapticFeedback_m)(XrSession,const XrHapticActionInfo*h,const XrHapticBaseHeader*b){EXPECT(acts[U(h->action)].type==XR_ACTION_TYPE_VIBRATION_OUTPUT,"buzz type");auto*v=(const XrHapticVibration*)b;EXPECT(v->amplitude>=0&&v->amplitude<=1,"amp");haptics++;return XR_SUCCESS;}
 F(XrResult,xrCreateActionSpace_m)(XrSession,const XrActionSpaceCreateInfo*c,XrSpace*s){spaces[++nextH]={1,c->action,strstr(S(c->subactionPath),"right")?1:0};EXPECT(acts[U(c->action)].type==XR_ACTION_TYPE_POSE_INPUT,"space type");*s=(XrSpace)nextH;return XR_SUCCESS;}
-F(XrResult,xrLocateSpace_m)(XrSpace s,XrSpace b,XrTime t,XrSpaceLocation*l){auto it=spaces.find(U(s));if(it==spaces.end()||!spaces.count(U(b))){EXPECT(0,"locate dead space");return XR_ERROR_HANDLE_INVALID;}l->locationFlags=it->second.kind==1&&(it->second.hand==0?g_leftOff:g_rightOff)?3:15;l->pose=PP(hand[it->second.hand]);return XR_SUCCESS;}
+F(XrResult,xrLocateSpace_m)(XrSpace s,XrSpace b,XrTime t,XrSpaceLocation*l){auto it=spaces.find(U(s));if(it==spaces.end()||!spaces.count(U(b))){EXPECT(0,"locate dead space");return XR_ERROR_HANDLE_INVALID;}l->locationFlags=it->second.kind==1&&(it->second.hand==0?g_leftOff:g_rightOff)?3:15;l->pose=PP(hand[it->second.hand]);
+ // The handle stands 76 degrees up from where the controller points, which is how a gun's grip lies to its barrel: so here a gun points where the controller does.
+ if(it->second.kind==1&&acts[U(it->second.a)].name=="hand"){const float h=76*(float)M_PI/360;const XrQuaternionf q=l->pose.orientation,x={sinf(h),0,0,cosf(h)};l->pose.orientation={q.w*x.x+q.x*x.w,q.y*x.w+q.z*x.x,q.z*x.w-q.y*x.x,q.w*x.w-q.x*x.x};}
+ return XR_SUCCESS;}
 F(XrResult,xrGetD3D11GraphicsRequirementsKHR_m)(XrInstance,XrSystemId,XrGraphicsRequirementsD3D11KHR*r){r->minFeatureLevel=D3D_FEATURE_LEVEL_11_0;return XR_SUCCESS;}
 static float rate=120,askedRate; 
 F(XrResult,xrEnumerateDisplayRefreshRatesFB_m)(XrSession,uint32_t c,uint32_t*n,float*f){*n=4;if(c){f[0]=80;f[1]=90;f[2]=120;f[3]=144;}return XR_SUCCESS;}
@@ -155,6 +159,7 @@ static void Frame() {
   flight.push_back({0,0});
   while (flight.size() > 3) { auto c = flight.front(); flight.pop_front(); camYaw = AfxVrMath::NormalizeDegrees(camYaw - c.first*0.022f*1.25f*(facts.scoped?zoomFov/90:1)); camPitch += c.second*0.022f*1.25f*(facts.scoped?zoomFov/90:1); if (camPitch>89) camPitch=89; if (camPitch<-89) camPitch=-89; }
   if(g_AfxVrHidden.armsId&&!g_armsGone)g_AfxVrHidden.arms++;
+  if(g_AfxVrHidden.gun&&!g_gunGone)g_AfxVrHidden.guns++;
   float * o=(float*)(view+0x4a0), * a=(float*)(view+0x4b8), * f=(float*)(view+0x498);
   AfxVr_BeforeViewSetupRead(view);
   float ox=100,oy=200,oz=g_eyeZ, ax=camPitch+kickPitch, ay=camYaw, az=0, fov=facts.scoped?zoomFov:90.f; if(g_noCamera){ox=ax=ay=g_noCamera;fov=0;}

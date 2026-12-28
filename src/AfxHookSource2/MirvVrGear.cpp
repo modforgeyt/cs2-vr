@@ -52,8 +52,17 @@ const float kRepeat[kStuffCount] = { 0.12f, 0.06f, 0.040f, 0.032f, 0.075f, 0.040
 struct Corner { V3 at; V2 uv; float wear; };
 struct Triangle { Corner c[3]; int stuff; uint32_t tint; float glow; float smooth; int part; };
 
+// What a gun says of itself while it is made: where a hand goes on it, forward and up of its bore.
+struct Marks {
+    bool grip = false, front = false;
+    V2 gripAt, trigger;                  // the middle of a hand round it, and the finger on the trigger
+    float gripHalf = 0.0145f;
+    float front0 = 0, front1 = 0, frontLow = 0, frontHigh = 0;      // what the other hand holds
+};
+
 struct Pen {
     std::vector<Triangle> & out;
+    Marks * marks = nullptr;
     Place place;
     int stuff = kSteel;
     uint32_t tint = 0xffffff;
@@ -64,6 +73,8 @@ struct Pen {
 
     Pen In(const Place & p) const { Pen q(*this); q.place = place.Then(p); return q; }
     Pen With(int s, uint32_t t = 0xffffff) const { Pen q(*this); q.stuff = s; q.tint = t; return q; }
+    Pen As(int p) const { Pen q(*this); q.part = p; return q; }
+    void Front(float f0, float f1, float low, float high) const { if (marks) { marks->front = true; marks->front0 = f0; marks->front1 = f1; marks->frontLow = low; marks->frontHigh = high; } }
     Pen & operator=(const Pen &) = delete;
 
     void Tri(const Corner & a, const Corner & b, const Corner & c) const {
@@ -513,6 +524,8 @@ Placed PutAt(int thing, int slot, const Place & p, const V3 & size = V3(1, 1, 1)
     return o;
 }
 
+#include "MirvVrGearHold.inl"
+
 // A gun whose front points to `front` and whose top to `top`.
 Place Aimed(const V3 & at, const V3 & front, const V3 & top) { Place p; p.at = at; p.back = Unit(front) * -1.0f; p.right = Unit(Cross(top, p.back)); p.up = Cross(p.back, p.right); return p; }
 
@@ -636,13 +649,29 @@ int Dress(const Worn & worn, bool (*known)(int thing, float out[3]), Placed * ou
     return n;
 }
 
-bool Build(int thing, Mesh & out) {
+bool Build(int thing, Mesh & out, GunPlaces * places) {
     std::vector<Triangle> t;
+    Marks marks;
     Pen pen(t);
+    pen.marks = &marks;
     if (!Draw(thing, pen) || t.empty()) return false;
+    const bool weapon = thing >= kWeapon && thing < kMagazine;
+    if (weapon) {
+        // The parts that move come after the rest, each in one piece.
+        std::stable_sort(t.begin(), t.end(), [](const Triangle & a, const Triangle & b) { return a.part < b.part; });
+        size_t count[kParts] = {};
+        for (size_t i = 0; i < t.size(); i++) { count[t[i].part]++; t[i].part = 0; }
+        for (int k = 0; k < kParts; k++) out.parts[k] = (uint32_t)(3 * count[k]);
+    }
     Finish(t, out);
+    if (places) {
+        *places = GunPlaces();
+        if (weapon) FindPlaces(thing - kWeapon, marks, out, *places);
+    }
     return true;
 }
+
+bool FitPlaces(int item, const Mesh & own, const GunPlaces & ownPlaces, const Mesh & other, std::vector<uint8_t> & part, GunPlaces & out) { return Fit(item, own, ownPlaces, other, part, out); }
 
 } // namespace MirvVrGear
 

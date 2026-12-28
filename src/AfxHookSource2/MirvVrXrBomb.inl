@@ -39,6 +39,17 @@ void StopBomb() {
     g_Bomb.doing = AfxVrBomb::BombHands::kNothing;
 }
 
+// Where the keys of the bomb are while it is in the hand: on top of it, turned to the eyes of
+// whoever holds it.
+XrPosef BombInHand() {
+    XrPosef pad;
+    const XrQuaternionf turn = TiltedAim(g_AimPose[1].orientation);
+    const XrVector3f d = Turned(turn, -0.050f, 0.030f, -0.055f);
+    pad.position = { g_HandPose[1].position.x + d.x, g_HandPose[1].position.y + d.y, g_HandPose[1].position.z + d.z };
+    pad.orientation = QuatMul(turn, QuatAxisAngle(1.0f, 0.0f, 0.0f, -0.6f));
+    return pad;
+}
+
 // Once a frame while playing, after the hands and before the buttons.
 void BombWithHands(bool walking) {
     using namespace AfxVrBomb;
@@ -74,9 +85,8 @@ void BombWithHands(bool walking) {
     g_PadShown = g_NoteShown = false;
     if (hands && in.holding) {
         g_PadShown = !g_Bomb.armed && BombHands::kNothing == g_Bomb.doing;
-        g_PadPose.position = OnGun(0.05f, 0.08f, 0.0f);
-        g_PadPose.orientation = QuatMul(TiltedAim(g_AimPose[1].orientation), QuatAxisAngle(1.0f, 0.0f, 0.0f, -0.6f));
-        g_PadWidth = 0.12f;
+        g_PadPose = BombInHand();
+        g_PadWidth = 0.105f;
         // The note with the code is stuck on the bomb, right under the keys, a little askew.
         g_NoteShown = BombHands::kPlanting != g_Bomb.doing;
         g_NoteWidth = 0.10f;
@@ -125,6 +135,11 @@ void BombWithHands(bool walking) {
         AfxVrMath::QuatRotate(q[0], q[1], q[2], q[3], tip.x - g_PadPose.position.x, tip.y - g_PadPose.position.y, tip.z - g_PadPose.position.z, x, y, front);
         const float u = x / g_PadWidth + 0.5f, v = 0.5f - y / (g_PadWidth * (float)kPadHeight / (float)kPadWidth);
         in.pad = g_Pad.Step(true, u, v, front, now);
+        // The trigger does it as well, with the finger over the keys.
+        static bool tapped = false;
+        const bool tap = GetPressed(g_SeekBackAction);
+        if (tap && !tapped && kPadNothing == in.pad && g_Pad.under >= 0 && front < 0.12f) in.pad = g_Pad.Type('0', now);
+        tapped = tap;
         g_FingerShown = u > -0.3f && u < 1.3f && v > -0.3f && v < 1.3f && front > -0.05f && front < 0.20f;
         g_FingerPose.position = tip;
         g_FingerPose.orientation = g_PadPose.orientation;
@@ -212,7 +227,7 @@ void EngineThread_TellHands() {
         AfxVrMath::RoomOffsetToWorld(AfxVr_YawOffsetDegrees(), g_HandPose[h].position.x - head.position.x,
             g_HandPose[h].position.y - head.position.y, g_HandPose[h].position.z - head.position.z, s.at);
         for (int k = 0; k < 3; k++) s.at[k] += offset[k];
-        XrQuatToSourceAngles(g_AimPose[h].orientation, s.angles[0], s.angles[1], s.angles[2]);
+        XrQuatToSourceAngles(AimOfGun(h, g_AimPose[h].orientation), s.angles[0], s.angles[1], s.angles[2]);
         s.angles[1] += AfxVr_YawOffsetDegrees();
     }
 

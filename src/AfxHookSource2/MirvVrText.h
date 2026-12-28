@@ -8,6 +8,9 @@
 
 #include "MirvVrSettings.h"
 #include "MirvVrBomb.h"
+#include "MirvVrControls.h"
+#include "MirvVrHud.h"
+#include "MirvVrGear.h"
 
 namespace MirvVrText {
 
@@ -22,6 +25,8 @@ struct MenuState {
     AfxVrSettings::Settings settings;
     int currentRate = 0;
     bool needsRestart = false;
+    bool index = false;                  // a Valve Index, whose buttons have other names
+    bool menuButton = true;
     std::string status;                  // one line at the bottom
 };
 
@@ -33,6 +38,8 @@ const int kNoteWidth = 448, kNoteHeight = 300;
 // Makes what takes long ahead of time, on a thread of its own.
 void Prepare();
 bool DrawNote(Picture & out);
+// One panel of the display in a match. Always from the same thread.
+bool DrawHud(int panel, const AfxVrHud::State & state, Picture & out);
 bool DrawLine(const std::string & text, int width, int height, Picture & out);
 
 } // namespace MirvVrText

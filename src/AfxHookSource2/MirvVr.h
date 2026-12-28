@@ -14,12 +14,13 @@
 #include <atomic>
 
 // Things of the game's own that the mod draws itself instead, and that are left out of what
-// the game draws: CS2's arms round the gun, and the legs it adds to its own first person view.
+// the game draws: CS2's gun and its arms round it, and the legs it adds to its own first person view.
 // They are the local player's and nobody else's. Set on the engine thread, read by the threads
 // that draw (SceneSystem.cpp), which count what they leave out.
 struct AfxVrHidden {
     std::atomic<unsigned> pawnId{ 0 }, armsId{ 0 };      // entity handles; 0 for nothing
-    std::atomic<unsigned> legs{ 0 }, arms{ 0 };          // how many times
+    std::atomic<unsigned> gun{ 0 };                      // 1: whatever it draws as the gun in the hand
+    std::atomic<unsigned> legs{ 0 }, arms{ 0 }, guns{ 0 };       // how many times
 };
 extern AfxVrHidden g_AfxVrHidden;
 

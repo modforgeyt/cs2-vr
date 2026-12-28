@@ -26,6 +26,8 @@ namespace {
 // own list, a missing one here is not an error box: it is one convenience less.
 struct Offsets {
     ptrdiff_t scoped = 0, defusing = 0, shotsFired = 0, clip = 0;
+    ptrdiff_t armour = 0, moneyServices = 0, money = 0, lives = 0, connected = 0;
+    bool haveArmour = false, haveMoney = false, haveLives = false, haveConnected = false;
     bool haveScoped = false, haveDefusing = false, haveShots = false, haveClip = false;
     ptrdiff_t reserve = 0, reloading = 0, item = 0, services = 0, carried = 0;
     ptrdiff_t bombSite = 0, owner = 0, clan = 0;
@@ -282,6 +284,11 @@ void AfxVr_ReadGameOffsets() {
     ptrdiff_t state = 0, modelName = 0;
     g_Offsets.haveModel = 0 != node && getOffset(&state, "client.dll", "CSkeletonInstance", "m_modelState") && getOffset(&modelName, "client.dll", "CModelState", "m_ModelName");
     g_Offsets.model = state + modelName;
+    g_Offsets.haveArmour = getOffset(&g_Offsets.armour, "client.dll", "C_CSPlayerPawn", "m_ArmorValue");
+    g_Offsets.haveMoney = getOffset(&g_Offsets.moneyServices, "client.dll", "CCSPlayerController", "m_pInGameMoneyServices")
+        && getOffset(&g_Offsets.money, "client.dll", "CCSPlayerController_InGameMoneyServices", "m_iAccount");
+    g_Offsets.haveLives = getOffset(&g_Offsets.lives, "client.dll", "CCSPlayerController", "m_bPawnIsAlive");
+    g_Offsets.haveConnected = getOffset(&g_Offsets.connected, "client.dll", "CBasePlayerController", "m_iConnected");
     g_Offsets.haveFlags = getOffset(&g_Offsets.flags, "client.dll", "C_BaseEntity", "m_fFlags");
     g_Offsets.haveArms = getOffset(&g_Offsets.arms, "client.dll", "C_CSPlayerPawn", "m_hHudModelArms");
     g_Offsets.haveBombSite = getOffset(&g_Offsets.bombSite,   "client.dll", "C_CSPlayerPawn", "m_bInBombZone");
@@ -330,6 +337,8 @@ void AfxVr_ReadGameFacts(AfxVrGameFacts & facts) {
         number = 0;
         if (g_Offsets.haveArms && ReadSafely(p + g_Offsets.arms, &number, sizeof(number)) && 0xffffffffu != number) facts.armsId = number;
         ReadCharacter(pawn, facts.character);
+        int worn = 0;
+        if (g_Offsets.haveArmour && ReadSafely(p + g_Offsets.armour, &worn, sizeof(worn)) && worn >= 0 && worn <= 200) facts.armour = worn;
         if (g_Offsets.haveScoped)   facts.scoped = 0 != *(p + g_Offsets.scoped);
         if (g_Offsets.haveBombSite) { facts.inBombSite = 0 != *(p + g_Offsets.bombSite); facts.bombSiteKnown = true; }
         if (g_Offsets.haveDefusing) facts.defusing = 0 != *(p + g_Offsets.defusing);
@@ -389,9 +398,49 @@ void AfxVr_ReadGameFacts(AfxVrGameFacts & facts) {
 
     if (player->IsPlayerController()) {
         facts.vrTag = HasVrTag(player);
+        const unsigned char * services = nullptr;
+        int money = -1;
+        if (g_Offsets.haveMoney && ReadSafely((const unsigned char *)player + g_Offsets.moneyServices, &services, sizeof(services)) && services
+            && ReadSafely(services + g_Offsets.money, &money, sizeof(money)) && money >= 0 && money <= 1000000) facts.money = money;
         if (const char * name = player->GetPlayerName()) strncpy_s(facts.name, name, _TRUNCATE);
     }
     facts.valid = true;
+}
+
+// Who is playing and who of them is alive, a few times a second. Without the field that says
+// so there is no list at all.
+void AfxVr_ReadPlayers(std::vector<AfxVrHud::Player> & players) {
+    static std::vector<AfxVrHud::Player> now;
+    static ULONGLONG nextLook = 0;
+    const ULONGLONG time = GetTickCount64();
+    if (time >= nextLook && g_Offsets.haveLives && g_pEntityList && *g_pEntityList && g_GetEntityFromIndex) {
+        nextLook = time + 200;
+        now.clear();
+        CEntityInstance * me = g_ClientDll_GetSplitScreenPlayer ? g_ClientDll_GetSplitScreenPlayer(0) : nullptr;
+        for (int i = 1; i <= AfxVrHud::kMostPlayers; i++) {
+            CEntityInstance * entity = (CEntityInstance*)g_GetEntityFromIndex(*g_pEntityList, i);
+            if (!entity || !entity->IsPlayerController()) continue;
+            AfxVrHud::Player p;
+            p.team = entity->GetTeam();
+            if (2 != p.team && 3 != p.team) continue;
+            unsigned char alive = 0;
+            unsigned connected = 0;
+            if (!ReadSafely((const unsigned char *)entity + g_Offsets.lives, &alive, 1)) continue;
+            // 3 and up: gone, or going.
+            if (g_Offsets.haveConnected && ReadSafely((const unsigned char *)entity + g_Offsets.connected, &connected, sizeof(connected)) && 3 <= (int)connected) continue;
+            p.alive = 1 == alive;
+            p.me = entity == me;
+            if (const char * name = entity->GetPlayerName()) {
+                size_t n = 0;
+                for (; name[n] && n + 1 < sizeof(p.name); n++) p.name[n] = (unsigned char)name[n] < 32 ? ' ' : name[n];
+                // Not half a letter at the end.
+                while (n > 0 && name[n] && 0x80 == ((unsigned char)name[n] & 0xc0)) n--;
+                p.name[n] = 0;
+            }
+            now.push_back(p);
+        }
+    }
+    players = now;
 }
 
 // A word in the game's memory, or nothing. Never more than `most` letters of it.

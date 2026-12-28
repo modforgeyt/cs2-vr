@@ -4,6 +4,18 @@
 static_assert(MirvVrGear::kSlots == AfxVrBody::kSlotCount, "the slots of the belt");
 
 AfxVrBody::HandReload g_Reload;
+// The weapon in the hand as it is drawn; see MirvVrXrGun.inl.
+AfxVrBody::Gun g_GunNow = {};                // with its parts where they are on that model
+double g_ShotAt = -10.0, g_LeftShotAt = -10.0;      // when the gun in each hand last fired
+bool VrGun();
+bool IsDual(const AfxVrBody::Gun * gun);
+XrQuaternionf HeldTurn();
+XrPosef GunSeen(int hand);
+MirvVrFigure::V3 ThrownHalf(int item);
+XrPosef BombInHand();
+void WatchTheHiding();
+// An empty gun that reloads by itself, for whoever wants that: nothing is asked of the hands.
+struct AutoReload { bool busy = false, asked = false; double since = 0.0; unsigned weapon = 0; } g_AutoReload;
 AfxVrBody::GrenadeHands g_Grenade;
 AfxVrBomb::Keypad g_Pad;                     // the bomb's; see MirvVrXrBomb.inl
 AfxVrBomb::BombHands g_Bomb;
@@ -72,7 +84,9 @@ double g_ClipQuietUntil = -1.0;              // CS2's number of rounds may fall 
 
 const AfxVrBody::Gun * GunInHand() {
     if (!g_Facts.valid || !g_Facts.alive || !g_Facts.weapon[0]) return nullptr;
-    return AfxVrBody::GunByIndex(g_Facts.item);
+    // Its parts are where they are on the model in the hand.
+    const AfxVrBody::Gun * gun = AfxVrBody::GunByIndex(g_Facts.item);
+    return gun && gun->index == g_GunNow.index ? &g_GunNow : gun;
 }
 
 bool BeltWorks() {
@@ -87,7 +101,7 @@ bool LeftHandGone() { return NowSeconds() - g_LeftSeenAt > kLeftGoneSeconds; }
 // Without a left hand to do it, or a gun the mod knows, the button reloads as it always did.
 bool HandReloadWorks() {
     const AfxVrBody::Gun * gun = GunInHand();
-    return g_Settings.handReload && gun && AfxVrBody::kFeedNone != gun->feed && g_Facts.clip >= 0
+    return g_Settings.handReload && !g_AutoReload.busy && gun && AfxVrBody::kFeedNone != gun->feed && !IsDual(gun) && g_Facts.clip >= 0
         && g_AimMethod == kAimHand && !LeftHandGone();
 }
 
@@ -123,11 +137,9 @@ XrVector3f Turned(const XrQuaternionf & q, float x, float y, float z) {
     return v;
 }
 
-// A point on the gun, in the room. The player's own adjustment of the gun moves it along.
+// A point on the gun, in the room, from the middle of the hand on its grip.
 XrVector3f OnGun(float forward, float up, float right) {
-    const float inch = 0.0254f;
-    const XrQuaternionf q = TiltedAim(g_AimPose[1].orientation);
-    XrVector3f v = Turned(q, right + g_Settings.gunRight * inch, up + g_Settings.gunUp * inch, -(forward + g_Settings.gunForward * inch));
+    XrVector3f v = Turned(HeldTurn(), right, up, -forward);
     v.x += g_HandPose[1].position.x; v.y += g_HandPose[1].position.y; v.z += g_HandPose[1].position.z;
     return v;
 }
@@ -159,6 +171,37 @@ void ThrowOut(const AfxVrBody::Gun * gun) {
     const float some = 0.15f * (float)(n++ % 3 - 1);
     const XrVector3f v = Turned(aim, 1.5f + some, 0.9f - some, 0.35f + some);
     f.speed[0] = v.x; f.speed[1] = v.y + 0.7f; f.speed[2] = v.z;
+}
+
+// Presses CS2's own reload for a gun that is empty, and keeps the hands' steps out of the way
+// until it is loaded.
+void ReloadByItself() {
+    AutoReload & a = g_AutoReload;
+    const AfxVrBody::Gun * gun = GunInHand();
+    const double now = NowSeconds();
+    if (!g_Settings.autoReload || !gun || AfxVrBody::kFeedNone == gun->feed || g_Facts.clip < 0 || (a.busy && a.weapon != g_Facts.weaponId)) {
+        if (a.busy) g_Reload.Reset();
+        a = AutoReload();
+        return;
+    }
+    const bool empty = g_Facts.clip - g_Reload.Held() <= 0;
+    if (!a.busy) {
+        // A hand that has begun does it itself.
+        const bool begun = g_Reload.inHand || g_Reload.gripping || AfxVrBody::kUncocked == g_Reload.StepNow();
+        if (!empty || begun || 0 == g_Facts.reserve || now < a.since) return;
+        a.busy = true;
+        a.asked = false;
+        a.weapon = g_Facts.weaponId;
+        a.since = now;
+        g_Reload.GiveUp();
+        return;
+    }
+    if (!a.asked && now - a.since > 0.15) { a.asked = true; if (!g_Facts.reloading) QueueKeyTap('R'); }
+    const bool done = a.asked && g_Facts.clip > 0 && !g_Facts.reloading && now - a.since > 0.4;
+    if (!done && now - a.since < 9.0) return;
+    a = AutoReload();
+    a.since = now + (done ? 0.0 : 2.0);
+    g_Reload.Reset();
 }
 
 void StopBody() {
@@ -294,11 +337,11 @@ void HandsOnBody(float dt, bool eject) {
         if (thrown && in.handValid) {
             const float at[3] = { g_HandPose[0].position.x, g_HandPose[0].position.y, g_HandPose[0].position.z };
             if (IsMolotov(thrown)) {
-                in.atPouch = atPouch = Distance(at, g_Spots.pouch) < 0.17f;
+                in.atPouch = atPouch = Distance(at, g_Spots.pouch) < kPouchReach;
             }
             const XrVector3f grip = OnGun(0.0f, 0.0f, 0.0f);
             const float from[3] = { grip.x, grip.y, grip.z };
-            const XrQuaternionf q = TiltedAim(g_AimPose[1].orientation);
+            const XrQuaternionf q = HeldTurn();
             const float aim[4] = { q.x, q.y, q.z, q.w };
             InGun(at, from, aim, in.forward, in.up, in.right);
             const float u = in.up - FuseUp(thrown);
@@ -315,6 +358,7 @@ void HandsOnBody(float dt, bool eject) {
     }
 
     // --- the left hand and the gun ---
+    ReloadByItself();
     const bool byHand = HandReloadWorks();
     if (!byHand) {
         if (!left) g_LeftTaken = false;
@@ -326,7 +370,7 @@ void HandsOnBody(float dt, bool eject) {
         const bool gone = g_Settings.handReload && LeftHandGone() && GunInHand() && kFeedNone != GunInHand()->feed;
         if (gone && !toldGone) SayOnce("No left controller: click the right stick to reload", 4.0);
         toldGone = gone;
-        if (eject) QueueKeyTap('R');
+        if (eject && !g_AutoReload.busy) QueueKeyTap('R');
         g_ShotNow = false;
         return;
     }
@@ -352,12 +396,19 @@ void HandsOnBody(float dt, bool eject) {
     in.holding = left;
     if (in.handValid) {
         const float at[3] = { g_HandPose[0].position.x, g_HandPose[0].position.y, g_HandPose[0].position.z };
-        in.atPouch = Distance(at, g_Spots.pouch) < 0.17f;
+        in.atPouch = Distance(at, g_Spots.pouch) < kPouchReach;
         const XrVector3f grip = OnGun(0.0f, 0.0f, 0.0f);
         const float from[3] = { grip.x, grip.y, grip.z };
         const XrQuaternionf q = TiltedAim(g_AimPose[1].orientation);
         const float aim[4] = { q.x, q.y, q.z, q.w };
         InGun(at, from, aim, in.forward, in.up, in.right);
+        XrVector3f ammoAt;
+        XrQuaternionf ammoTurn;
+        if (g_Reload.inHand && InLeftHand(ammoAt, ammoTurn)) {
+            const float a[3] = { ammoAt.x, ammoAt.y, ammoAt.z };
+            InGun(a, from, aim, in.ammo[0], in.ammo[1], in.ammo[2]);
+            in.ammoKnown = true;
+        }
         float away = 0.0f;
         const float f = in.forward - gun->loadForward, u = in.up - gun->loadUp;
         const float toLoad = sqrtf(f * f + u * u + in.right * in.right);
@@ -381,7 +432,7 @@ void HandsOnBody(float dt, bool eject) {
     if (events & kEventAskReload) QueueKeyTap('R');
     if (events & kEventEject) {
         Buzz(1, 0.6f, 30.0f);
-        LetFall(OnGun(gun->loadForward, gun->loadUp, 0.0f), g_AimPose[1].orientation, gun);
+        LetFall(OnGun(gun->loadForward, gun->loadUp, 0.0f), TiltedAim(g_AimPose[1].orientation), gun);
     }
     if (events & kEventTake) Buzz(0, 0.6f, 30.0f);
     if (events & kEventLoad) { Buzz(0, 1.0f, 40.0f); Buzz(1, 0.5f, 30.0f); }
@@ -564,6 +615,8 @@ void AddSign(const Thing & t, const AfxVrBody::Gun * gun, int left, const XrPose
 
 XrQuaternionf Yawed(float degrees) { return QuatAxisAngle(0.0f, 1.0f, 0.0f, degrees * (float)(M_PI / 180.0)); }
 
+#include "MirvVrXrGun.inl"
+
 // Everything that is on the body and in the left hand this frame, and the words that go
 // with it.
 void EngineThread_BuildBody(const XrPosef & head, float dt) {
@@ -684,6 +737,15 @@ void EngineThread_BuildBody(const XrPosef & head, float dt) {
     }
 
     // --- the gun ---
+    const bool drawn = VrGun() && gun && g_HandValid[1] && g_AimValid[1];
+    if (drawn && gun->slot <= kSlotZeus && kSlotKnife != gun->slot) {
+        MoveTheSlide(gun, step, byHand, dt);
+        AddGun(1, byHand && kEmpty == step, g_SlideBack);
+        if (IsDual(gun) && g_HandValid[0] && g_AimValid[0] && !LeftHandGone()) AddGun(0, false, 0.0f);
+    } else {
+        g_SlideBack = 0.0f;
+        if (drawn) AddHeld();
+    }
     if (byHand) {
         if (g_Reload.inHand) {
             XrVector3f at = g_HandPose[0].position;
@@ -694,26 +756,28 @@ void EngineThread_BuildBody(const XrPosef & head, float dt) {
         const float beat = 0.5f + 0.5f * sinf((float)now * 6.0f);
         const XrQuaternionf aim = TiltedAim(g_AimPose[1].orientation);
         if (g_Settings.hints && g_Reload.inHand && (kEmpty == step || kFeedShells == gun->feed)) {
-            const Thing t = { OnGun(gun->loadForward, gun->loadUp, 0.0f), aim, 0.35f + 0.35f * beat };
-            const int had = g_Scene.count;
-            AddAmmo(t, gun->feed, gun->index);
-            if (g_Scene.count > had) g_Scene.items[had].lit = 1.0f;
+            // Where it goes: the same thing, glowing.
+            if (MirvVrProps::Item * item = AddItem(AmmoThing(gun->feed, gun->index), OnGun(gun->loadForward, gun->loadUp, 0.0f), kFeedShells == gun->feed || kFeedCylinder == gun->feed ? QuatMul(aim, QuatAxisAngle(1.0f, 0.0f, 0.0f, 1.5707963f)) : aim, 0.35f + 0.35f * beat)) item->lit = 1.0f;
         }
         if (kUncocked == step || g_Reload.gripping) {
-            // The handle to pull. CS2's own slide cannot be moved, so this one stands for it
-            // and comes back with the hand.
+            // What to pull. On our own gun its slide or its handle moves, and this only says which
+            // that is; CS2's cannot be moved, so there it stands for it and comes back with the hand.
             const float back = g_Reload.gripping ? (g_Reload.gripBack > 0.0f ? g_Reload.gripBack : 0.0f) : 0.0f;
-            const Thing t = { OnGun(gun->cockForward - back, gun->cockUp, gun->cockRight), aim, g_Reload.gripping ? 1.0f : 0.45f + 0.45f * beat };
-            if (kFeedShells == gun->feed || 27 == gun->index) t.Box(0, 0, 0, 0.022f, 0.020f, 0.050f, kLit);
-            else if (gun->length < 0.30f) t.Box(0, 0, 0, 0.014f, 0.012f, 0.050f, kLit);
-            else { t.Box(0, 0, 0, 0.010f, 0.008f, 0.030f, kLit); t.Box(gun->cockRight < 0.0f ? -0.022f : 0.022f, 0, 0, 0.012f, 0.006f, 0.006f, kLit); }
+            const bool own = drawn && g_Places.hasSlide;
+            if (!own || !g_Reload.gripping) {
+                const Thing t = { OnGun(gun->cockForward - (own ? g_SlideBack : back), gun->cockUp, gun->cockRight), aim, g_Reload.gripping ? 1.0f : 0.30f + 0.45f * beat };
+                const float s = own ? 0.7f : 1.0f;
+                if (kFeedShells == gun->feed || 27 == gun->index) t.Box(0, 0, 0, 0.026f * s, 0.024f * s, 0.050f, kLit);
+                else if (gun->length < 0.30f) t.Box(0, 0, 0, 0.016f, 0.014f, 0.022f, kLit);
+                else t.Box(0, 0, 0, 0.012f, 0.009f, 0.014f, kLit);
+            }
         }
     }
 
     // --- the grenade ---
     if (thrown) {
         const float beat = 0.5f + 0.5f * sinf((float)now * 6.0f);
-        const XrQuaternionf aim = TiltedAim(g_AimPose[1].orientation);
+        const XrQuaternionf aim = HeldTurn();
         Thing left = { g_HandPose[0].position, g_HandPose[0].orientation, 1.0f };
         InLeftHand(left.at, left.turn);
         const Thing top = { OnGun(0.0f, FuseUp(thrown), 0.0f), aim, g_Grenade.armed ? 1.0f : 0.45f + 0.45f * beat };
@@ -768,12 +832,12 @@ void EngineThread_BuildBody(const XrPosef & head, float dt) {
         at = g_RightAtBomb ? g_HandPose[1].position : g_HandPose[0].position;
         at.y += 0.08f;
     } else if (g_PadShown && g_Settings.hints) {
-        g_HintText = "Type the code";
+        g_HintText = "Hammer the keys to plant it";
         at = g_PadPose.position;
         at.y += 0.15f;
     } else if (thrown && g_Settings.hints && g_Grenade.Advice(thrown)) {
         g_HintText = g_Grenade.Advice(thrown);
-        at = OnGun(0.05f, 0.26f, 0.0f);
+        at = g_HandPose[1].position; at.y += 0.24f;
     } else if (byHand && g_Settings.hints) {
         const char * advice = g_Reload.Advice(gun);
         if (advice) { g_HintText = advice; at = OnGun(0.10f, 0.20f, 0.0f); }

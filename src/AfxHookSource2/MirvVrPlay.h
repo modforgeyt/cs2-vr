@@ -481,6 +481,12 @@ inline int PadZone(float x, float y) {
 }
 
 // A button with two meanings: let go quickly, or held.
+// A stick pushed down, and not to a side; it has to come well back before it is up again.
+inline bool StickDown(float x, float y, bool was) {
+    if (!(y < (was ? -0.40f : -0.70f))) return false;
+    return was || -y > 1.2f * fabsf(x);
+}
+
 struct TapOrHold {
     bool down = false, fired = false;
     double since = 0.0;

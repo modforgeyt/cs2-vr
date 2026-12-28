@@ -38,7 +38,9 @@ struct Settings {
     bool showFps = false;
     bool boost = false;         // draw next to nothing in the picture the monitor gets
 
-    // --- the gun, relative to the hand, in game units (one inch) ---
+    bool mirror = true;         // the monitor shows what the player sees; off: CS2's window as it is
+
+    // --- the hands, and what is in them, against the controllers, in inches ---
     float gunForward = 0.0f;
     float gunRight = 0.0f;
     float gunUp = 0.0f;
@@ -49,6 +51,17 @@ struct Settings {
     bool vibration = true;
     bool crosshair = true;
     float hudSpread = 1.0f;
+
+    bool vrHud = true;          // the display is the mod's own, round the edges; off: CS2's, cut up
+    int hudSize = 100;          // per cent
+    bool vrGun = true;          // the gun is drawn in the hand; off: CS2's own is moved there, with its skin
+    bool autoReload = false;    // an empty gun reloads by itself
+    bool bots = true;           // a match started from here is filled with them
+
+    // --- the player, measured once: see AfxVrBody::Measure ---
+    int eyes = 0;               // centimetres from the floor to the eyes, standing; 0: not measured yet
+    int reach = 0;              // and from one palm to the other, arms out
+    bool seated = false;
 
     // --- the body ---
     bool belt = true;           // weapons are taken off the belt; off: stick and trackpad
@@ -100,12 +113,15 @@ inline void Clamp(Settings & s) {
     s.gunUp = ClampFloat(s.gunUp, -20.0f, 20.0f, 0.0f);
     s.aimTilt = ClampFloat(s.aimTilt, -45.0f, 45.0f, 0.0f);
     s.snapTurn = ClampInt(s.snapTurn, 0, 90);
+    if (0 != s.eyes) s.eyes = ClampInt(s.eyes, 90, 215);
+    if (0 != s.reach) s.reach = ClampInt(s.reach, 90, 230);
     s.beltDown = ClampInt(s.beltDown, 40, 90);
     s.knifeSwing = ClampInt(s.knifeSwing, 0, 3);
     s.sway = ClampInt(s.sway, 0, 3);
     s.gear = ClampInt(s.gear, 0, 2);
     if (!s.vrTag) s.showHands = false;      // the tag is how the add-on answers
     s.hudSpread = ClampFloat(s.hudSpread, 0.5f, 1.5f, 1.0f);
+    s.hudSize = ClampInt(s.hudSize, 60, 150);
 }
 
 // What each preset is. Resolution is what the graphics card feels most and the rest is what
@@ -149,7 +165,7 @@ inline std::string Serialize(const Settings & s) {
     snprintf(text, sizeof(text),
         "preset=%d\nresolution=%d\nmsaa=%d\nshadows=%d\ntextures=%d\nparticles=%d\n"
         "occlusion=%d\nshaders=%d\nrefreshRate=%d\nshowFps=%d\nboost=%d\n"
-        "gunForward=%.2f\ngunRight=%.2f\ngunUp=%.2f\naimTilt=%.1f\n"
+        "handForward=%.2f\nhandRight=%.2f\nhandUp=%.2f\nhandTilt=%.1f\n"
         "snapTurn=%d\nvibration=%d\ncrosshair=%d\nhudSpread=%.2f\n",
         s.preset, s.resolution, s.msaa, s.shadows, s.textures, s.particles,
         s.occlusion, s.shaders, s.refreshRate, s.showFps ? 1 : 0, s.boost ? 1 : 0,
@@ -159,6 +175,9 @@ inline std::string Serialize(const Settings & s) {
     snprintf(text, sizeof(text), "belt=%d\nhandReload=%d\nboltEveryShot=%d\nbeltDown=%d\nhints=%d\nvrTag=%d\ngrenadeByHand=%d\nknifeSwing=%d\nbombByHand=%d\nshowHands=%d\nmenuRoom=%d\ngear=%d\ngameModels=%d\nbody=%d\nownArms=%d\nbodyBehind=%d\nradio=%d\nsway=%d\nrackWaste=%d\nautoUpdate=%d\n",
         s.belt ? 1 : 0, s.handReload ? 1 : 0, s.boltEveryShot ? 1 : 0, s.beltDown, s.hints ? 1 : 0, s.vrTag ? 1 : 0,
         s.grenadeByHand ? 1 : 0, s.knifeSwing, s.bombByHand ? 1 : 0, s.showHands ? 1 : 0, s.menuRoom ? 1 : 0, s.gear, s.gameModels ? 1 : 0, s.body ? 1 : 0, s.ownArms ? 1 : 0, s.bodyBehind ? 1 : 0, s.radio ? 1 : 0, s.sway, s.rackWaste ? 1 : 0, s.autoUpdate ? 1 : 0);
+    out += text;
+    snprintf(text, sizeof(text), "mirror=%d\nvrGun=%d\nautoReload=%d\nbots=%d\neyes=%d\nreach=%d\nseated=%d\nvrHud=%d\nhudSize=%d\n",
+        s.mirror ? 1 : 0, s.vrGun ? 1 : 0, s.autoReload ? 1 : 0, s.bots ? 1 : 0, s.eyes, s.reach, s.seated ? 1 : 0, s.vrHud ? 1 : 0, s.hudSize);
     out += text;
     if (!s.menuSpot.empty()) out += "menuSpot=" + s.menuSpot + "\n";
     if (!s.server.empty()) out += "server=" + s.server + "\n";
@@ -193,10 +212,20 @@ inline Settings Parse(const std::string & text) {
         else if ("refreshRate" == key) s.refreshRate = n;
         else if ("showFps" == key) s.showFps = 0 != n;
         else if ("boost" == key) s.boost = 0 != n;
-        else if ("gunForward" == key) s.gunForward = f;
-        else if ("gunRight" == key) s.gunRight = f;
-        else if ("gunUp" == key) s.gunUp = f;
-        else if ("aimTilt" == key) s.aimTilt = f;
+        // Under other names up to 1.1.0, when they made up for hands that were in the wrong place.
+        else if ("handForward" == key) s.gunForward = f;
+        else if ("handRight" == key) s.gunRight = f;
+        else if ("handUp" == key) s.gunUp = f;
+        else if ("handTilt" == key) s.aimTilt = f;
+        else if ("vrHud" == key) s.vrHud = 0 != n;
+        else if ("hudSize" == key) s.hudSize = n;
+        else if ("mirror" == key) s.mirror = 0 != n;
+        else if ("vrGun" == key) s.vrGun = 0 != n;
+        else if ("autoReload" == key) s.autoReload = 0 != n;
+        else if ("bots" == key) s.bots = 0 != n;
+        else if ("eyes" == key) s.eyes = n;
+        else if ("reach" == key) s.reach = n;
+        else if ("seated" == key) s.seated = 0 != n;
         else if ("snapTurn" == key) s.snapTurn = n;
         else if ("vibration" == key) s.vibration = 0 != n;
         else if ("crosshair" == key) s.crosshair = 0 != n;
@@ -375,10 +404,11 @@ enum Item {
     kItemBelt, kItemHandReload, kItemBolts, kItemBeltDown, kItemHints, kItemVrTag,
     kItemGrenades, kItemKnife, kItemBomb, kItemShowHands, kItemMenuRoom,
     kItemGear, kItemGameModels,
-    kItemBody, kItemOwnArms, kItemBodyBehind, kItemRadio, kItemSway, kItemWaste, kItemCount
+    kItemBody, kItemOwnArms, kItemBodyBehind, kItemRadio, kItemSway, kItemWaste,
+    kItemMirror, kItemVrGun, kItemAutoReload, kItemBots, kItemMeasure, kItemSeated, kItemHud, kItemHudSize, kItemClose, kItemCount
 };
 
-enum Page { kPageGraphics, kPageGun, kPageBelt, kPageBody, kPagePlay, kPageCount };
+enum Page { kPageGraphics, kPageGun, kPageBelt, kPageBody, kPagePlay, kPageButtons, kPageCount };
 
 struct MenuRow {
     int item;
@@ -397,36 +427,44 @@ inline const std::vector<MenuRow> & MenuRows() {
         { kItemParticles,   kPageGraphics, "Particles",         true },
         { kItemOcclusion,   kPageGraphics, "Ambient occlusion", true },
         { kItemShaders,     kPageGraphics, "Shader detail",     true },
-        { kItemGear,        kPageGraphics, "Belt detail",       true },
+        { kItemGear,        kPageGraphics, "Gun and belt detail", true },
         { kItemRefresh,     kPageGraphics, "Refresh rate",      true },
         { kItemShowFps,     kPageGraphics, "FPS counter",       true },
         { kItemBoost,       kPageGraphics, "Speed boost (test)", true },
 
-        { kItemGunForward,  kPageGun, "Gun nearer / farther",   true },
-        { kItemGunRight,    kPageGun, "Gun left / right",       true },
-        { kItemGunUp,       kPageGun, "Gun lower / higher",     true },
+        { kItemVrGun,       kPageGun, "Gun in my hand",         true },
+        { kItemGunForward,  kPageGun, "Hands nearer / farther", true },
+        { kItemGunRight,    kPageGun, "Hands closer / wider",   true },
+        { kItemGunUp,       kPageGun, "Hands lower / higher",   true },
         { kItemAimTilt,     kPageGun, "Aim lower / higher",     true },
         { kItemSway,        kPageGun, "Gun in one hand",        true },
         { kItemCrosshair,   kPageGun, "Crosshair",              true },
+        { kItemVibration,   kPageGun, "Vibration",              true },
 
-        { kItemBelt,        kPageBelt, "Take weapons from",     true },
+        { kItemAutoReload,  kPageBelt, "Auto reload",           true },
         { kItemHandReload,  kPageBelt, "Reload",                true },
+        { kItemBolts,       kPageBelt, "Bolt and pump",         true },
+        { kItemWaste,       kPageBelt, "Slide pulled again",    true },
         { kItemGrenades,    kPageBelt, "Grenades",              true },
         { kItemBomb,        kPageBelt, "Bomb",                  true },
         { kItemKnife,       kPageBelt, "Swing the knife",       true },
-        { kItemBolts,       kPageBelt, "Bolt and pump",         true },
-        { kItemWaste,       kPageBelt, "Slide pulled again",    true },
+        { kItemBelt,        kPageBelt, "Take weapons from",     true },
         { kItemBeltDown,    kPageBelt, "Belt lower / higher",   true },
         { kItemHints,       kPageBelt, "Reload hints",          true },
 
+        { kItemMeasure,     kPageBody, "Measure my body",       false },
+        { kItemSeated,      kPageBody, "I play",                true },
         { kItemBody,        kPageBody, "My body",               true },
         { kItemOwnArms,     kPageBody, "Arms on the gun",       true },
         { kItemBodyBehind,  kPageBody, "Walls and guns hide it", true },
         { kItemGameModels,  kPageBody, "Body and weapon models", true },
 
+        { kItemBots,        kPagePlay, "Bots in my match",      true },
         { kItemSnapTurn,    kPagePlay, "Turning",               true },
-        { kItemVibration,   kPagePlay, "Vibration",             true },
-        { kItemHudSpread,   kPagePlay, "HUD spread",            true },
+        { kItemHud,         kPagePlay, "Display in a match",    true },
+        { kItemHudSize,     kPagePlay, "Display smaller / bigger", true },
+        { kItemHudSpread,   kPagePlay, "Display in / out",      true },
+        { kItemMirror,      kPagePlay, "PC screen shows",       true },
         { kItemRadio,       kPagePlay, "Walkie-talkie",         true },
         { kItemVrTag,       kPagePlay, "VR by my name",         true },
         { kItemShowHands,   kPagePlay, "Show my hands to others", true },
@@ -444,8 +482,9 @@ inline const char * PageName(int page) {
     switch (page) {
     case kPageGraphics: return "Graphics";
     case kPageGun:      return "Gun";
-    case kPageBelt:     return "Belt";
+    case kPageBelt:     return "Reload";
     case kPageBody:     return "Body";
+    case kPageButtons:  return "Buttons";
     default:            return "Play";
     }
 }
@@ -487,6 +526,13 @@ inline void Adjust(Settings & s, int item, int direction, const std::vector<int>
 
     switch (item) {
     case kItemShowFps:    s.showFps = !s.showFps; break;
+    case kItemHud:        s.vrHud = !s.vrHud; break;
+    case kItemHudSize:    s.hudSize += 5 * d; break;
+    case kItemMirror:     s.mirror = !s.mirror; break;
+    case kItemVrGun:      s.vrGun = !s.vrGun; break;
+    case kItemAutoReload: s.autoReload = !s.autoReload; break;
+    case kItemBots:       s.bots = !s.bots; break;
+    case kItemSeated:     s.seated = !s.seated; break;
     case kItemBoost:      s.boost = !s.boost; break;
     case kItemGunForward: s.gunForward += 0.5f * (float)d; break;
     case kItemGunRight:   s.gunRight += 0.5f * (float)d; break;
@@ -546,6 +592,13 @@ inline std::string ValueText(const Settings & s, int item, int currentRate) {
         if (currentRate <= 0 && 0 == s.refreshRate) return "SteamVR";
         snprintf(t, sizeof(t), "%d Hz", s.refreshRate ? s.refreshRate : currentRate); return t;
     case kItemShowFps:    return s.showFps ? "On" : "Off";
+    case kItemHud:        return s.vrHud ? "VR" : "CS2's";
+    case kItemHudSize:    snprintf(t, sizeof(t), "%d%%", s.hudSize); return t;
+    case kItemMirror:     return s.mirror ? "What I see" : "CS2's window";
+    case kItemVrGun:      return s.vrGun ? "VR gun" : "CS2's, skins";
+    case kItemAutoReload: return s.autoReload ? "On" : "Off";
+    case kItemBots:       return s.bots ? "On" : "Off";
+    case kItemSeated:     return s.seated ? "Sitting" : "Standing";
     case kItemBoost:      return s.boost ? "On" : "Off";
     case kItemGunForward: snprintf(t, sizeof(t), "%+.1f", (double)s.gunForward); return t;
     case kItemGunRight:   snprintf(t, sizeof(t), "%+.1f", (double)s.gunRight); return t;
@@ -584,9 +637,19 @@ inline std::string ValueText(const Settings & s, int item, int currentRate) {
 const int kMenuWidth = 1024;
 const int kMenuHeight = 1024;
 const int kMenuTabTop = 90, kMenuTabHeight = 72;
-const int kMenuRowTop = 180, kMenuRowHeight = 66;
+const int kMenuRowTop = 180, kMenuRowsEnd = 906;
 const int kMenuButton = 96;       // width of a - or + button
 const int kMenuMargin = 40;
+
+const int kMenuClose = 72;        // the button in the corner that puts the menu away
+
+// A page with few rows has tall ones.
+inline int RowHeight(int page) {
+    int count = 0;
+    const std::vector<MenuRow> & rows = MenuRows();
+    for (size_t i = 0; i < rows.size(); i++) if (rows[i].page == page) count++;
+    return ClampInt((kMenuRowsEnd - kMenuRowTop) / (count > 0 ? count : 1), 40, 74);
+}
 
 struct MenuHit {
     int tab = -1;         // a page to switch to
@@ -600,13 +663,17 @@ inline MenuHit HitMenu(int page, float u, float v) {
     const int x = (int)(u * (float)kMenuWidth);
     const int y = (int)(v * (float)kMenuHeight);
 
+    if (y < kMenuTabTop) {
+        if (x >= kMenuWidth - kMenuMargin - kMenuClose && x < kMenuWidth - kMenuMargin && y >= 8) hit.item = kItemClose;
+        return hit;
+    }
     if (y >= kMenuTabTop && y < kMenuTabTop + kMenuTabHeight) {
         const int inner = kMenuWidth - 2 * kMenuMargin;
         if (x >= kMenuMargin && x < kMenuMargin + inner) hit.tab = ClampInt((x - kMenuMargin) * kPageCount / inner, 0, kPageCount - 1);
         return hit;
     }
     if (y < kMenuRowTop) return hit;
-    const int index = (y - kMenuRowTop) / kMenuRowHeight;
+    const int index = (y - kMenuRowTop) / RowHeight(page);
     int seen = 0;
     const std::vector<MenuRow> & rows = MenuRows();
     for (size_t i = 0; i < rows.size(); i++) {

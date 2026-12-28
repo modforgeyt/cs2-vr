@@ -365,7 +365,7 @@ index ddfd2529..e2021ae2 100644
  
      std::string m_Preview;
 diff --git a/AfxHookSource2/SceneSystem.cpp b/AfxHookSource2/SceneSystem.cpp
-index 480eff24..9eb63685 100644
+index 480eff24..e776238b 100644
 --- a/AfxHookSource2/SceneSystem.cpp
 +++ b/AfxHookSource2/SceneSystem.cpp
 @@ -8,6 +8,7 @@
@@ -376,15 +376,24 @@ index 480eff24..9eb63685 100644
  
  #include "../shared/StringTools.h"
  #include "../deps/release/Detours/src/detours.h"
-@@ -1176,8 +1177,41 @@ void __fastcall new_InitDrawingData(unsigned char * pDrawingData,void *pSceneVie
+@@ -1176,8 +1177,50 @@ void __fastcall new_InitDrawingData(unsigned char * pDrawingData,void *pSceneVie
  typedef void (__fastcall * DrawSceneData_t)(void * pDrawingData, CBaseSceneData * pSceneData);
  DrawSceneData_t org_DrawSceneData = nullptr;
  
-+// cs2-vr-spectator: the local player's own arms round the gun, and the legs of the first
-+// person view, where the mod draws the body itself. Only those two, by their entity, and
-+// their shadows stay.
++// cs2-vr-spectator: the local player's own gun and the arms round it, and the legs of the
++// first person view, where the mod draws them itself. The arms and the legs go by their
++// entity. The gun is whatever is drawn in the layers for the first person gun: its stickers,
++// its charm and what it throws out are entities of their own. Shadows stay.
 +static bool IsHiddenInVr(void * pDrawingData, const CBaseSceneData* pSceneData) {
 +	const unsigned pawn = g_AfxVrHidden.pawnId.load(std::memory_order_relaxed), arms = g_AfxVrHidden.armsId.load(std::memory_order_relaxed);
++	if(0 != g_AfxVrHidden.gun.load(std::memory_order_relaxed)) {
++		const char * pass = (const char*)((void**)pDrawingData)[1] + AFXADDR_GET(cs2_scenesystem_CSceneLayer_m_pszViewPass_offset);
++		if(StringContains(pass, "ViewModel")) {
++			if(0 != arms && arms == (unsigned)GetSceneDataEntityHandle(pSceneData).ToInt()) g_AfxVrHidden.arms.fetch_add(1, std::memory_order_relaxed);
++			else g_AfxVrHidden.guns.fetch_add(1, std::memory_order_relaxed);
++			return true;
++		}
++	}
 +	if(0 == pawn && 0 == arms) return false;
 +	const unsigned entity = (unsigned)GetSceneDataEntityHandle(pSceneData).ToInt();
 +	if(0 == entity || 0xffffffffu == entity) return false;

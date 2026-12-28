@@ -71,8 +71,9 @@ inline float FromFront(Kind kind, float length, const float at[3]) {
 
 // Whether an eye looks along the sights: 1 right behind them, 0 a hand's width off. The eye is
 // in the gun, as above.
-inline float AtSights(Kind kind, const float eye[3]) {
-    const float up = eye[1] - (kPistol == kind ? 0.075f : 0.100f);
+// `sights` is how high their line is over the hand; 0 where that is not known.
+inline float AtSights(Kind kind, const float eye[3], float sights = 0.0f) {
+    const float up = eye[1] - (sights > 0.0f ? sights : kPistol == kind ? 0.075f : 0.100f);
     const float off = sqrtf(up * up + eye[2] * eye[2]);
     if (!(off < 0.110f) || eye[0] > -0.03f || eye[0] < -1.1f) return 0.0f;
     float t = (0.110f - off) / 0.055f;
@@ -95,7 +96,7 @@ struct Input {
     bool scoped = false;
     bool busy = false;                   // the left hand is at the magazine or the slide
     bool shot = false;                   // fired just now
-    float walk = 0.0f;                   // 0 to 1
+    float sights = 0.0f;                 // how high the line of the sights is over the hand
     float strength = 1.0f;
 };
 
@@ -161,7 +162,7 @@ public:
             for (int k = 0; k < 2; k++) line[k] *= keep;
         }
 
-        const float a = AtSights(kind, in.eye[0]), b = AtSights(kind, in.eye[1]);
+        const float a = AtSights(kind, in.eye[0], in.sights), b = AtSights(kind, in.eye[1], in.sights);
         sights = in.scoped ? 1.0f : a > b ? a : b;
 
         // How unsteady: all of it in one hand, a trace in two, and nothing at the sights.
@@ -171,7 +172,6 @@ public:
         else {
             if (in.busy) want *= 0.35f;
             if (in.scoped) want *= 0.5f;
-            if (kPistol != kind) want *= 1.0f + 0.5f * Between(in.walk, 0.0f, 1.0f);
         }
         amount += (want - amount) * (1.0f - expf(-dt * 9.0f));
         if (amount < 1e-4f && want <= 0.0f) amount = 0.0f;

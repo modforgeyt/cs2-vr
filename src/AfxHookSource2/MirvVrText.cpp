@@ -115,6 +115,8 @@ bool DrawMenu(const MenuState & s, Picture & out) {
 
     c.Fill(0, 0, kMenuWidth, kMenuHeight, kSheet);
     c.Text("VR SETTINGS", kMenuMargin, 12, 600, 70, 44, DT_LEFT, kPlain, true, face);
+    c.Fill(kMenuWidth - kMenuMargin - kMenuClose, 10, kMenuClose, 64, kItemClose == s.hover.item ? kOver : kButton);
+    c.Text("X", kMenuWidth - kMenuMargin - kMenuClose, 10, kMenuClose, 64, 40, DT_CENTER, kText, true, face);
 
     const int inner = kMenuWidth - 2 * kMenuMargin;
     c.Fill(kMenuMargin, kMenuTabTop + kMenuTabHeight - 2, inner, 2, kLine);
@@ -133,8 +135,8 @@ bool DrawMenu(const MenuState & s, Picture & out) {
     for (size_t i = 0; i < rows.size(); i++) {
         const MenuRow & row = rows[i];
         if (row.page != s.page) continue;
-        const int y = kMenuRowTop + kMenuRowHeight * index++;
-        const int h = kMenuRowHeight - 6;
+        const int y = kMenuRowTop + RowHeight(s.page) * index++;
+        const int h = RowHeight(s.page) - 6;
         const bool hot = s.hover.item == row.item;
         if (!row.adjustable) {
             c.Fill(kMenuMargin, y, inner, h, hot ? kOver : kButton);
@@ -148,6 +150,27 @@ bool DrawMenu(const MenuState & s, Picture & out) {
         c.Text(ValueText(s.settings, row.item, s.currentRate), right - 3 * kMenuButton, y, 2 * kMenuButton, h, 30, DT_CENTER, kChosen, false, face);
         c.Fill(right - kMenuButton, y, kMenuButton, h, hot && s.hover.direction > 0 ? kOver : kButton);
         c.Text("+", right - kMenuButton, y, kMenuButton, h, 44, DT_CENTER, kText, true, face);
+    }
+
+    if (kPageButtons == s.page) {
+        // What every button does, from the list that the test checks.
+        using namespace AfxVrControls;
+        int count = 0;
+        const Binding * all = Bindings(count);
+        for (int hand = 0; hand < 2; hand++) {
+            const int x = kMenuMargin + hand * (inner / 2 + 8), w = inner / 2 - 8;
+            c.Text(hand ? "RIGHT HAND" : "LEFT HAND", x, kMenuRowTop - 2, w, 40, 28, DT_LEFT, kChosen, true, face);
+            c.Fill(x, kMenuRowTop + 38, w, 2, kLine);
+            int row = 0;
+            for (int i = 0; i < count; i++) {
+                if (all[i].hand != hand || (AfxVrControls::kMenu == all[i].input && !s.menuButton)) continue;
+                const int y = kMenuRowTop + 46 + 62 * row++;
+                std::string name = InputName(hand, all[i].input, s.index);
+                if (UseName(all[i].use)[0]) name += std::string(", ") + UseName(all[i].use);
+                c.Text(name, x, y, w, 28, 22, DT_LEFT, kQuiet, false, face);
+                c.Text(all[i].does, x, y + 24, w, 34, 27, DT_LEFT, kPlain, false, face);
+            }
+        }
     }
 
     if (s.needsRestart) c.Text("Some changes start with the next launch.", kMenuMargin, 912, inner, 44, 30, DT_LEFT, kChosen, false, face);
@@ -384,6 +407,8 @@ bool DrawNote(Picture & out) {
 
 // Neither may keep a frame waiting when it is first wanted, so they are made ahead of that.
 void Prepare() { static bool once = false; if (!once) { once = true; std::thread([] { Board(); Note(); }).detach(); } }
+
+#include "MirvVrTextHud.inl"
 
 bool DrawLine(const std::string & text, int width, int height, Picture & out) {
     Canvas c(width, height);

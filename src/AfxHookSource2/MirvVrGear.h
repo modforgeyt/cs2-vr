@@ -49,9 +49,29 @@ struct Vertex {
     uint32_t kind;       // stuff, wear, glow
 };
 
+// The parts of a gun that move: what is left of it, its magazine, and what it is cocked with.
+enum Part { kPartBody = 0, kPartMagazine, kPartSlide, kParts };
+
 struct Mesh {
     std::vector<Vertex> vertices;
     std::vector<uint32_t> indices;
+    uint32_t parts[kParts] = {};         // of a weapon: how many indices each has, one after another
+};
+
+// Where the hands go on a weapon, from the middle of its model as that is made: x right, y up,
+// z back. All of it is on the model that is drawn, whoever's that is.
+struct GunPlaces {
+    bool known = false;
+    float grip[3] = {};                  // the middle of a hand round its grip, or its handle
+    float gripHalf = 0.0145f;            // and half how thick that is
+    float trigger[3] = {};
+    float magazine[3] = {};              // the middle of the one that is in it
+    float slide[3] = {};                 // what it is cocked with
+    float front[3] = {}, frontHalf[3] = {};      // what the other hand holds, and half its size
+    float muzzle[3] = {};
+    float sights = 0.0f;                 // how high the line of the sights is
+    bool hasMagazine = false, hasSlide = false;  // the model has them as parts of their own
+    float fits = 1.0f;                   // how sure the grip is, for one that was found: 0 to 1
 };
 
 enum Team { kT = 0, kCt = 1 };
@@ -80,7 +100,13 @@ enum Thing {
 };
 
 // False for a number that nothing has.
-bool Build(int thing, Mesh & out);
+bool Build(int thing, Mesh & out, GunPlaces * places = nullptr);
+
+// Finds the same places on somebody else's model of the same gun, which lies the same way: by
+// where it looks from the side as our own does round its grip. False if nothing does.
+// `part` says which part each triangle of it is; where that is not known of the magazine, it is
+// looked for as well.
+bool FitPlaces(int item, const Mesh & own, const GunPlaces & ownPlaces, const Mesh & other, std::vector<uint8_t> & part, GunPlaces & out);
 
 // A body of our own and the bones that move each of its points, standing the way `build` says.
 typedef MirvVrFigure::Skin Skin;

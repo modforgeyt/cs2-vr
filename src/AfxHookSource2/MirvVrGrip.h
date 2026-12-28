@@ -166,6 +166,10 @@ inline bool LyingIn(int what, const V3 & half, Lying & out) {
     }
 }
 
+// Where the middle of a thrown thing is in the hand. A bottle is held by its lower half.
+inline V3 ThrownAt(const V3 & half) { return Vec(half.y > 0.080f ? 0.045f : half.y > 0.060f ? 0.010f : 0.004f, 0.020f, kPalmAt - half.z); }
+const float kKnifeLean = 0.26f;      // a knife points this far ahead of the thumb, in radians
+
 // The left hand on a pistol: its palm on the side of the grip that the right hand leaves free, its
 // fingers round the front of the right one's. From the grip, seen along the gun: right, up, back.
 const float kOtherLean = 1.30f;
@@ -182,13 +186,16 @@ inline void AddOnGun(Grip & g, const V3 & at, const V3 & half, float round) {
 
 // Where the left hand is on a gun whose grip is at `grip` and which points along `aim`'s -z: round
 // the front of it, `along` ahead of the grip, or round the other hand on a pistol.
-inline void LeftOnGun(bool pistol, const V3 & grip, const Turn3 & aim, float along, V3 & at, Turn3 & turn) {
-    at = grip + aim.Do(pistol ? OtherAt() : Vec(0, 0.050f, -along));
+inline void LeftOnGun(bool pistol, const V3 & grip, const Turn3 & aim, float along, V3 & at, Turn3 & turn, float up = 0.050f) {
+    at = grip + aim.Do(pistol ? OtherAt() : Vec(0, up, -along));
     turn = aim.Do(pistol ? AboutX(kOtherLean) : AboutZ(1.25f));
 }
 
+inline bool Known(const V3 & v) { return v.x * v.x + v.y * v.y > 1e-6f; }
+
 // `bow` is how far a curved magazine is ahead of its middle where the hand is.
-inline Grip GripOf(int what, const V3 & half, float bow, float squeeze, float trigger) {
+// `pull` is where a gun's trigger is from the middle of its grip, in the hold, if that is known.
+inline Grip GripOf(int what, const V3 & half, float bow, float squeeze, float trigger, const V3 & pull = Vec(0, 0, 0)) {
     Grip g;
     const Turn3 plain = Straight();
     // The palm itself: nothing closes further than onto it.
@@ -282,9 +289,9 @@ inline Grip GripOf(int what, const V3 & half, float bow, float squeeze, float tr
         g.Add(to + Vec(h.y + 0.012f, 0.030f, 0), plain, Vec(0.016f, 0.075f, 0.0125f), 0.004f);
         for (int f = 1; f < 4; f++) g.splay[f] = 0.02f * (float)(2 - f);
         if (pistol) g.Bend(3, 1.45f, 1.75f, 1.50f);                              // the little one only just reaches round
-        const float pull = Clamp(trigger, 0, 1);
+        const float press = Clamp(trigger, 0, 1);
         g.pulls = true;
-        g.trigger = to + Vec(0.038f, 0.052f - 0.009f * pull, -0.001f);
+        g.trigger = to + (Known(pull) ? pull : Vec(0.038f, 0.052f, 0)) + Vec(0, -0.009f * press, -0.001f);
         g.feels[0] = false;
         // The thumb over the back and ahead along the other side.
         if (pistol) g.Thumb(Vec(0.42f, 0.05f, -0.91f), Vec(0.30f, 0.55f, -0.78f), Vec(0.12f, 0.92f, -0.37f), Vec(0.36f, 0.20f, -0.91f), Vec(0.24f, 0.90f, -0.36f), Vec(0.06f, 0.99f, 0.10f), Vec(0.80f, 0.0f, -0.60f));
@@ -293,12 +300,12 @@ inline Grip GripOf(int what, const V3 & half, float bow, float squeeze, float tr
         return g;
     }
     case kHeldKnife:
-        g.Add(Vec(0, 0.008f, kPalmAt - 0.0125f), plain, Vec(0.080f, 0.0145f, 0.0115f), 0.009f);
+        g.Add(Vec(0, 0.008f, kPalmAt - 0.0125f), Upright(kKnifeLean), Vec(0.0145f, 0.080f, half.x > 0 ? half.x : 0.0115f), 0.009f);
         g.Thumb(Vec(0.60f, 0.30f, -0.74f), Vec(0.50f, 0.80f, -0.33f), Vec(0.30f, 0.95f, -0.05f), Vec(0.50f, 0.36f, -0.79f), Vec(0.24f, 0.88f, -0.41f), Vec(-0.10f, 0.98f, 0.12f), Vec(0.55f, 0.0f, -0.83f));
         return g;
     case kHeldGrenade: {
         const V3 h = half.x > 0 ? half : Vec(0.029f, 0.048f, 0.029f);
-        g.Add(Vec(0.002f, 0.020f, kPalmAt - h.z), plain, Vec(h.y, h.x, h.z), h.x * 0.85f);
+        g.Add(ThrownAt(h), plain, Vec(h.y, h.x, h.z), h.x * 0.85f);
         g.Thumb(Vec(0.62f, -0.12f, -0.77f), Vec(0.55f, 0.35f, -0.76f), Vec(0.45f, 0.70f, -0.55f), Vec(0.45f, 0.18f, -0.87f), Vec(0.30f, 0.78f, -0.55f), Vec(0.20f, 0.97f, -0.10f), Vec(0.40f, -0.40f, -0.82f));
         return g;
     }

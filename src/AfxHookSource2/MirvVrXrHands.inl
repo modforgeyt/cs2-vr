@@ -65,6 +65,13 @@ bool g_HandValid[2] = { false, false };
 bool g_LeftTracked = false;                   // seen, and not only remembered
 bool g_RightTracked = false;
 bool g_GunPoseValid = false;
+AfxVrPose::Handle g_Handle[2];                // how the controller lies in it: see MirvVrPose.h
+
+// How a gun lies in that hand: along where the controller points, brought to where a barrel is
+// when a grip is held that way, and with the player's own tilt on it.
+XrQuaternionf AimOfGun(int hand, const XrQuaternionf & aim) {
+    return QuatMul(aim, QuatAxisAngle(1.0f, 0.0f, 0.0f, (g_Settings.aimTilt - g_Handle[hand].Down()) * (float)(M_PI / 180.0)));
+}
 
 XrAction g_TriggerAction = XR_NULL_HANDLE;    // 0..1, each hand
 XrAction g_SqueezeAction = XR_NULL_HANDLE;

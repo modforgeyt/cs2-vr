@@ -145,5 +145,26 @@ static void TestMade() {
     for (int i = 0; i < 2; i++) CHECK(SqueezeRelease(0 != i) < SqueezePress(0 != i) && SqueezePress(0 != i) < 1.0f);
 }
 
-static void RunTests() { TestPaths(); TestMade(); }
+static void TestBindings() {
+    check::Case("no button does two things at once");
+    int n = 0;
+    const Binding * all = Bindings(n);
+    for (int i = 0; i < n; i++) for (int k = i + 1; k < n; k++)
+        if (Clash(all[i], all[k])) check::Fail(__FILE__, __LINE__, (std::string(all[i].does) + " and " + all[k].does).c_str());
+    // And the test itself would see one.
+    const Binding crouch = { 0, kSqueeze, kPress, kPlaying, "Crouch" }, menu = { 0, kStickClick, kHold, kPlaying, "VR menu" };
+    bool seen[2] = { false, false };
+    for (int i = 0; i < n; i++) { seen[0] = seen[0] || Clash(crouch, all[i]); seen[1] = seen[1] || Clash(menu, all[i]); }
+    CHECK(seen[0] && seen[1]);
+
+    check::Case("a Quest can do all of it, and each has a name");
+    for (int i = 0; i < n; i++) {
+        const Kind & touch = kKinds[1];
+        CHECK((all[i].hand ? touch.right : touch.left)[all[i].input] != nullptr);
+        CHECK(all[i].does[0] && strlen(all[i].does) < 40);
+        CHECK(0 != InputName(all[i].hand, all[i].input, false)[0]);
+    }
+}
+
+static void RunTests() { TestPaths(); TestMade(); TestBindings(); }
 CHECK_MAIN()

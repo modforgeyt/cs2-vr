@@ -337,16 +337,19 @@ inline void InGun(const float point[3], const float grip[3], const float aim[4],
     forward = -(d[2] + w * tz + (x * ty - y * tx));
 }
 
-const float kLoadReach = 0.13f;     // how near the magazine has to come
-const float kCockReach = 0.14f;     // and a hand to the slide
-const float kCockPull = 0.06f;      // how far back it goes
+const float kPouchReach = 0.22f;    // how near a hand has to be to the magazines on the belt
+const float kLoadReach = 0.15f;     // how near the magazine has to come
+const float kCockReach = 0.17f;     // and a hand to the slide
+const float kCockPull = 0.045f;     // how far back it goes
 const float kPullOut = 0.10f;       // and how far a magazine is pulled to come out
 // The slide of a gun that needs nothing: the hand has to be right at it, and nearer to it by this
 // much than to where it holds the gun up.
 const float kSlideReach = 0.10f, kPistolSlideReach = 0.08f, kSlideNearer = 0.015f;
-const float kRackBack = 0.045f;     // and how far forward again before it can be pulled once more
-const float kPumpPull = 0.07f;      // a pump that is held all the time, there
-const float kPumpBack = 0.05f;      // and forward again
+const float kRackBack = 0.035f;     // and how far forward again before it can be pulled once more
+// A pump that is held all the time: a short stroke back and forward again, in this time at most.
+const float kPumpPull = 0.045f;
+const float kPumpBack = 0.030f;
+const double kPumpTime = 1.2;
 
 // A pump is worked by the hand that holds the gun up.
 inline bool IsPump(const Gun * gun) { return gun && gun->everyShot && 0.0f == gun->cockRight; }
@@ -360,7 +363,7 @@ inline bool ThrowsRounds(const Gun * gun) { return gun && kFeedNone != gun->feed
 // Its pin, or the molotov's rag, on the thing held in the right hand.
 inline bool IsMolotov(const Gun * gun) { return gun && 46 == gun->index; }
 inline bool IsThrown(const Gun * gun) { return gun && gun->slot >= kSlotHe && gun->slot <= kSlotFire; }
-inline float FuseUp(const Gun * gun) { return IsMolotov(gun) ? 0.15f : 0.075f; }
+inline float FuseUp(const Gun * gun) { return IsMolotov(gun) ? 0.150f : gun && 44 == gun->index ? 0.058f : 0.082f; }
 
 const float kPinReach = 0.12f;      // how near the left hand has to be to the ring
 const float kPinPull = 0.06f;       // how far it comes out
@@ -482,6 +485,8 @@ struct ReloadInput {
     bool waste = true;              // the slide of a loaded gun can be pulled again
     bool endless = false;           // CS2 gives ammo without end in this mode
     float forward = 0.0f, up = 0.0f, right = 0.0f;     // where it is on the gun
+    bool ammoKnown = false;         // and where the middle of what it carries is
+    float ammo[3] = {};
 };
 
 struct HandReload {
@@ -527,6 +532,7 @@ struct HandReload {
     bool riding = false;            // the hand that holds the gun up is on its pump
     float rideFrom = 0.0f, rideLow = 0.0f, rideUp = 0.0f, rideRight = 0.0f;
     double rideAt = 0.0, rideBackAt = -1.0;
+    float rideBack = 0.0f;          // and how far back the pump is
     int rounds = -1;                // what is really left in the gun in the hand; -1: not known
     bool pulling = false;           // a squeeze that began at the magazine still in the gun
     bool wasReloading = false;
@@ -587,7 +593,7 @@ struct HandReload {
         return had;
     }
 
-    void StopPull() { gripping = riding = spent = false; gripBack = 0.0f; rideBackAt = -1.0; }
+    void StopPull() { gripping = riding = spent = false; gripBack = rideBack = 0.0f; rideBackAt = -1.0; }
 
     // How many rounds CS2 counts too many of in the gun in the hand, and that it has let go of
     // `n` of them.
@@ -755,6 +761,9 @@ struct HandReload {
 
         // --- the old magazine ---
         bool eject = in.ejectButton;
+        // Reaching for a fresh magazine lets the one in the gun fall out: nobody has a hand left
+        // to press a button with then. Not out of a gun that is full, and not without another.
+        if (in.handValid && in.grab && in.atPouch && !inHand && !shells && kReady == s.step && !IsFull(s, in) && Left(in.reserve, in.gun) > 0 && !in.reloading) eject = true;
         // Whether the hand is at the slide of a gun that could be fired.
         const float toSlide = Away(in, in.gun->cockForward, in.gun->cockUp, in.gun->cockRight);
         const bool atSlide = in.handValid && in.waste && kReady == s.step && !inHand && !in.atPouch && !IsPump(in.gun) && ThrowsRounds(in.gun)
@@ -812,7 +821,14 @@ struct HandReload {
                 events |= kEventDrop;
             }
         }
-        const bool atWell = inHand && in.handValid && !in.atPouch && Away(in, in.gun->loadForward, in.gun->loadUp, 0.0f) < kLoadReach;
+        float toWell = Away(in, in.gun->loadForward, in.gun->loadUp, 0.0f);
+        if (in.ammoKnown) {
+            // The magazine itself, which stands out of the hand, may be there sooner.
+            const float f = in.ammo[0] - in.gun->loadForward, u = in.ammo[1] - in.gun->loadUp, r = in.ammo[2];
+            const float it = sqrtf(f * f + u * u + r * r);
+            if (it < toWell) toWell = it;
+        }
+        const bool atWell = inHand && in.handValid && !in.atPouch && toWell < kLoadReach;
         if (atWell && shells && IsFull(s, in)) {
             // No room in the tube. It stays in the hand.
             if (!toldFull) { toldFull = full = true; events |= kEventRefused; }
@@ -862,7 +878,7 @@ struct HandReload {
         if (gripping) {
             gripBack = gripFrom - in.forward;
             const float aside = Away(in, in.forward, in.gun->cockUp, in.gun->cockRight);
-            if (!in.holding || !in.handValid || aside > 0.30f || kEmpty == s.step) {
+            if (!in.holding || !in.handValid || aside > 0.32f || kEmpty == s.step) {
                 StopPull();
             } else if (spent) {
                 // Forward again, and it can be pulled once more.
@@ -883,13 +899,15 @@ struct HandReload {
         // stroke along the barrel is one: hands drift, and one that lets go leaves to the side.
         if (!in.twoHands || !in.handValid || !in.holding || gripping || inHand || kEmpty == s.step || !IsPump(in.gun)) {
             riding = false;
+            rideBack = 0.0f;
         } else {
             const float dt = (float)(in.now - rideAt);
             if (!riding || dt > 0.25f) { riding = true; spent = false; rideFrom = rideLow = in.forward; rideUp = in.up; rideRight = in.right; rideBackAt = -1.0; }
             else rideFrom -= 0.05f * dt;
             if (in.forward > rideFrom) rideFrom = in.forward;
             const float up = in.up - rideUp, right = in.right - rideRight, back = rideFrom - in.forward;
-            const bool straight = up * up + right * right < 0.07f * 0.07f;
+            const bool straight = up * up + right * right < 0.10f * 0.10f;
+            rideBack = back > 0.0f && straight ? back : 0.0f;
             if (in.forward < rideLow) rideLow = in.forward;
             if (spent) {
                 if (in.forward - rideLow >= kPumpBack) { spent = false; rideFrom = in.forward; }
@@ -898,7 +916,7 @@ struct HandReload {
             } else if (in.waste) {
                 if (rideBackAt < 0.0) {
                     if (back >= kPumpPull) { rideBackAt = in.now; rideLow = in.forward; }
-                } else if (!straight || in.now - rideBackAt > 0.8) {
+                } else if (!straight || in.now - rideBackAt > kPumpTime) {
                     // The hand has found another place on it.
                     rideBackAt = -1.0; rideFrom = in.forward; rideUp = in.up; rideRight = in.right;
                 } else if (in.forward - rideLow >= kPumpBack) {
@@ -921,7 +939,7 @@ struct HandReload {
         if (kReady == step && Emptied()) return shells ? "Empty. Put a shell in" : "Empty";
         if (kEmpty == step) {
             if (inHand) return kFeedCylinder == gun->feed ? "Put the loader in" : (kFeedBelt == gun->feed ? "Put the box on" : "Put the magazine in");
-            return "Grab ammo at your left hip";
+            return "Left grip at your left hip: take ammo";
         }
         if (kUncocked == step) return gun->everyShot || shells ? (9 == gun->index || 40 == gun->index ? "Pull the bolt" : "Pump it") : "Pull it back";
         return nullptr;

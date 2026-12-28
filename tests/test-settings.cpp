@@ -20,6 +20,14 @@ static void TestFile() {
     CHECK(150 == bad.resolution && 4 == bad.msaa && 0 == bad.shadows && 240 == bad.refreshRate);
     CHECK(0.0f == bad.gunUp && 1.0f == bad.hudSpread && 0 == bad.snapTurn);
 
+    s = Settings();
+    s.mirror = s.vrGun = s.bots = s.vrHud = false; s.hudSize = 85; s.autoReload = s.seated = true; s.eyes = 168; s.reach = 151; s.gunForward = 1.5f; s.aimTilt = -3.0f;
+    r = Parse(Serialize(s));
+    CHECK(!r.mirror && !r.vrGun && !r.bots && !r.vrHud && 85 == r.hudSize && r.autoReload && r.seated && 168 == r.eyes && 151 == r.reach && 1.5f == r.gunForward && -3.0f == r.aimTilt);
+    CHECK(90 == Parse("eyes=3\n").eyes && 0 == Parse("eyes=0\n").eyes && 215 == Parse("eyes=9999\n").eyes);
+    // What made up for the old, wrong place of the hands is not carried over.
+    CHECK(0.0f == Parse("gunForward=4\naimTilt=20\n").gunForward && 0.0f == Parse("aimTilt=20\n").aimTilt);
+
     Settings none = Parse("");
     CHECK(100 == none.resolution && 30 == none.snapTurn && none.vibration);
 }
@@ -70,14 +78,14 @@ static void TestMenu() {
     check::Case("every row can be pressed, stays in range, and is where it is drawn");
     std::vector<int> rates = { 80, 90, 120, 144 };
     const std::vector<MenuRow> & rows = MenuRows();
-    CHECK(kItemCount == (int)rows.size());
+    CHECK(kItemClose == (int)rows.size());      // every item but the button that closes it
 
     for (int page = 0; page < kPageCount; page++) {
         int index = 0;
         for (size_t i = 0; i < rows.size(); i++) {
             if (rows[i].page != page) continue;
-            float v = (kMenuRowTop + index * kMenuRowHeight + kMenuRowHeight / 2) / (float)kMenuHeight;
-            CHECK(v < 1.0f);
+            float v = (kMenuRowTop + index * RowHeight(page) + RowHeight(page) / 2) / (float)kMenuHeight;
+            CHECK(kMenuRowTop + (index + 1) * RowHeight(page) <= kMenuRowsEnd);
             MenuHit plus = HitMenu(page, (kMenuWidth - kMenuMargin - 10) / (float)kMenuWidth, v);
             CHECK(plus.item == rows[i].item && plus.direction == (rows[i].adjustable ? 1 : 0));
             if (rows[i].adjustable) {
@@ -89,8 +97,9 @@ static void TestMenu() {
             index++;
         }
     }
-    CHECK(kPageGraphics == HitMenu(0, 0.1f, 0.12f).tab && kPageGun == HitMenu(0, 0.3f, 0.12f).tab
-        && kPageBelt == HitMenu(0, 0.5f, 0.12f).tab && kPagePlay == HitMenu(0, 0.9f, 0.12f).tab);
+    CHECK(kPageGraphics == HitMenu(0, 0.1f, 0.12f).tab && kPageGun == HitMenu(0, 0.27f, 0.12f).tab
+        && kPageBelt == HitMenu(0, 0.45f, 0.12f).tab && kPagePlay == HitMenu(0, 0.7f, 0.12f).tab && kPageButtons == HitMenu(0, 0.9f, 0.12f).tab);
+    CHECK(kItemClose == HitMenu(0, 0.93f, 0.04f).item && -1 == HitMenu(0, 0.5f, 0.04f).item);
     CHECK(-1 == HitMenu(0, 2.0f, 0.5f).item && -1 == HitMenu(0, 0.99f, 0.999f).item);
 
     Settings s;

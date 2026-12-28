@@ -124,4 +124,80 @@ private:
 inline float SqueezePress(bool index)   { return index ? 0.35f : 0.55f; }
 inline float SqueezeRelease(bool index) { return index ? 0.15f : 0.35f; }
 
+// ---------------------------------------------------------------------------------
+// What each one does in a match
+// ---------------------------------------------------------------------------------
+
+// How a control is used. A tap counts when it is let go, a hold once it has lasted.
+enum Use { kPress, kTap, kHold, kUp, kDown, kSides, kAll };
+// When. Nothing may do two things at once in one of these.
+enum When { kAnyGun = 1, kPair = 2, kThrow = 4, kBlade = 8, kC4 = 16, kBeltOff = 32, kPlaying = 31 };
+
+struct Binding {
+    int hand;                    // 0 the left
+    Input input;
+    Use use;
+    unsigned when;
+    const char * does;
+};
+
+inline const Binding * Bindings(int & count) {
+    static const Binding all[] = {
+        { 0, kStick,      kAll,   kPlaying | kBeltOff, "Walk" },
+        { 0, kStickClick, kPress, kPlaying | kBeltOff, "Slow walk on and off" },
+        { 0, kTrigger,    kPress, kAnyGun | kThrow | kBlade | kC4, "Use: defuse, open, pick up" },
+        { 0, kTrigger,    kPress, kPair, "Dual Berettas: fire the left one" },
+        { 0, kSqueeze,    kPress, kPlaying | kBeltOff, "Grab: ammo, slide, gun, pin, radio" },
+        { 0, kLower,      kPress, kPlaying | kBeltOff, "Scoreboard" },
+        { 0, kUpper,      kTap,   kPlaying | kBeltOff, "Buy menu" },
+        { 0, kUpper,      kHold,  kPlaying | kBeltOff, "This VR menu" },
+        { 0, kMenu,       kTap,   kPlaying | kBeltOff, "This VR menu" },
+        { 0, kMenu,       kHold,  kPlaying | kBeltOff, "CS2's own menu" },
+        { 1, kStick,      kSides, kPlaying | kBeltOff, "Turn" },
+        { 1, kStick,      kDown,  kPlaying | kBeltOff, "Crouch" },
+        { 1, kStick,      kUp,    kPlaying, "Look the weapon over" },
+        { 1, kStick,      kUp,    kBeltOff, "Next weapon" },
+        { 1, kStickClick, kTap,   kPlaying | kBeltOff, "Magazine out, or reload" },
+        { 1, kStickClick, kHold,  kPlaying | kBeltOff, "Drop the weapon" },
+        { 1, kTrigger,    kPress, kPlaying | kBeltOff, "Fire, throw, plant" },
+        { 1, kSqueeze,    kPress, kPlaying, "Take a weapon off the belt" },
+        { 1, kLower,      kPress, kPlaying | kBeltOff, "Jump" },
+        { 1, kUpper,      kPress, kAnyGun | kThrow | kBlade | kC4, "Scope, silencer, soft throw" },
+        { 1, kUpper,      kPress, kPair, "Dual Berettas: use" },
+    };
+    count = (int)(sizeof(all) / sizeof(all[0]));
+    return all;
+}
+
+// Whether one press would do both.
+inline bool Clash(const Binding & a, const Binding & b) {
+    if (a.hand != b.hand || a.input != b.input) return false;
+    // With the belt off everything is still in the hand: only what is said for that case counts.
+    const unsigned both = a.when & b.when;
+    if (!both) return false;
+    if (a.use == b.use || kAll == a.use || kAll == b.use) return true;
+    // Telling a tap from a hold needs both to wait; a press waits for nothing.
+    return kPress == a.use || kPress == b.use;
+}
+
+// What is written on the control, for the kinds of controller a player can hold.
+inline const char * InputName(int hand, Input input, bool index) {
+    switch (input) {
+    case kStick:      return "Stick";
+    case kStickClick: return "Stick click";
+    case kTrigger:    return "Trigger";
+    case kSqueeze:    return "Grip";
+    case kLower:      return hand || index ? "A" : "X";
+    case kUpper:      return hand || index ? "B" : "Y";
+    case kMenu:       return index ? "Trackpad" : "Menu button";
+    default:          return "Trackpad";
+    }
+}
+inline const char * UseName(Use use) {
+    switch (use) {
+    case kTap: return "tap"; case kHold: return "hold"; case kUp: return "up"; case kDown: return "down"; case kSides: return "left, right";
+    default: return "";
+    }
+}
+
 } // namespace AfxVrControls

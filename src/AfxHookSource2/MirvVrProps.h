@@ -32,6 +32,9 @@ struct Item {
     float lit;           // a hand is at it, 0 to 1
     float self;          // glows by itself
     bool worn;           // on the body, which keeps light from it
+    // Of a weapon in the hand: whether its magazine is out, and how far back its slide is.
+    bool noMagazine = false;
+    float slide = 0.0f;
 };
 
 const int kMostItems = 160;
@@ -106,6 +109,9 @@ bool Draw(ID3D11DeviceContext * context, ID3D11Texture2D * target, DXGI_FORMAT f
 bool HalfSize(int thing, float out[3]);
 // Whether what is drawn for it is the game's own model.
 bool FromGame(int thing);
+// Where the hands go on a weapon, on the model that is drawn for it; from any thread. False
+// until it has been made, which this asks for.
+bool PlacesOf(int item, MirvVrGear::GunPlaces & out);
 // Nothing is waiting to be made any more. For the tests and the pictures.
 bool Settled();
 

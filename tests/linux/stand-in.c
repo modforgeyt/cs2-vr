@@ -43,11 +43,15 @@ int wmain(void) {
     Note(L"hooked.txt", GetModuleHandleW(L"AfxHookSource2.dll") ? L"yes" : L"no");
     /* What the hook says goes to console.log, and the game runs in game\bin\win64. */
     FILE * f = fopen("..\\..\\csgo\\console.log", "wb");
-    if (f) fprintf(f, "AFXVR: runtime \"SteamVR/OpenXR\"\r\nAFXVR: submitting frames to the headset.\r\n");
+    if (f) fprintf(f, "AFXVR: runtime \"SteamVR/OpenXR\"\r\nAFXVR: submitting frames to the headset.\r\nAFXVR: speed: 88 of 90 frames a second. | game 5.0 ms\r\nsomebody at 192.168.1.9 joined\r\n");
     if (f) fclose(f);
     wchar_t end[MAX_PATH]; GetEnvironmentVariableW(L"CS2VR_TEST_OUT", end, MAX_PATH); wcscat(end, L"\\end");
     for (int i = 0; i < 1200 && GetFileAttributesW(end) == INVALID_FILE_ATTRIBUTES; i++) Sleep(100);
-    return 0;
+    /* What is in that file is what the game ends with: nothing, or the number of a crash. */
+    unsigned code = 0;
+    f = _wfopen(end, L"rb");
+    if (f) { if (1 != fscanf(f, "%x", &code)) code = 0; fclose(f); }
+    ExitProcess(code);
 }
 #endif
 

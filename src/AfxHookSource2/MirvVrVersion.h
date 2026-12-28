@@ -23,8 +23,8 @@
 
 // The CS2 ClientVersion this version was made for: 1.42.0.2, 16 December 2026, which is
 // what was current when HLAE 2.194.0 (22 December) was released. The camera offsets are
-// HLAE's. Nobody has run this against the game yet, so it is an expectation and not a
-// measurement; the hook's own plausibility checks are what decide at run time.
+// HLAE's, and 1.1.0 of the mod has been played with on that build. In any other the hook's own
+// plausibility checks are what decide at run time. window/starter.py has the same number.
 #ifndef AFXVR_TESTED_CLIENT_VERSION
 #define AFXVR_TESTED_CLIENT_VERSION "2000955"
 #endif
@@ -33,5 +33,5 @@
 // under docs/, which is right for this repository and useless in a zip that does not
 // carry them.
 #ifndef AFXVR_PROJECT_URL
-#define AFXVR_PROJECT_URL "https://github.com/vr-meta/cs2-vr-spectator"
+#define AFXVR_PROJECT_URL "https://github.com/modforgeyt/cs2-vr"
 #endif

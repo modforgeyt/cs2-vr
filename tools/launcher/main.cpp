@@ -578,7 +578,7 @@ void FollowLog(const std::string & path, HANDLE process, int seconds) {
 //
 // One line, one command, no reply - the answer appears in console.log.
 bool SendToSession(const std::string & line, std::string & why) {
-    HANDLE pipe = CreateFileW(L"\\\\.\\pipe\\cs2vr", GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, 0, nullptr);
+    HANDLE pipe = CreateFileW(L"\\\\.\\pipe\\cs2vr", GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, SECURITY_SQOS_PRESENT | SECURITY_ANONYMOUS, nullptr);
     if (INVALID_HANDLE_VALUE == pipe) {
         DWORD e = GetLastError();
         why = (ERROR_FILE_NOT_FOUND == e)
@@ -966,6 +966,7 @@ int wmain(int argc, wchar_t ** argv) {
     const std::string linuxSteamVr = OnLinux() ? TakeFromLinux(L"CS2VR_STEAMVR") : std::string();
     // From cs2vr-linux.sh, or from the window: never on a command line, which other programs can read.
     const std::string linuxPassword = TakeFromLinux(L"CS2VR_PASSWORD");
+    const bool fromWindow = !TakeFromLinux(L"CS2VR_FROM_WINDOW").empty();
     if (OnLinux()) g_LinuxSteam = FromLinuxPath(TakeFromLinux(L"CS2VR_STEAM"));
 
     const std::string hookDll = JoinPath(hookDir, "AfxHookSource2.dll");
@@ -1273,9 +1274,18 @@ int wmain(int argc, wchar_t ** argv) {
     // window that cs2vr-linux.sh runs in leaves what was typed there in a file.
     if (OnLinux()) FollowOrders(JoinPath(JoinPath(settingsDir, "linux"), "orders.txt"), child.hProcess);
 
-    // Not waited for: closing this window early leaves the game running, and the settings
-    // it uses are not the player's own anyway.
-    if (WAIT_OBJECT_0 == WaitForSingleObject(child.hProcess, 0)) PutPlayerFilesBack(playerFiles);
+    // In a console not waited for: closing it early leaves the game running, and the settings it
+    // uses are not the player's own anyway. The mod's window shows how the game is, so for that
+    // this one stays until the end.
+    if (WAIT_OBJECT_0 == WaitForSingleObject(child.hProcess, fromWindow ? INFINITE : 0)) {
+        PutPlayerFilesBack(playerFiles);
+        DWORD ended = 0;
+        if (GetExitCodeProcess(child.hProcess, &ended) && WasCrash(ended)) {
+            char number[16];
+            snprintf(number, sizeof(number), "0x%08lx", (unsigned long)ended);
+            Say("STOP  ", std::string("CS2 crashed (") + number + "). If it does that again, copy a report in the mod's window and send it.");
+        }
+    }
 
     CloseHandle(child.hThread);
     CloseHandle(child.hProcess);

@@ -75,6 +75,7 @@ label.check input{accent-color:var(--accent)}
 a{color:var(--ct)}
 footer{color:var(--soft);font-size:13px;margin-top:4px}
 @media (max-width:800px){.columns{grid-template-columns:minmax(0,1fr)}aside{position:static;grid-row:1}.page{padding:16px 14px}}
+@media (max-width:620px){.two{grid-template-columns:minmax(0,1fr)}}
 @media (max-width:480px){.three{grid-template-columns:minmax(0,1fr)}}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 .field{display:grid;gap:6px;margin-top:12px;font-size:14px;color:var(--soft)}
@@ -84,8 +85,11 @@ select{font:inherit;color:var(--text);background:var(--bg);border:1px solid var(
 select:disabled{opacity:.5}
 .line{border:1px solid var(--line);background:var(--bg);border-radius:10px;padding:10px 12px;font:13px/1.5 ui-monospace,"Cascadia Mono",Consolas,"DejaVu Sans Mono",monospace;overflow-wrap:anywhere;user-select:all;margin:8px 0}
 .stack{display:grid;gap:8px}
-.preset{grid-template-columns:repeat(3,minmax(0,1fr));margin-top:4px}
-.preset .pick{padding:8px 10px;text-align:center}
+.preset{grid-template-columns:repeat(3,auto);margin-top:4px}
+.preset .pick{padding:8px 6px;text-align:center;white-space:nowrap}
+.two{grid-template-columns:repeat(2,minmax(0,1fr))}
+.note{background:#2a2414;border-color:#6b5527}
+.under{margin-top:10px}
 ol{margin:8px 0 0;padding-left:20px;color:var(--soft);font-size:14px}
 li{margin-bottom:6px}
 </style>
@@ -94,6 +98,7 @@ li{margin-bottom:6px}
 <div class="page">
 <header><h1>CS2 in VR</h1><div class="pill" id="pill" role="status"><i></i><span id="pilltext">One moment</span></div></header>
 <div class="message" id="message" role="alert" hidden></div>
+<div class="message note" id="note" role="status" hidden></div>
 <div class="columns" id="columns" hidden>
 <main>
 <section><h2 id="hwhat">What to play</h2><div class="row three" id="what" role="radiogroup" aria-labelledby="hwhat"></div></section>
@@ -106,13 +111,16 @@ li{margin-bottom:6px}
 <label class="field">Address<input type="text" id="server" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="120" placeholder="192.168.1.20:27015"></label>
 <label class="field">Password, if it has one<input type="password" id="password" autocomplete="off" maxlength="64"></label></div></section>
 <section id="menu" hidden><div class="card"><p>CS2 starts at its own main menu, and you pick there. Only private servers and matches on this PC work: the mod never joins Valve's matchmaking.</p></div></section>
+<section><h2>Play</h2><div class="row two" id="play"></div></section>
 </main>
 <aside>
 <div class="card" id="start"></div>
 <div class="card"><h2>Graphics</h2><div class="row preset" id="preset" role="radiogroup" aria-label="Graphics preset"></div>
-<details id="more"><summary>Every setting</summary><div class="settings" id="graphics"></div></details></div>
-<div class="card"><h2>Play</h2><div class="stack" id="play"></div></div>
-<details id="logs" hidden><summary>Messages</summary><pre id="log" tabindex="0"></pre></details>
+<p class="under" id="speed" hidden></p><div class="under" id="fps"></div>
+<details class="under" id="more"><summary>Every setting</summary><div class="settings" id="graphics"></div></details></div>
+<div class="card"><h2>Something wrong?</h2><p>A report has what the mod wrote down last time, and your settings. No names, addresses or passwords.</p>
+<button type="button" class="plain wide under" id="report">Copy a report</button>
+<details class="under" id="logs" hidden><summary>Messages</summary><pre id="log" tabindex="0"></pre></details></div>
 <footer id="foot"></footer>
 </aside>
 </div>
@@ -134,7 +142,7 @@ const LOW=['Low','Medium','High','Very high'];
 const GRAPHICS=[['resolution','Resolution',[50,60,70,80,90,100,110,120,130,140,150].map(n=>[n,n+'%'])],['msaa','Anti-aliasing',[[0,'Off'],[2,'2x'],[4,'4x'],[8,'8x']]],
 ['shadows','Shadows',LOW.map((t,i)=>[i,t])],['textures','Textures',LOW.slice(0,3).map((t,i)=>[i,t])],['particles','Particles',LOW.map((t,i)=>[i,t])],
 ['occlusion','Ambient occlusion',[[0,'Off'],[2,'Medium'],[3,'High']]],['shaders','Shader detail',[[0,'Low'],[1,'High']]],['gear','Gun and belt detail',[[0,'Low'],[1,'Medium'],[2,'High']]]];
-const PLAY=[['autoReload','Auto reload','An empty gun reloads by itself'],['mirror','Show my view on this screen','For whoever is watching'],['seated','I play sitting down','The belt goes a little higher'],['showFps','FPS counter','In the headset'],['autoUpdate','Update by itself','Looks for a new version at every start']];
+const PLAY=[['autoReload','Auto reload','An empty gun reloads by itself'],['mirror','Show my view on this screen','For whoever is watching'],['seated','I play sitting down','The belt goes a little higher'],['autoUpdate','Update by itself','Looks for a new version at every start'],['showFps','FPS counter','In the headset']];
 const $=id=>document.getElementById(id);
 const mapName=m=>NAMES[m]||m.replace(/^[a-z]+_/,'').split('_').map(w=>w[0].toUpperCase()+w.slice(1)).join(' ');
 const label=(list,key)=>{const x=list.find(y=>y[0]===key);return x?x[1]:key};
@@ -151,11 +159,11 @@ async function call(name,body){
 }
 function make(tag,cls,text){const e=document.createElement(tag);if(cls)e.className=cls;if(text!==undefined)e.textContent=text;return e}
 function button(text,cls,run){const b=make('button',cls,text);b.type='button';b.addEventListener('click',run);return b}
-function copy(text){return async e=>{
-  const b=e.currentTarget,old=b.dataset.old||b.textContent;b.dataset.old=old;let ok=true;
-  try{await navigator.clipboard.writeText(text)}catch(x){const t=make('textarea');t.value=text;document.body.append(t);t.select();ok=document.execCommand('copy');t.remove()}
-  b.textContent=ok?'Copied':'Select it and press Ctrl+C';setTimeout(()=>{b.textContent=old},1600);
-}}
+async function toClipboard(text){
+  try{await navigator.clipboard.writeText(text);return true}catch(x){const t=make('textarea');t.value=text;document.body.append(t);t.select();const ok=document.execCommand('copy');t.remove();return ok}
+}
+function says(b,text){const old=b.dataset.old||b.textContent;b.dataset.old=old;b.textContent=text;clearTimeout(b.timer);b.timer=setTimeout(()=>{b.textContent=old},2200)}
+function copy(text){return async e=>{const b=e.currentTarget;says(b,await toClipboard(text)?'Copied':'Select it and press Ctrl+C')}}
 function group(id,list,chosen,off,pick,cls){
   const box=$(id),old=[...box.children];
   if(old.length!==list.length||old.some((b,i)=>b.dataset.value!==String(list[i][0]))){
@@ -183,7 +191,7 @@ function rows(){
   }
   for(const [k,name,text] of PLAY){
     const b=button('','switch',()=>change({[k]:now.settings[k]?0:1}));b.id='p-'+k;b.setAttribute('role','switch');
-    const d=make('div');d.append(make('b','',name),make('span','',text));b.append(d,make('em'));$('play').append(b);
+    const d=make('div');d.append(make('b','',name),make('span','',text));b.append(d,make('em'));$(k==='showFps'?'fps':'play').append(b);
   }
 }
 function draw(){
@@ -194,6 +202,7 @@ function draw(){
   $('pill').className='pill '+(now.state==='running'?'running':free?'':'busy');
   $('pilltext').textContent={idle:'Ready',starting:'Starting',running:'CS2 is running'}[now.state];
   $('message').hidden=!now.problem;$('message').textContent=now.problem;$('columns').hidden=false;
+  $('note').hidden=!now.note;$('note').textContent=now.note||'';$('speed').hidden=!now.speed;$('speed').textContent=now.speed?'Last time: '+now.speed:'';
   group('what',WHAT,want.what,!free,choose('what'));
   $('match').hidden=want.what!=='play';$('join').hidden=want.what!=='join';$('menu').hidden=want.what!=='menu';
   group('mode',MODES,want.mode,!free,choose('mode'));
@@ -245,13 +254,14 @@ function gone(e){
   if(e.message==='key'){stopAll('This window can\'t be used any more. Start the mod again, and a new one opens.');return}
   if(++lost>=4)stopAll('The program behind this window has ended. Start the mod again, and a new window opens.');
 }
-function stopAll(text){ended=true;$('columns').hidden=true;$('message').hidden=false;$('message').textContent=text;$('pill').className='pill gone';$('pilltext').textContent='Closed'}
+function stopAll(text){ended=true;$('columns').hidden=$('note').hidden=true;$('message').hidden=false;$('message').textContent=text;$('pill').className='pill gone';$('pilltext').textContent='Closed'}
 async function look(){
   if(ended)return;
   if(!waiting&&!saving){try{const s=await call('state');lost=0;if(!waiting&&!saving){if(!now)$('server').value=s.server||'';now=s;draw()}}catch(e){gone(e)}}
   if(!ended)setTimeout(look,1000);
 }
 $('bots').addEventListener('click',()=>change({bots:now.settings.bots?0:1}));
+$('report').addEventListener('click',async e=>{const b=e.currentTarget;try{says(b,await toClipboard((await call('report')).text)?'Copied. Paste it into a message':'It could not be copied')}catch(x){gone(x)}});
 $('server').addEventListener('keydown',e=>{if(e.key==='Enter')$('password').focus()});
 $('password').addEventListener('keydown',e=>{if(e.key==='Enter'&&now&&now.state==='idle')start()});
 addEventListener('pagehide',()=>{if(key&&!ended)fetch('/api/bye',{method:'POST',keepalive:true,headers:{'Content-Type':'application/json','X-Key':key},body:'{}'}).catch(()=>{})});

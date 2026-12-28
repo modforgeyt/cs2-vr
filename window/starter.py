@@ -32,6 +32,7 @@ INI = os.path.join(SETTINGS, 'cs2vr.ini')
 # What the page may change, and what each is before anything was changed: as in MirvVrSettings.h.
 KEYS = {'preset': 1, 'resolution': 100, 'msaa': 4, 'shadows': 1, 'textures': 1, 'particles': 0, 'occlusion': 0, 'shaders': 0, 'gear': 1,
         'showFps': 0, 'bots': 1, 'autoReload': 0, 'mirror': 1, 'seated': 0, 'autoUpdate': 1}
+MADE_FOR = '2000955'                                # the CS2 build, as in MirvVrVersion.h
 MODES = ('casual', 'competitive', 'wingman', 'deathmatch', 'armsrace', 'practice')
 LEFT = 150                                          # seconds without the page before this ends by itself
 NO_BROWSER = 3                                      # what cs2vr-linux.sh takes for: ask in the terminal
@@ -83,6 +84,48 @@ def save(asked):
     os.replace(INI + '.new', INI)
 
 
+def read_text(path, most=8 << 20):
+    """The end of a file, if it is a long one."""
+    try:
+        with open(path, 'rb') as f:
+            size = f.seek(0, os.SEEK_END)
+            f.seek(max(0, size - most))
+            return f.read().decode('utf-8', 'replace')
+    except OSError:
+        return ''
+
+
+def clean(line):
+    """Nothing in it that says who somebody is or where: as CleanLine in WindowLogic.h."""
+    line = re.sub(r'[\x00-\x1f\x7f]', ' ', line)[:400].rstrip()
+    line = re.sub(r'([\\/](?:users|home)[\\/])[^\\/"]*', r'\1...', line, flags=re.I)
+    line = re.sub(r'(\+connect )\S+', r'\1(address)', line)
+    return re.sub(r'(?<![\d.])\d{1,3}(?:\.\d{1,3}){3}(?!\d|\.\d)(?::\d+)?', '(address)', line)
+
+
+def mod_lines(log):
+    found = [clean(line[line.index('AFXVR'):]) for line in log.splitlines() if 'AFXVR' in line]
+    return found if len(found) <= 400 else found[:150] + ['... %d more ...' % (len(found) - 400)] + found[-250:]
+
+
+def last_speed(log):
+    found = re.findall(r'AFXVR: speed: ([^\n]*)', log)
+    return clean(found[-1]).split(' | ')[0] if found else ''
+
+
+def newer_cs2(installed):
+    if not installed or installed == MADE_FOR:
+        return ''
+    if int(installed) > int(MADE_FOR):
+        return "CS2 was updated after this version of the mod was made. If VR does not work now, wait for the mod's next version."
+    return 'This CS2 is older than the one the mod was made for. Let Steam update CS2 first.'
+
+
+def system_name():
+    name = dict(re.findall(r'^(PRETTY_NAME)="?([^"\n]*)', read_text('/etc/os-release'), re.M)).get('PRETTY_NAME', 'Linux')
+    return '%s, Linux %s.' % (name, os.uname().release)
+
+
 def words_for(asked):
     """The words for cs2vr-linux.sh, the password, and what is wrong with it if something is."""
     def text(key):
@@ -116,12 +159,30 @@ class Window:
         self.state, self.problem, self.last, self.log = 'idle', '', '', []
         self.steps = None
         self.child = None
+        self.game = self.build = self.note = self.speed = ''
 
     def view(self):
         found, server = settings()
         with self.lock:
             return {'system': 'linux', 'version': version(), 'server': server, 'settings': found, 'state': self.state,
-                    'problem': self.problem, 'last': self.last, 'log': list(self.log), 'steps': self.steps}
+                    'note': self.note, 'speed': self.speed, 'problem': self.problem, 'last': self.last, 'log': list(self.log), 'steps': self.steps}
+
+    def cs2(self):
+        """What the installed CS2 is, and what the last game left in its console.log."""
+        inf = read_text(os.path.join(self.game, 'game/csgo/steam.inf')) if self.game else ''
+        build = dict(re.findall(r'^(ClientVersion)=(\d{1,9})\s*$', inf, re.M)).get('ClientVersion', '')
+        log = read_text(os.path.join(self.game, 'game/csgo/console.log')) if self.game else ''
+        with self.lock:
+            self.build, self.note, self.speed = build, newer_cs2(build), last_speed(log)
+        return log
+
+    def report(self):
+        log = self.cs2()
+        with self.lock:
+            said = [clean(line) for line in self.log if 'AFXVR' not in line and not line.lstrip().startswith('server ')]
+        chosen = [clean(line) for line in ini_lines() if line and not line.startswith(('server=', 'menuSpot='))]
+        return '\n'.join(['CS2 in VR %s, made for CS2 build %s. This CS2 is build %s. %s' % (version(), MADE_FOR, self.build or 'unknown', system_name()),
+                          '', 'Settings: ' + ' '.join(chosen), '', 'The last start:', *said, '', 'From the game:', *(mod_lines(log) or ['nothing']), ''])
 
     def look(self):
         """What is there and what is still to do in Steam, as cs2vr-linux.sh sees it."""
@@ -132,14 +193,15 @@ class Window:
             text = done.stdout.decode(errors='replace')
         except (OSError, subprocess.TimeoutExpired) as e:
             text = 'STOP  %s' % e
-        known = dict(re.findall(r'^(windows|option|tool|line) (.*)$', text, re.M))
+        known = dict(re.findall(r'^(windows|option|tool|line|game) (.*)$', text, re.M))
         stops = re.findall(r'^\s*STOP\s+(.*)$', text, re.M)
         if stops:
             problem = '\n'.join(stops)
         elif known.get('windows') == 'no' or known.get('option') == 'no':
             steps = {'tool': known.get('tool', 'Proton 11.0'), 'line': known.get('line', '')}
         with self.lock:
-            self.steps, self.problem = steps, problem
+            self.steps, self.problem, self.game = steps, problem, known.get('game', self.game)
+        self.cs2()
 
     def start(self, words, password):
         environment = dict(os.environ, CS2VR_WINDOW='1')
@@ -175,12 +237,15 @@ class Window:
                 elif self.state == 'starting' and re.match(r'\s*(Asking Steam|SteamVR is not running|Still waiting|Switch on)', line):
                     self.last = line.strip()
         code = child.wait()
+        self.cs2()
         with self.lock:
             self.problem = '\n'.join(stops) or ('It did not start. The messages at the bottom say more.' if code else '')
             self.state, self.last, self.child = 'idle', '', None
 
     def press(self, name, body):
         self.leaving = name == 'bye'
+        if name == 'report':
+            return {'text': self.report()}
         with self.lock:
             free = self.state == 'idle'
         if name == 'look' and free:
@@ -266,7 +331,7 @@ class Page(BaseHTTPRequestHandler):
         if not hmac.compare_digest(self.headers.get('X-Key', '').encode(), w.key.encode()):
             return self.send(403)
         w.contact = time.monotonic()
-        if name not in ('state', 'look', 'save', 'start', 'again', 'bye'):
+        if name not in ('state', 'look', 'save', 'start', 'again', 'report', 'bye'):
             return self.send(404)
         self.answer(w.press(name, body))
 

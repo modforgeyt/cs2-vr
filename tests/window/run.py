@@ -77,6 +77,9 @@ for _ in range(400):
     time.sleep(0.1)
 check(v["state"] == "idle" and "Counter-Strike 2 was not found" in v["problem"] or "The Windows CS2 is not there" in v["problem"] or "hook" in v["problem"], "says why it did not start", v)
 check(any("cs2vr" in l for l in v["log"]) and "sec.ret_1" not in json.dumps(v), "what it said, without the password", v["log"])
+r = ask(address, "/api/report", {}, key)[1]["text"]
+check(r.startswith("CS2 in VR ") and "resolution=70" in r and "The last start:" in r and "STOP" in r and "192.168" not in r and "10.0.0.5" not in r and "sec.ret_1" not in r, "a report without addresses", r)
+check(ask(address, "/api/report", {})[0] == 403, "and only for the page")
 ask(address, "/api/bye", {}, key)
 try: code = p.wait(30)
 except subprocess.TimeoutExpired: code = "goes on"; p.kill()

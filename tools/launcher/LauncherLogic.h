@@ -163,6 +163,20 @@ inline BuildCheck CheckBuild(const std::string & steamInfText, const std::string
     return c;
 }
 
+// The same for the window, where only the one answer matters to somebody who wants to play.
+inline std::string NewerCs2(const std::string & installed, const std::string & madeFor) {
+    if (installed.empty() || installed == madeFor) return std::string();
+    return atoi(installed.c_str()) > atoi(madeFor.c_str())
+        ? "CS2 was updated after this version of the mod was made. If VR does not work now, wait for the mod's next version."
+        : "This CS2 is older than the one the mod was made for. Let Steam update CS2 first.";
+}
+
+// Whether a program that has ended was stopped by a fault of its own, by the number it left.
+inline bool WasCrash(unsigned long code) {
+    code &= 0xfffffffful;
+    return 0xc000013aul != code && ((code >= 0xc0000000ul && code < 0xd0000000ul) || 0x80000003ul == code || 0xe06d7363ul == code);
+}
+
 // Which graphics card a video file of CS2's was made on, or "" if it does not say. A folder
 // that was carried to another PC brings the old PC's file with it, and CS2 throws away the
 // video settings of a card that is not there.

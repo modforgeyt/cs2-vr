@@ -17,11 +17,11 @@ struct StarterWindow {
     bool met = false, leaving = false;
 
     std::string state = "idle", problem, last;
+    std::string note, speed;                // about the CS2 that is installed, and how fast the last game was
     std::vector<std::string> log;
     HANDLE child = nullptr;
     std::thread reader;
-    std::mutex mutex;                       // for the four above, which the reader changes
-    bool hadPicture = false;
+    std::mutex mutex;                       // for the six above, which the reader changes
 };
 
 // Thirty-two letters and digits that nobody can guess.
@@ -39,10 +39,18 @@ AfxVrSettings::Settings SettingsNow(const std::string & here) {
     return AfxVrSettings::Parse(text);
 }
 
+// Which Windows this is, by the number that Microsoft counts it with.
+std::string WindowsName() {
+    const auto text = [](const wchar_t * name) { std::string s; RegString(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion", name, s); return s; };
+    const std::string build = text(L"CurrentBuildNumber");
+    return build.empty() ? "Windows." : (atoi(build.c_str()) >= 22000 ? "Windows 11, build " : "Windows 10, build ") + build + ".";
+}
+
 std::string StateFor(StarterWindow & w) {
     const AfxVrSettings::Settings s = SettingsNow(w.here);
     std::string out = "{\"system\":\"windows\",\"version\":" + JsonText(CS2VR_VERSION) + ",\"server\":" + JsonText(s.server);
     std::lock_guard<std::mutex> lock(w.mutex);
+    out += ",\"note\":" + JsonText(w.note) + ",\"speed\":" + JsonText(w.speed);
     out += ",\"state\":" + JsonText(w.state) + ",\"problem\":" + JsonText(w.problem) + ",\"last\":" + JsonText(w.last) + ",\"log\":[";
     for (size_t i = 0; i < w.log.size(); i++) out += (i ? "," : "") + JsonText(w.log[i]);
     out += "],\"settings\":{";
@@ -56,6 +64,26 @@ std::string StateFor(StarterWindow & w) {
         first = false;
     }
     return out + "}}";
+}
+
+// What the installed CS2 is, and what the last game left in its console.log.
+struct Cs2Now { bool found = false; std::string build, log; };
+Cs2Now LookAtCs2() {
+    Cs2Now now;
+    Cs2Paths cs2;
+    std::string how, inf;
+    if (!FindCs2("", cs2, how)) return now;
+    now.found = true;
+    ReadTextFile(cs2.steamInf, inf);
+    now.build = InfValue(inf, "ClientVersion");
+    ReadTextFile(cs2.consoleLog, now.log);
+    return now;
+}
+void TellOfCs2(StarterWindow & w) {
+    const Cs2Now now = LookAtCs2();
+    std::lock_guard<std::mutex> lock(w.mutex);
+    w.note = NewerCs2(now.build, CS2VR_CS2_BUILD);
+    w.speed = LastSpeed(now.log);
 }
 
 // Everything the started one says, line by line, until it has ended.
@@ -76,7 +104,7 @@ void ReadTheChild(StarterWindow * w, HANDLE pipe) {
             w->log.push_back(line);
             if (w->log.size() > 300) w->log.erase(w->log.begin());
             if (0 == line.compare(0, 4, "STOP")) stops.push_back(line.substr(line.find_first_not_of(' ', 4)));
-            if (std::string::npos != line.find("The headset has a picture")) { w->state = "running"; w->last = "The headset has a picture."; w->hadPicture = true; }
+            if (std::string::npos != line.find("The headset has a picture")) { w->state = "running"; w->last = "The headset has a picture."; }
             else if (std::string::npos != line.find("CS2 is starting with the hook")) { w->state = "running"; w->last = "CS2 is loading. The picture in the headset comes in a moment."; }
             else if (std::string::npos != line.find("Still nothing from the hook")) w->last = "Nothing in the headset yet. The messages below say why.";
         }
@@ -86,6 +114,7 @@ void ReadTheChild(StarterWindow * w, HANDLE pipe) {
     WaitForSingleObject(w->child, INFINITE);
     DWORD code = 0;
     GetExitCodeProcess(w->child, &code);
+    TellOfCs2(*w);
     std::lock_guard<std::mutex> lock(w->mutex);
     w->problem.clear();
     for (const std::string & s : stops) w->problem += (w->problem.empty() ? "" : "\n") + s;
@@ -115,6 +144,7 @@ bool StartTheChild(StarterWindow & w, const Press & press) {
     // Not on the command line, where every program on this PC could read it.
     std::map<std::wstring, std::wstring, CaseInsensitiveLess> env;
     env[L"CS2VR_PASSWORD"] = Widen(press.password);
+    env[L"CS2VR_FROM_WINDOW"] = L"1";
     std::vector<wchar_t> environment = BuildEnvironment(env, L"");
 
     // Only these handles go along: CS2 must not hold on to the socket of this window.
@@ -177,7 +207,7 @@ std::string AnswerTo(StarterWindow & w, const WebRequest & r) {
         }
     } else if ("/api/start" == r.path && "idle" == state) {
         const Press press = WordsFor(asked);
-        { std::lock_guard<std::mutex> lock(w.mutex); w.problem = press.why; if (press.why.empty()) { w.state = "starting"; w.log.clear(); w.last.clear(); w.hadPicture = false; } }
+        { std::lock_guard<std::mutex> lock(w.mutex); w.problem = press.why; if (press.why.empty()) { w.state = "starting"; w.log.clear(); w.last.clear(); } }
         if (press.why.empty() && !StartTheChild(w, press)) {
             std::lock_guard<std::mutex> lock(w.mutex);
             w.state = "idle";
@@ -188,6 +218,11 @@ std::string AnswerTo(StarterWindow & w, const WebRequest & r) {
         const bool sent = SendToSession("mirv_vr_xr start", why);
         std::lock_guard<std::mutex> lock(w.mutex);
         w.last = sent ? "Asked the headset for its picture again." : "That did not reach the game: " + why;
+    } else if ("/api/report" == r.path) {
+        std::vector<std::string> said;
+        { std::lock_guard<std::mutex> lock(w.mutex); said = w.log; }
+        const Cs2Now now = LookAtCs2();
+        return WebAnswer(200, "application/json", "{\"text\":" + JsonText(ReportText(CS2VR_VERSION, CS2VR_CS2_BUILD, now.build, WindowsName(), AfxVrSettings::Serialize(SettingsNow(w.here)), said, now.log)) + "}", "");
     } else if ("/api/state" != r.path && "/api/bye" != r.path && "/api/look" != r.path && "/api/save" != r.path && "/api/start" != r.path && "/api/again" != r.path) {
         return WebAnswer(404, "text/plain", "", "");
     }
@@ -297,6 +332,7 @@ bool RunWindow(const std::string & here, bool say) {
     w.key = RandomKey();
     w.ticket = RandomKey();
     if (w.key.empty() || w.ticket.empty() || !OpenTheDoor(w)) { if (INVALID_SOCKET != w.listening) closesocket(w.listening); return false; }
+    TellOfCs2(w);
     const std::string address = "http://127.0.0.1:" + std::to_string(w.port) + "/#" + w.ticket;
     if (say) Say("", "Opening the window. This one closes when it is there.");
     int way = 2;

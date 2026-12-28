@@ -346,7 +346,7 @@ fi
 
 look_around
 if [[ "${1:-}" == state ]]; then      # for window/starter.py
-    printf 'windows %s\noption %s\ntool %s\nline bash "%s" %%command%%\n' "$windows" "$option" "$(proton_to_pick)" "$here/cs2vr-linux.sh"; exit 0
+    printf 'windows %s\noption %s\ntool %s\nline bash "%s" %%command%%\ngame %s\n' "$windows" "$option" "$(proton_to_pick)" "$here/cs2vr-linux.sh" "$game"; exit 0
 fi
 if [[ "${1:-}" == setup ]]; then steps "$(proton_to_pick)"; exit 0; fi
 

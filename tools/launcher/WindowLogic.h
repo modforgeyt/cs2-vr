@@ -197,4 +197,98 @@ inline Press WordsFor(const std::map<std::string, std::string> & asked) {
     return p;
 }
 
+// --- what the last game wrote down ---
+
+// Nothing in it that says who somebody is or where: no Windows name, no address, no password.
+inline std::string CleanLine(const std::string & line) {
+    std::string s = PlainLine(line);
+    while (!s.empty() && ' ' == s[s.size() - 1]) s.resize(s.size() - 1);
+    // C:\Users\Name\..., Z:\home\name\... and /home/name/...
+    static const char * const homes[] = { "\\users\\", "/users/", "\\home\\", "/home/" };
+    for (size_t k = 0; k < sizeof(homes) / sizeof(homes[0]); k++) {
+        const std::string home = homes[k];
+        for (size_t at = 0; std::string::npos != (at = LowerAscii(s).find(home, at)); ) {
+            at += home.size();
+            size_t end = at;
+            while (end < s.size() && '\\' != s[end] && '/' != s[end] && '"' != s[end]) end++;
+            s.replace(at, end - at, "...");
+            at += 3;
+        }
+    }
+    // Where it was going.
+    const size_t to = s.find("+connect ");
+    if (std::string::npos != to) { const size_t end = s.find(' ', to + 9); s.replace(to + 9, (std::string::npos == end ? s.size() : end) - to - 9, "(address)"); }
+    // An IP address, with its port.
+    for (size_t at = 0; at < s.size(); ) {
+        const auto digit = [&s](size_t i) { return i < s.size() && s[i] >= '0' && s[i] <= '9'; };
+        if (!digit(at) || (at > 0 && (digit(at - 1) || '.' == s[at - 1]))) { at++; continue; }
+        size_t end = at;
+        int parts = 0;
+        for (;;) {
+            size_t e = end;
+            while (digit(e) && e - end < 4) e++;
+            if (e == end || e - end > 3) { parts = 0; break; }
+            parts++;
+            end = e;
+            if (4 == parts || end >= s.size() || '.' != s[end]) break;
+            end++;
+        }
+        if (4 != parts || digit(end) || ('.' == (end < s.size() ? s[end] : 0) && digit(end + 1))) { while (digit(at) || (at < s.size() && '.' == s[at])) at++; continue; }
+        if (end < s.size() && ':' == s[end] && digit(end + 1)) for (end++; digit(end); ) end++;
+        s.replace(at, end - at, "(address)");
+        at += 9;
+    }
+    return s;
+}
+
+// The mod's own lines out of CS2's console.log: how it began and how it ended.
+inline std::vector<std::string> ModLines(const std::string & log) {
+    const size_t first = 150, last = 250;
+    std::vector<std::string> all;
+    for (size_t p = 0; p < log.size(); ) {
+        size_t e = log.find('\n', p);
+        if (std::string::npos == e) e = log.size();
+        const std::string line = log.substr(p, e - p);
+        p = e + 1;
+        const size_t at = line.find("AFXVR");
+        if (std::string::npos != at) all.push_back(CleanLine(line.substr(at, 400)));
+    }
+    if (all.size() <= first + last) return all;
+    std::vector<std::string> out(all.begin(), all.begin() + first);
+    out.push_back("... " + std::to_string(all.size() - first - last) + " more ...");
+    out.insert(out.end(), all.end() - last, all.end());
+    return out;
+}
+
+// How fast the last game was, as the mod said it last; "" if it never did. The numbers behind the
+// bar are for a report.
+inline std::string LastSpeed(const std::string & log) {
+    const std::string mark = "AFXVR: speed: ";
+    const size_t at = log.rfind(mark);
+    if (std::string::npos == at) return std::string();
+    const std::string line = CleanLine(log.substr(at + mark.size(), log.find('\n', at) - at - mark.size()));
+    return line.substr(0, line.find(" | "));
+}
+
+// Everything that is needed to find out what went wrong, to be pasted into a message.
+inline std::string ReportText(const std::string & version, const std::string & madeFor, const std::string & installed, const std::string & system,
+                              const std::string & settings, const std::vector<std::string> & said, const std::string & log) {
+    std::string out = "CS2 in VR " + version + ", made for CS2 build " + madeFor + ". This CS2 is build " + (installed.empty() ? "unknown" : installed) + ". " + system + "\n\nSettings:";
+    for (size_t p = 0; p < settings.size(); ) {
+        size_t e = settings.find('\n', p);
+        if (std::string::npos == e) e = settings.size();
+        const std::string line = settings.substr(p, e - p);
+        p = e + 1;
+        if (line.empty() || 0 == line.compare(0, 7, "server=") || 0 == line.compare(0, 9, "menuSpot=")) continue;
+        out += " " + CleanLine(line);
+    }
+    out += "\n\nThe last start:\n";
+    for (size_t i = 0; i < said.size(); i++) if (std::string::npos == said[i].find("AFXVR") && 0 != said[i].compare(0, 7, "server ")) out += CleanLine(said[i]) + "\n";
+    out += "\nFrom the game:\n";
+    const std::vector<std::string> lines = ModLines(log);
+    if (lines.empty()) out += "nothing\n";
+    for (size_t i = 0; i < lines.size(); i++) out += lines[i] + "\n";
+    return out;
+}
+
 } // namespace Cs2VrLauncher

@@ -117,7 +117,7 @@ subprocess.Popen(["sh", "-c", line], env=env, stdin=subprocess.DEVNULL, start_ne
     def got(self, name):
         f = self.out / name
         return f.read_text() if f.exists() else ""
-    def end_game(self): (self.out / "end").touch()
+    def end_game(self, code=""): (self.out / "end").write_text(code)
     def wait_for(self, name, seconds=60, where=None):
         f = (where or self.out) / name; until = time.time() + seconds
         while time.time() < until and not f.exists(): time.sleep(0.1)
@@ -239,6 +239,7 @@ def ask(address, path, body=None, key="", host=None, origin=None, kind="applicat
     return code, (json.loads(text) if code == 200 and body is not None else text)
 for ready in (True, False):
     w = World(windows=ready, option=ready, running=ready)
+    if ready: (w.game / "game/csgo/steam.inf").write_text("ClientVersion=2000999\n")
     w.env.update(CS2VR_TEST_WINDOW="1", CS2VR_TEST_WAIT="1"); t = Window(w)
     check(t.until("window http://127.0.0.1:") and t.until("\n", 1), "opens", t.text); t.read(1)
     address = re.search(r"window (\S+)", t.text).group(1); ticket = address.split("#")[1]
@@ -251,7 +252,7 @@ for ready in (True, False):
     check(ask(address, "/api/open", {"ticket": ticket})[0] == 403, "works once")
     code, v = ask(address, "/api/state", {}, key); check(code == 200 and v["state"] == "idle" and v["server"] == "192.168.7.7" and v["settings"]["autoUpdate"] == 0 and v["settings"]["bots"] == 1, "the state", v)
     if ready:
-        check(v["steps"] is None and v["problem"] == "", "nothing to do first", v)
+        check(v["steps"] is None and v["problem"] == "" and "updated after" in v["note"] and v["speed"] == "", "nothing to do first, and a newer CS2 is told of", v)
         v = ask(address, "/api/save", {"bots": 0, "resolution": 80, "beltDown": 1, "server": "x"}, key)[1]; ini = (w.mod / "settings/cs2vr.ini").read_text()
         check(v["settings"]["bots"] == 0 and sorted(ini.split()) == ["autoUpdate=0", "bots=0", "resolution=80", "server=192.168.7.7"], "settings", ini)
         v = ask(address, "/api/start", {"what": "play", "mode": "casual", "map": "a;b"}, key)[1]; check(v["state"] == "idle" and v["problem"], "a bad map", v)
@@ -264,12 +265,16 @@ for ready in (True, False):
         check(v["state"] == "running" and "picture" in v["last"], "runs", v); check("CS2VR_PASSWORD=pass.w_1" in w.got("proton-env") and "pass.w_1" not in w.got("proton-got") + json.dumps(v), "the password arrives, unseen", w.got("proton-env"))
         check(ask(address, "/api/save", {"bots": 1}, key)[1]["settings"]["bots"] == 0, "nothing changes under a running game")
         ask(address, "/api/again", {}, key); check(real or (w.mod / "settings/linux/orders.txt").read_text() == "mirv_vr_xr start\n", "the picture again")
-        w.end_game()
+        w.end_game("c0000005")
         for _ in range(300):
             v = ask(address, "/api/state", {}, key)[1]
             if v["state"] == "idle": break
             time.sleep(0.1)
-        check(v["state"] == "idle" and not v["problem"], "ends with the game", v)
+        check(v["state"] == "idle" and ("CS2 crashed (0xc0000005)" in v["problem"] if real else not v["problem"]), "ends with the game, and says when that crashed", v)
+        text = ask(address, "/api/report", {}, key)[1]["text"]
+        check("This CS2 is build 2000999" in text and "resolution=80" in text and "The last start:" in text and "192.168" not in text and "10.0.0.5" not in text and "pass.w_1" not in text, "a report without addresses", text)
+        check(ask(address, "/api/report", {})[0] == 403, "and only for the page")
+        if real: check(v["speed"] == "88 of 90 frames a second." and "AFXVR: submitting frames" in text and "somebody" not in text, "how fast it was, and what the mod said", (v["speed"], text))
         ask(address, "/api/bye", {}, key); check(t.close(30) == 0, "and closes with its page", t.text)
     else:
         check(v["steps"] and v["steps"]["tool"] == "Proton 11.0" and v["steps"]["line"] == f'bash "{w.script}" %command%', "the two steps", v)

@@ -4,6 +4,7 @@
 #include <map>
 #include "check.h"
 #include "../tools/launcher/WindowLogic.h"
+#include "../src/AfxHookSource2/MirvVrVersion.h"
 
 using namespace Cs2VrLauncher;
 
@@ -103,6 +104,33 @@ static void TestPage() {
     CHECK(std::string::npos == page.find("src=") && std::string::npos == page.find("http://") && std::string::npos == page.find("https://") && std::string::npos == page.find("innerHTML"));
 }
 
+static void TestReport() {
+    check::Case("a report says what went wrong, and not who or where");
+    CHECK("AFXVR: C:\\Users\\...\\Desktop\\cs2vr\\hook" == CleanLine("AFXVR: C:\\Users\\Some One\\Desktop\\cs2vr\\hook\r"));
+    CHECK("Z:\\home\\...\\x and /home/.../y" == CleanLine("Z:\\home\\ann\\x and /home/ann/y"));
+    CHECK("to (address), no" == CleanLine("to 192.168.1.20:27015, no") && "(address)" == CleanLine("10.0.0.5") && "from (address)." == CleanLine("from 1.2.3.4."));
+    CHECK("HLAE 2.194.0, 1.5 m, 88.5/3.25" == CleanLine("HLAE 2.194.0, 1.5 m, 88.5/3.25") && "1.2.3.4.5" == CleanLine("1.2.3.4.5"));
+    CHECK("cs2.exe +connect (address) -w 1" == CleanLine("cs2.exe +connect my.server.org:27015 -w 1") && "+connect (address)" == CleanLine("+connect a"));
+    std::string log = "noise\n12/28 AFXVR: one\r\nGregory connected\n";
+    CHECK((std::vector<std::string>{ "AFXVR: one" }) == ModLines(log) && ModLines("").empty() && LastSpeed(log).empty());
+    log += "AFXVR: speed: 71 of 90 frames a second. | game 3\nAFXVR: speed: 88 of 90 frames a second (lowest 80). | game 5.1 ms\nAFXVR: two";
+    CHECK("88 of 90 frames a second (lowest 80)." == LastSpeed(log));
+    for (int i = 0; i < 1000; i++) log += "\nAFXVR: line " + std::to_string(i);
+    const std::vector<std::string> lines = ModLines(log);
+    CHECK(401 == lines.size() && "AFXVR: one" == lines[0] && "AFXVR: line 999" == lines[400] && "... 604 more ..." == lines[150]);
+    AfxVrSettings::Settings s; s.server = "10.0.0.5:27015"; s.menuSpot = "secret";
+    const std::string text = ReportText("1.4.0", "2000955", "", "Windows 11, build 26100.", AfxVrSettings::Serialize(s), { "CS2  C:\\Users\\ann\\cs2.exe", "server    Ann's, on de_dust2", "  AFXVR: twice", "STOP  no" }, log);
+    CHECK(0 == text.find("CS2 in VR 1.4.0, made for CS2 build 2000955. This CS2 is build unknown. Windows 11, build 26100.\n") && std::string::npos != text.find("resolution=100") && std::string::npos != text.find("STOP  no"));
+    for (const char * no : { "10.0.0.5", "secret", "ann", "Ann", "twice", "Gregory" }) CHECK(std::string::npos == text.find(no));
+
+    check::Case("a CS2 that is newer than the mod, and one that has crashed");
+    CHECK(NewerCs2("", "2000955").empty() && NewerCs2("2000955", "2000955").empty() && std::string::npos != NewerCs2("2000999", "2000955").find("updated after") && std::string::npos != NewerCs2("2000900", "2000955").find("older"));
+    CHECK(WasCrash(0xc0000005ul) && WasCrash(0xe06d7363ul) && !WasCrash(0) && !WasCrash(1) && !WasCrash(0xc000013aul) && !WasCrash(0xfffffffful));
+    std::ifstream f(std::string(STARTER_HTML).substr(0, std::string(STARTER_HTML).size() - 4) + "py", std::ios::binary);
+    std::ostringstream all; all << f.rdbuf();
+    CHECK(std::string::npos != all.str().find("MADE_FOR = '" AFXVR_TESTED_CLIENT_VERSION "'"));
+}
+
 static void TestNoBots() {
     check::Case("no bots, in every mode");
     for (const GameMode & mode : GameModes()) {
@@ -116,5 +144,5 @@ static void TestNoBots() {
     CHECK(!HasWord("cs2.exe -insecure +map de_dust2", "-dedicated") && !HasWord("cs2.exe -dedicatedx", "-dedicated"));
 }
 
-static void RunTests() { TestJson(); TestHttp(); TestPresses(); TestPage(); TestNoBots(); }
+static void RunTests() { TestJson(); TestHttp(); TestPresses(); TestPage(); TestReport(); TestNoBots(); }
 CHECK_MAIN()

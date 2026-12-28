@@ -1,0 +1,10 @@
+What the next release holds. Actions, **Publish the release**, Run workflow makes it: tag, title,
+description and all three files. Nothing else in this repository publishes anything.
+
+- `files.txt`: the version, the build that made the mod's zip, the commit it was built from, and the
+  SHA-256 of each file. If one is off, nothing is published.
+- `description.md`: the text of the release.
+- The two server zips, exactly as they are published. The mod's zip is taken from its build, which
+  GitHub keeps for 30 days.
+
+For the next version, change all of these in one pull request. It is checked there without publishing.

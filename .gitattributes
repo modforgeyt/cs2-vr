@@ -20,3 +20,8 @@
 *.md  text eol=lf
 *.yml text eol=lf
 *.yaml text eol=lf
+
+# Published byte for byte.
+*.zip binary
+release/*.sh text eol=lf
+release/files.txt text eol=lf

@@ -1,0 +1,26 @@
+name: Check the release
+
+# The same script as "Publish the release", in a pull request and without the right to publish.
+on:
+  pull_request:
+    paths: ['release/**', '.github/workflows/release.yml', '.github/workflows/release-check.yml']
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  check:
+    name: What would be published
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Every reason not to publish, against a pretend GitHub
+        run: python3 release/test-publish.py
+      - name: Check the files
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./release/publish.sh check

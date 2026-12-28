@@ -95,10 +95,39 @@ if args.edge:
     print(out)
     check("the page is there" in out, "the page arrives", out)
 
+def the_edge():
+    return next(Path(os.environ[v]) / "Microsoft/Edge/Application/msedge.exe" for v in ("ProgramFiles(x86)", "ProgramFiles") if (Path(os.environ[v]) / "Microsoft/Edge/Application/msedge.exe").exists())
+
+if args.edge:
+    # The page alone, with a made-up answer for a program: every word inside what it is in, in the
+    # letters that Windows has. What sticks out is written into the page, and Edge prints that.
+    print("- every word has room")
+    keys = "preset resolution msaa shadows textures particles occlusion shaders gear showFps bots autoReload mirror seated autoUpdate".split()
+    base = {"system": "windows", "version": "9.99.99", "server": "", "settings": dict.fromkeys(keys, 1), "note": "", "speed": "", "problem": "", "last": "", "log": [], "steps": None, "state": "idle"}
+    long = "CS2 was updated after this version of the mod was made. If VR does not work now, wait for the mod's next version."
+    cases = {"ready": base, "all of it": dict(base, note=long, problem=long, log=["x" * 390, "y y " * 90], speed="71 of 90 frames a second (lowest 48). The graphics card is the limit: lower the resolution."),
+             "running": dict(base, state="running", last="CS2 is loading. The picture in the headset comes in a moment."),
+             "linux": dict(base, system="linux", steps={"tool": "proton-cachyos, or Proton 11.0", "line": 'bash "/home/somebody/Games/a rather long folder/cs2vr/cs2vr-linux.sh" %command%'})}
+    measure = """addEventListener('load',()=>setTimeout(()=>{document.querySelectorAll('details').forEach(d=>d.open=true);const out=[];
+      const walk=document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT);
+      for(let t;t=walk.nextNode();){const e=t.parentElement;if(!t.data.trim()||!e.offsetParent||e.closest('script,style,option'))continue;const r=document.createRange();r.selectNodeContents(t);
+        for(const b of r.getClientRects())for(let p=e;p&&p!==document.documentElement;p=p.parentElement){if(p.scrollHeight>p.clientHeight+1&&getComputedStyle(p).overflowY==='auto')break;const q=p.getBoundingClientRect();
+          if(b.right>q.right+1||b.left<q.left-1){out.push(t.data.trim().slice(0,40)+' in '+p.tagName+'.'+p.className);break}}}
+      if(document.documentElement.scrollWidth>innerWidth+1)out.push('the page is wider than the window');
+      const n=document.createElement('p');n.id='measured';n.textContent='MEASURED '+document.querySelectorAll('button').length+' ['+[...new Set(out)].join(' | ')+']';document.body.append(n)},1500))"""
+    html = (repo / "window/starter.html").read_text(encoding="utf-8")
+    for name, answer in cases.items():
+        stub = "history.replaceState=()=>{};window.fetch=async u=>({status:200,ok:true,json:async()=>u.endsWith('open')?{key:'k'}:" + json.dumps(answer) + "});" + measure
+        at = folder / "measure.html"; at.write_text(html.replace("<script nonce", "<script>" + stub + "</script><script nonce", 1), encoding="utf-8")
+        for width in (1120, 820, 560):
+            done = subprocess.run([str(the_edge()), "--headless=new", "--disable-gpu", f"--user-data-dir={folder / f'edge-m-{width}-{len(name)}'}", f"--window-size={width},900", "--virtual-time-budget=6000", "--dump-dom", at.as_uri() + "#t"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=90)
+            found = re.search(r">MEASURED (\d+) \[(.*?)\]<", done.stdout.decode("utf-8", "replace"), re.S)
+            check(found and int(found.group(1)) > 15 and not found.group(2), f"{name}, {width} wide", found.group(0) if found else done.stdout[-400:])
+
 if args.picture:
     print("- a picture")
     Path(args.picture).mkdir(parents=True, exist_ok=True)
-    edge = next(Path(os.environ[v]) / "Microsoft/Edge/Application/msedge.exe" for v in ("ProgramFiles(x86)", "ProgramFiles") if (Path(os.environ[v]) / "Microsoft/Edge/Application/msedge.exe").exists())
+    edge = the_edge()
     for name, size in (("starter-window.png", "1120,900"), ("starter-window-long.png", "1120,2200"), ("starter-window-narrow.png", "560,1600")):
         out = Path(args.picture).resolve() / name
         # A profile of its own: Edge gives the page to one that is still closing, and takes no

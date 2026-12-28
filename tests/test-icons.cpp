@@ -23,13 +23,13 @@ static void TestShapes() {
     CHECK(Make(Svg("<path fill=\"#fff\" d=\"M5 2h10v5l-9 0z\"/>"), i) && 200 == i.w && 100 == i.h && At(i, .5, .5) > .99f && At(i, .01, .95) < .01f);
     CHECK(!Make(Svg("<path d=\"\"/>"), i) && !i.Is());
     CHECK(Make(Svg("<path fill=\"white\" d=\"M0,0 L20,0 0,10Z\"/>"), i) && fabs(Area(i) - 0.5) < 0.01 && At(i, .1, .1) > .99f && At(i, .9, .9) < .01f);
-    CHECK(Make(Svg("<circle cx=\"10\" cy=\"5\" r=\"4\"/>"), i) && abs(i.w - 100) < 2 && abs(i.h - 100) < 2 && fabs(Area(i) - M_PI / 4) < 0.01);
-    CHECK(Make(Svg("<ellipse cx=\"10\" cy=\"5\" rx=\"8\" ry=\"4\"/>"), i) && 200 == i.w && fabs(Area(i) - M_PI / 4) < 0.01);
+    CHECK(Make(Svg("<circle cx=\"10\" cy=\"5\" r=\"4\"/>"), i) && abs(i.w - 100) < 2 && abs(i.h - 100) < 2 && fabs(Area(i) - 3.14159265358979 / 4) < 0.01);
+    CHECK(Make(Svg("<ellipse cx=\"10\" cy=\"5\" rx=\"8\" ry=\"4\"/>"), i) && 200 == i.w && fabs(Area(i) - 3.14159265358979 / 4) < 0.01);
     CHECK(Make(Svg("<polygon points=\"0,0 20 0 20,10 10,5 0,10\"/>"), i) && fabs(Area(i) - 0.75) < 0.01);
-    CHECK(Make(Svg("<rect x=\"1\" y=\"1\" width=\"18\" height=\"8\" rx=\"4\"/>"), i) && fabs(Area(i) - (144 - 16 * (4 - M_PI)) / 144) < 0.01 && At(i, .005, .01) < .01f);
+    CHECK(Make(Svg("<rect x=\"1\" y=\"1\" width=\"18\" height=\"8\" rx=\"4\"/>"), i) && fabs(Area(i) - (144 - 16 * (4 - 3.14159265358979)) / 144) < 0.01 && At(i, .005, .01) < .01f);
 
     check::Case("curves and arcs end where they say, also when their numbers stand close together");
-    CHECK(Make(Svg("<path d=\"M2 5a3 3 0 106 0 3 3 0 00-6 0z\"/>"), i) && fabs(Area(i) - M_PI / 4) < 0.01);
+    CHECK(Make(Svg("<path d=\"M2 5a3 3 0 106 0 3 3 0 00-6 0z\"/>"), i) && fabs(Area(i) - 3.14159265358979 / 4) < 0.01);
     CHECK(Make(Svg("<path d=\"M0 0C0 0 20 0 20 0S20 10 20 10L0 10Z M5 2.5v5h10V2.5z\" fill-rule=\"evenodd\"/>"), i) && fabs(Area(i) - 0.75) < 0.01 && At(i, .5, .5) < .01f);
     CHECK(Make(Svg("<path d=\"M0,10Q10-10 20,10z\"/>"), i) && fabs(Area(i) - 2.0 / 3) < 0.02);
     CHECK(Make(Svg("<path d=\"M0,10q5-10 10,0t10,0z\"/>"), i));

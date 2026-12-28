@@ -36,7 +36,7 @@ static void TestNames() {
     const unsigned char * at = g_Image + 64;
     memcpy(g_Image + 16, &at, sizeof(at));
     memcpy(g_Image + 64, locator, sizeof(locator));
-    strcpy((char *)g_Image + 200 + 2 * sizeof(void *), ".?AVC_CSGO_TeamPreviewModel@@");
+    memcpy(g_Image + 200 + 2 * sizeof(void *), ".?AVC_CSGO_TeamPreviewModel@@", sizeof(".?AVC_CSGO_TeamPreviewModel@@"));
     char name[96];
     const void * functions = g_Image + 16 + sizeof(void *);
     CHECK(ClassName(ReadImage, functions, name) && 0 == strcmp(name, ".?AVC_CSGO_TeamPreviewModel@@"));

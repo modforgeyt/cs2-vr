@@ -118,7 +118,7 @@ inline Paint Colour(const std::string & said) {
     Paint p;
     const std::string s = Trim(said);
     const auto hex = [](char c) { return Digit(c) ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1; };
-    const auto bright = [](double r, double g, double b) { return (float)std::min(std::max((0.30 * r + 0.59 * g + 0.11 * b) / 255.0, 0.0), 1.0); };
+    const auto bright = [](double r, double g, double b) { return (float)(std::min)((std::max)((0.30 * r + 0.59 * g + 0.11 * b) / 255.0, 0.0), 1.0); };
     p.light = 1.0f;                      // a blend, a name not known here: as if white
     if ("none" == s || "transparent" == s) p.on = false;
     else if ("black" == s) p.light = 0.0f;
@@ -141,11 +141,11 @@ inline void Say(Look & look, const std::string & name, const std::string & value
     const std::string v = Trim(value);
     if ("fill" == name) { if ("inherit" != v) look.fill = Colour(v); }
     else if ("stroke" == name) { if ("inherit" != v) look.stroke = Colour(v); }
-    else if ("stroke-width" == name) look.wide = std::max(0.0, Number(v, look.wide));
+    else if ("stroke-width" == name) look.wide = (std::max)(0.0, Number(v, look.wide));
     else if ("fill-rule" == name) look.evenOdd = "evenodd" == v;
-    else if ("opacity" == name) look.opacity *= std::min(std::max(Number(v, 1.0), 0.0), 1.0);
-    else if ("fill-opacity" == name) look.fillOpacity = std::min(std::max(Number(v, 1.0), 0.0), 1.0);
-    else if ("stroke-opacity" == name) look.strokeOpacity = std::min(std::max(Number(v, 1.0), 0.0), 1.0);
+    else if ("opacity" == name) look.opacity *= (std::min)((std::max)(Number(v, 1.0), 0.0), 1.0);
+    else if ("fill-opacity" == name) look.fillOpacity = (std::min)((std::max)(Number(v, 1.0), 0.0), 1.0);
+    else if ("stroke-opacity" == name) look.strokeOpacity = (std::min)((std::max)(Number(v, 1.0), 0.0), 1.0);
     else if ("display" == name && "none" == v) look.shown = false;
     else if ("visibility" == name) look.shown = "hidden" != v && "collapse" != v;
 }
@@ -177,7 +177,7 @@ inline Matrix Transform(const std::string & said) {
         double v[6] = {};
         int count = 0;
         while (count < 6 && n.Next(v[count])) count++;
-        const double r = v[0] * M_PI / 180.0;
+        const double r = v[0] * 3.14159265358979 / 180.0;
         Matrix m;
         if ("matrix" == what && 6 == count) { m.a = v[0]; m.b = v[1]; m.c = v[2]; m.d = v[3]; m.e = v[4]; m.f = v[5]; }
         else if ("translate" == what) { m.e = v[0]; m.f = v[1]; }
@@ -224,20 +224,20 @@ struct Pen {
     void Arc(double rx, double ry, double turn, bool large, bool sweep, Point to) {
         const Point from = at;
         rx = fabs(rx); ry = fabs(ry);
-        const double r = turn * M_PI / 180.0, co = cos(r), si = sin(r);
+        const double r = turn * 3.14159265358979 / 180.0, co = cos(r), si = sin(r);
         const double dx = (from.x - to.x) / 2, dy = (from.y - to.y) / 2, x = co * dx + si * dy, y = co * dy - si * dx;
         if (rx < 1e-9 || ry < 1e-9 || (0 == dx && 0 == dy)) { Line(to); return; }
         const double big = x * x / (rx * rx) + y * y / (ry * ry);
         if (big > 1) { rx *= sqrt(big); ry *= sqrt(big); }
         const double under = rx * rx * y * y + ry * ry * x * x;
-        double k = sqrt(std::max(0.0, (rx * rx * ry * ry - under) / under));
+        double k = sqrt((std::max)(0.0, (rx * rx * ry * ry - under) / under));
         if (large == sweep) k = -k;
         const double cx = k * rx * y / ry, cy = -k * ry * x / rx;
         const double mx = co * cx - si * cy + (from.x + to.x) / 2, my = si * cx + co * cy + (from.y + to.y) / 2;
         const double begin = atan2((y - cy) / ry, (x - cx) / rx);
         double sweepBy = atan2((-y - cy) / ry, (-x - cx) / rx) - begin;
-        if (sweep && sweepBy < 0) sweepBy += 2 * M_PI;
-        if (!sweep && sweepBy > 0) sweepBy -= 2 * M_PI;
+        if (sweep && sweepBy < 0) sweepBy += 2 * 3.14159265358979;
+        if (!sweep && sweepBy > 0) sweepBy -= 2 * 3.14159265358979;
         const int n = 2 + (int)(fabs(sweepBy) * 8);
         for (int i = 1; i < n; i++) {
             const double t = begin + sweepBy * i / n;
@@ -356,7 +356,7 @@ inline void Rules(const std::string & text, std::vector<Rule> & out) {
         if (std::string::npos == close) return;
         const std::string what = text.substr(open + 1, close - open - 1);
         for (size_t a = at; a < open;) {
-            size_t b = std::min(text.find(',', a), open);
+            size_t b = (std::min)(text.find(',', a), open);
             std::string who = Trim(text.substr(a, b - a));
             const size_t note = who.rfind("*/");
             if (std::string::npos != note) who = Trim(who.substr(note + 2));
@@ -385,7 +385,7 @@ inline void Outline(const Lines & lines, double wide, Lines & out, size_t & poin
     const double r = wide / 2;
     for (const auto & l : lines) for (size_t i = 0; i < l.size() && points < kMostPoints; i++) {
         std::vector<Point> disc;
-        for (int k = 0; k < 10; k++) disc.push_back({ l[i].x + r * cos(k * M_PI / 5), l[i].y + r * sin(k * M_PI / 5) });
+        for (int k = 0; k < 10; k++) disc.push_back({ l[i].x + r * cos(k * 3.14159265358979 / 5), l[i].y + r * sin(k * 3.14159265358979 / 5) });
         points += 10;
         out.push_back(disc);
         if (!i) continue;
@@ -469,7 +469,7 @@ inline bool Read(const char * text, size_t size, Drawing & out) {
             double rx = Number(t.At("rx"), -1), ry = Number(t.At("ry"), -1);
             if (rx < 0) rx = ry;
             if (ry < 0) ry = rx;
-            rx = std::min(std::max(rx, 0.0), w / 2); ry = std::min(std::max(ry, 0.0), h / 2);
+            rx = (std::min)((std::max)(rx, 0.0), w / 2); ry = (std::min)((std::max)(ry, 0.0), h / 2);
             if (w > 0 && h > 0) {
                 pen.Move({ x + rx, y }); pen.Line({ x + w - rx, y }); pen.Arc(rx, ry, 0, false, true, { x + w, y + ry });
                 pen.Line({ x + w, y + h - ry }); pen.Arc(rx, ry, 0, false, true, { x + w - rx, y + h });
@@ -536,15 +536,15 @@ inline void Fill(const Shape & s, double left, double top, double scale, Icon & 
             for (size_t i = 0; i + 1 < cross.size(); i++) {
                 wound += cross[i].second;
                 if (s.evenOdd ? !(i % 2 == 0) : !wound) continue;
-                const double x0 = std::max(cross[i].first, 0.0), x1 = std::min(cross[i + 1].first, (double)icon.w);
+                const double x0 = (std::max)(cross[i].first, 0.0), x1 = (std::min)(cross[i + 1].first, (double)icon.w);
                 if (!(x1 > x0)) continue;
                 any = true;
-                for (int x = (int)x0; x < icon.w && x < x1; x++) row[(size_t)x] += (float)((std::min(x1, x + 1.0) - std::max(x0, (double)x)) / fine);
+                for (int x = (int)x0; x < icon.w && x < x1; x++) row[(size_t)x] += (float)(((std::min)(x1, x + 1.0) - (std::max)(x0, (double)x)) / fine);
             }
         }
         if (any) for (int x = 0; x < icon.w; x++) if (row[(size_t)x] > 0) {
             const size_t i = (size_t)y * icon.w + x;
-            const float a = std::min(row[(size_t)x], 1.0f) * s.a;
+            const float a = (std::min)(row[(size_t)x], 1.0f) * s.a;
             const float all = a + icon.a[i] * (1 - a);
             if (all > 0) icon.light[i] = (s.light * a + icon.light[i] * icon.a[i] * (1 - a)) / all;
             icon.a[i] = all;
@@ -564,16 +564,16 @@ inline bool Draw(const char * text, size_t size, int mostWide, int mostHigh, Ico
     double lo[2] = { 1e9, 1e9 }, hi[2] = { -1e9, -1e9 };
     float bright = 0;
     for (const Shape & s : d.shapes) {
-        bright = std::max(bright, s.light);
-        for (const auto & l : s.lines) for (const Point & q : l) { lo[0] = std::min(lo[0], q.x); lo[1] = std::min(lo[1], q.y); hi[0] = std::max(hi[0], q.x); hi[1] = std::max(hi[1], q.y); }
+        bright = (std::max)(bright, s.light);
+        for (const auto & l : s.lines) for (const Point & q : l) { lo[0] = (std::min)(lo[0], q.x); lo[1] = (std::min)(lo[1], q.y); hi[0] = (std::max)(hi[0], q.x); hi[1] = (std::max)(hi[1], q.y); }
     }
     // What lies outside its own window is not seen.
-    lo[0] = std::max(lo[0], d.x); lo[1] = std::max(lo[1], d.y); hi[0] = std::min(hi[0], d.x + d.w); hi[1] = std::min(hi[1], d.y + d.h);
+    lo[0] = (std::max)(lo[0], d.x); lo[1] = (std::max)(lo[1], d.y); hi[0] = (std::min)(hi[0], d.x + d.w); hi[1] = (std::min)(hi[1], d.y + d.h);
     const double w = hi[0] - lo[0], h = hi[1] - lo[1];
     if (!(w > 1e-6 && h > 1e-6)) return false;
-    const double scale = std::min(mostWide / w, mostHigh / h);
-    out.w = std::min(mostWide, std::max(1, (int)ceil(w * scale - 1e-6)));
-    out.h = std::min(mostHigh, std::max(1, (int)ceil(h * scale - 1e-6)));
+    const double scale = (std::min)(mostWide / w, mostHigh / h);
+    out.w = (std::min)(mostWide, (std::max)(1, (int)ceil(w * scale - 1e-6)));
+    out.h = (std::min)(mostHigh, (std::max)(1, (int)ceil(h * scale - 1e-6)));
     out.a.assign((size_t)out.w * out.h, 0.0f);
     out.light.assign(out.a.size(), 0.0f);
     for (Shape & s : d.shapes) {
@@ -583,7 +583,7 @@ inline bool Draw(const char * text, size_t size, int mostWide, int mostHigh, Ico
     }
     double sum = 0;
     // A sheet in one tone; with holes or lines on it in another it is something.
-    for (size_t i = 0; i < out.a.size(); i++) sum += out.a[i] * std::max(out.light[i], 0.05f);
+    for (size_t i = 0; i < out.a.size(); i++) sum += out.a[i] * (std::max)(out.light[i], 0.05f);
     sum /= (double)out.a.size();
     if (sum < 0.0005 || sum > 0.985) { out = Icon(); return false; }
     return true;

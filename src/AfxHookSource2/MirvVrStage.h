@@ -136,7 +136,7 @@ inline bool FindPair(const Seen & s, const Camera & camera, Pair & out) {
                 if (told && c.team != 2 + side) continue;
                 // One whose model does not tell goes by the mark it stands on, and nothing further off.
                 const float away = Away(c.at, m.at);
-                if (away < (told ? best : std::min(best, 16.0f))) { best = away; who[side] = &c; }
+                if (away < (told ? best : (std::min)(best, 16.0f))) { best = away; who[side] = &c; }
             }
         }
         if (!who[side]) return false;
@@ -172,7 +172,7 @@ inline bool FindPair(const Seen & s, const Camera & camera, Pair & out) {
     if (fabsf(along) > 0.7f) { way[0] = along > 0.0f ? square[0] : -square[0]; way[1] = along > 0.0f ? square[1] : -square[1]; }
     // Two and a half yards, and further off when they are wide apart. Never behind CS2's camera,
     // where there may be a wall.
-    const float off = std::min(std::max(90.0f, apart * 0.8f), std::max(room, 60.0f));
+    const float off = (std::min)((std::max)(90.0f, apart * 0.8f), (std::max)(room, 60.0f));
     p.spot.at[0] = middle[0] + way[0] * off;
     p.spot.at[1] = middle[1] + way[1] * off;
     p.spot.at[2] = middle[2] + kEyeHeight;
@@ -323,7 +323,7 @@ struct Stage {
     bool On() const { return kOff != state; }
 
     Did Step(const Input & in) {
-        const float dt = (float)std::min(std::max(in.now - last, 0.0), 0.1);
+        const float dt = (float)(std::min)((std::max)(in.now - last, 0.0), 0.1);
         last = in.now;
 
         State want = kOff;
@@ -349,7 +349,7 @@ struct Stage {
 
         const bool change = want != state || moved;
         dark += (change ? dt / 0.12f : -dt / 0.35f);
-        dark = std::min(std::max(dark, 0.0f), 1.0f);
+        dark = (std::min)((std::max)(dark, 0.0f), 1.0f);
         if (!change || dark < 1.0f || !ready) return kNothing;
 
         if (kOff == want) { state = kOff; mine = kNotFound; return kLetGo; }

@@ -832,11 +832,13 @@ static void NewRun(){
   facts.clip=0;facts.reserve=0;asked=0;For(1500);EXPECT(asked==0,"asks with nothing left");facts.reserve=2;facts.clip=30;For(300);
   printf("== the display\n");SomePlayers();head={0,0,0,1.6f,0};hand[0]={0,0,-.25f,1.05f,-.15f};For(600);
   const auto Panel=[&](int w,int h)->const Lay*{for(auto&l:last)if(l.kind==1&&l.sw==w&&l.r.extent.height==h)return &l;return 0;};
+  // short enough for a tap, however slow the machine is
+  const auto Quick=[&](const char*k){val[k]=1;Step(1);val[k]=0;Step(4);};
   const auto Corner=[&](const Lay*l,bool right,bool up,const char*what){EXPECT(l,"%s is not there",what);if(!l)return;const auto&q=l->pose.position;const float x=atan2f(q.x-head.x,-(q.z-head.z))*57.3f,y=asinf((q.y-head.y)/sqrtf(powf(q.x-head.x,2)+powf(q.y-head.y,2)+powf(q.z-head.z,2)))*57.3f;printf("%s at %.0f right %.0f up, %.2f wide\n",what,x,y,l->w);EXPECT((right?x>8:x<-8)&&(up?y>4:y<-8)&&fabsf(x)<40,"%s in the wrong corner",what);};
   Corner(Panel(500,214),true,false,"health");EXPECT(!Panel(640,560),"the list is open by itself");EXPECT(!Panel(480,560),"the map, with the arm down");
-  Tap(L "a/click");For(200);Corner(Panel(640,560),true,true,"list");if(Panel(640,560))Dump("hud1.pam",Panel(640,560)->sc);
+  Quick(L "a/click");For(200);Corner(Panel(640,560),true,true,"list");if(Panel(640,560))Dump("hud1.pam",Panel(640,560)->sc);
   keys.clear();val[L "a/click"]=1;For(450);EXPECT(KeyDown(VK_TAB),"held, it is no scoreboard");EXPECT(!Panel(640,560),"the list over the scoreboard");val[L "a/click"]=0;For(200);EXPECT(!KeyDown(VK_TAB),"the scoreboard stays");EXPECT(Panel(640,560),"a hold closed the list");
-  Tap(L "a/click");For(100);EXPECT(!Panel(640,560),"the list stays");
+  Quick(L "a/click");For(100);EXPECT(!Panel(640,560),"the list stays");
   printf("== the map on the arm\n");
   // held up as one looks at a watch, then the palm turned up, then a gun before it, then no arm at all
   head={0,-32,0,1.6f,0};WatchArm(-.02f,1.33f,-.34f,40);Step(60);{const Lay*l=Panel(480,560);EXPECT(l,"no map on the arm");if(l){const float d=sqrtf(powf(l->pose.position.x-hand[0].x,2)+powf(l->pose.position.y-hand[0].y,2)+powf(l->pose.position.z-hand[0].z,2));printf("map %.3f from the hand, %.3f wide\n",d,l->w);EXPECT(d>.05f&&d<.22f&&l->w<.1f,"the map is not on the arm");float u[3];const auto&q=l->pose.orientation;AfxVrMath::QuatRotate(q.x,q.y,q.z,q.w,0,.02f,0,u[0],u[1],u[2]);

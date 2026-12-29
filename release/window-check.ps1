@@ -64,9 +64,11 @@ Is ((Told) -match '-dedicated -insecure -usercon -port 27015 -ip 127\.0\.0\.1 .*
 Is ($Now.people -ge 1 -and $Now.join -eq '127.0.0.1:27015' -and $Now.password.Length -ge 8) 'people, address and password' ($Now | ConvertTo-Json -Compress)
 $rules = [IO.File]::ReadAllText("$g\csgo\cfg\cs2private\rules_casual.cfg"); Is ($rules -match "cs2private_bots`r`nexec cs2private/window.cfg\s*$") 'rules end with bots and the window' $rules
 [void](Post 'change' @{ mode = 'wingman'; map = 'de_inferno'; bots = $true } $Key); Is ((Told) -match "exec cs2private/bots_on.cfg\nexec cs2private/mode_wingman.cfg\nchangelevel de_inferno") 'changes mode, map and bots' (Told)
+[void](Post 'shots' @{ on = $false } $Key); [void](State); Is ((Told) -match 'cs2vr_shots off' -and $Now.shots -eq $false) 'shots from the gun off while it runs' (Told)
 [void](Post 'command' @{ text = 'cs2vr_test hands' } $Key); Is ((Told) -match 'cs2vr_test hands') 'a command' (Told)
 [void](Post 'stop' @{} $Key); Is (Wait-For { (State) -eq 'idle' }) 'stops it'; Is ((Told) -match "quit\n" -and -not (Get-Process cs2 -ErrorAction SilentlyContinue)) 'by quit' (Told)
-[void](Post 'start' @{ who = 'solo'; mode = 'casual'; map = 'de_nuke'; bots = $true } $Key); [void](Wait-For { Get-Process cs2 -ErrorAction SilentlyContinue }); [void](Post 'stop' @{} $Key)
+[void](Post 'start' @{ who = 'solo'; mode = 'casual'; map = 'de_nuke'; bots = $true; shots = $false } $Key); [void](Wait-For { Get-Process cs2 -ErrorAction SilentlyContinue })
+Is (Wait-For { (Told) -match '-dedicated -insecure -cs2vr_noshots -usercon' }) 'shots from the gun off, as a word at the start' (Told); [void](Post 'stop' @{} $Key)
 Is ((Wait-For { (State) -eq 'idle' }) -and -not (Get-Process cs2 -ErrorAction SilentlyContinue)) 'stops one that is still starting'
 # Windows' own answers about the network and its firewall, here for a made-up cs2.exe
 if (Get-Command New-NetFirewallRule -ErrorAction SilentlyContinue) { try {

@@ -120,6 +120,8 @@ change made here.
   - Every menu in the manner of CS2's own: the VR menu, body calibration, picking a side, and the starter's window, which has
     the map pictures of the installed CS2. The VR menu has a new page, Display, and clicks with CS2's own sounds. The
     letters are two free fonts that come with the mod, so they look the same on every PC.
+  - Dual Berettas: each gun has its own half of the rounds, an empty one stays open and clicks, and a setting has one trigger
+    fire both in turn. Pulling both triggers at once fires both; before, one of them could be lost.
   - The hand that is drawn follows the fingers: off the trigger, pointing, and thumb up. Index and Quest controllers.
   - The VR menu, the window and the log say how fast it runs and what holds it back.
   - The picture comes back by itself after SteamVR was closed. SteamVR may also be started up to ten minutes late.

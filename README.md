@@ -41,7 +41,8 @@ SteamVR has to run before the mod does, or the game goes to Meta's.
 - It uses the CS2 that Steam already installed. No game file is changed or replaced.
 - It adds a small folder `game\csgo\cfg\cs2vr` and CS2 writes its log to
   `game\csgo\console.log`. Your normal CS2 video settings and keys are kept apart.
-- CS2 started this way always has `-insecure`: matchmaking and VAC servers will not work.
+- CS2 started this way always has `-insecure`: any server with VAC off works. Matchmaking and servers with VAC on do not,
+  and that protects you: VAC bans accounts for a changed CS2.
   CS2 started from Steam as usual is not touched.
 - `cs2vr.exe` puts a file, `hook\x64\AfxHookSource2.dll`, into the running game. That is
   how the mod works, and it is also what some antivirus programs warn about. The programs
@@ -246,8 +247,11 @@ Every gun can be held in one hand. What differs is how still it is.
 - **How much:** VR menu, Gun page, Gun in one hand: Steady, A little shaky, Shaky or Very shaky.
 - The Zeus counts as a pistol.
 - **Dual Berettas:** one in each hand. The right trigger fires the right one and the left trigger the left one,
-  each to where it points. To use something while you hold them, press B.
-  If the left controller is off, no gun drifts.
+  each to where it points. Each has its own half of the 30 rounds. One that is empty stays open and only clicks, while the
+  other goes on with what it has. A click of the right stick reloads both. To use something while you hold them, press B.
+  *One trigger, like normal CS2:* VR menu, Gun page, Dual Berettas. The right trigger then fires left and right in turn, and
+  the left trigger is use again. Others in the match see CS2's own movement, which goes left, right, left.
+- If the left controller is off, no gun drifts, and the right trigger has the rounds of both Berettas.
 
 CS2's recoil is untouched, in one hand or two. Two hands take nothing off it.
 

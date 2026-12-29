@@ -2,7 +2,7 @@
 //
 //   cs2vr                      opens a window to pick from; --text asks here instead
 //   cs2vr play <map>           a match against bots, --mode casual|competitive|...
-//   cs2vr join <address>       your own private server
+//   cs2vr join <address>       any server with VAC off
 //   cs2vr menu                 stop at CS2's own menu, shown in the headset
 //   cs2vr watch <demo>         start CS2 straight into a demo
 //   cs2vr check                say what was found and what is wrong, and start nothing
@@ -874,7 +874,7 @@ void PrintHelp() {
         "\n"
         "  cs2vr                  open a window to pick from (--text: ask here instead)\n"
         "  cs2vr play <map>       a match against bots, e.g. cs2vr play de_dust2 --mode competitive\n"
-        "  cs2vr join <address>   your own private server, e.g. cs2vr join 192.168.1.20:27015\n"
+        "  cs2vr join <address>   any server with VAC off, e.g. cs2vr join 192.168.1.20:27015\n"
         "  cs2vr menu             stop at CS2's own menu, shown in the headset\n"
         "  cs2vr watch <demo>     start CS2 straight into a demo\n"
         "  cs2vr check            say what was found and what is wrong; start nothing\n"
@@ -896,7 +896,7 @@ void PrintHelp() {
         "  --game-args \"...\"      appended to CS2's command line\n"
         "\n"
         "The game is always started with -insecure: this loads a DLL into it. Bots, demos and\n"
-        "private servers with VAC off only - never matchmaking.\n",
+        "servers with VAC off only - never matchmaking.\n",
         CS2VR_VERSION, CS2VR_CS2_BUILD);
 }
 
@@ -1053,7 +1053,7 @@ int wmain(int argc, wchar_t ** argv) {
     if (!args.chosen && HaveConsoleInput()) {
         printf("  What would you like to start?\n\n"
                "    1  A match with bots\n"
-               "    2  Join a private server\n"
+               "    2  Join a server with VAC off\n"
                "    3  CS2's own menu\n\n");
         std::string pick = Ask("  A number (Enter for 1): ");
         if (pick.empty() || "1" == pick) {
@@ -1087,7 +1087,7 @@ int wmain(int argc, wchar_t ** argv) {
             Say("server    ", info.name + ", on " + info.map + ", " + std::to_string(info.players) + " of "
                 + std::to_string(info.maxPlayers) + " players" + (info.password ? ", with a password" : ""));
             if (info.vac) {
-                Say("STOP  ", "That server is protected by VAC. This is for private servers with VAC off only.");
+                Say("STOP  ", "That server has VAC on. The mod stays out of those, because VAC bans accounts for a changed CS2. Any server with VAC off works.");
                 return 1;
             }
         } else {

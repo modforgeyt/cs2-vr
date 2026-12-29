@@ -4,7 +4,7 @@
 #   bash cs2vr-linux.sh                    opens a window to pick from
 #   bash cs2vr-linux.sh text               asks here in the terminal instead
 #   bash cs2vr-linux.sh play de_dust2      a match; --mode competitive and so on, --no-bots
-#   bash cs2vr-linux.sh join 192.168.1.20  your own private server
+#   bash cs2vr-linux.sh join 192.168.1.20  any server with VAC off
 #   bash cs2vr-linux.sh menu               CS2's own menu
 #   bash cs2vr-linux.sh watch demo.dem     a demo
 #   bash cs2vr-linux.sh check              what was found; starts nothing
@@ -185,7 +185,7 @@ password=
 arguments=()
 ask_what() {
     local pick i maps map server last
-    printf '  What would you like to start?\n\n    1  A match with bots\n    2  Join a private server\n    3  CS2'"'"'s own menu\n\n'
+    printf '  What would you like to start?\n\n    1  A match with bots\n    2  Join a server with VAC off\n    3  CS2'"'"'s own menu\n\n'
     pick=$(ask '  A number (Enter for 1): ') || exit 1
     case "${pick:-1}" in
     1)

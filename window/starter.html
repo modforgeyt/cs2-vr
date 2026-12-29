@@ -149,10 +149,10 @@ pre{margin:0;max-height:260px;overflow:auto;background:rgba(0,0,0,.4);padding:10
 <div class="panel steps" id="steps" hidden></div>
 <div id="match"><div class="modes" id="mode" role="radiogroup" aria-label="Game mode"></div><p class="about" id="about"></p>
 <div class="maps" id="map" role="radiogroup" aria-label="Map"></div></div>
-<div id="join" class="narrow" hidden><div class="panel"><p>Whoever runs the server has both of these. It must be a server with VAC off.</p>
+<div id="join" class="narrow" hidden><div class="panel"><p>Any server with VAC off: yours, a friend's or a community one. Whoever runs it has the address. Valve's own matchmaking, like Premier, Competitive and Deathmatch, always has VAC on, so the mod stays out of it.</p>
 <label class="field">Address<input type="text" class="type" id="server" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="120" placeholder="192.168.1.20:27015"></label>
 <label class="field">Password, if it has one<input type="password" class="type" id="password" autocomplete="off" maxlength="64"></label></div></div>
-<div id="menu" class="narrow" hidden><div class="panel"><p>CS2 starts at its own main menu, and you pick there. Only private servers and matches on this PC work: the mod never joins Valve's matchmaking.</p></div></div>
+<div id="menu" class="narrow" hidden><div class="panel"><p>CS2 starts at its own main menu, and you pick there. Only matches on this PC and servers with VAC off work: the mod never joins Valve's matchmaking.</p></div></div>
 </div>
 <div data-page="settings" class="narrow" hidden>
 <section><h2 class="title">Graphics in the headset</h2><div id="graphics"></div><p class="speed" id="speed" hidden></p></section>
@@ -171,7 +171,7 @@ pre{margin:0;max-height:260px;overflow:auto;background:rgba(0,0,0,.4);padding:10
 </div>
 <script nonce="NONCE">
 'use strict';
-const WHAT=[['play','A match on this PC','With bots or alone'],['join','A private server','Yours or a friend\'s'],['menu','CS2\'s own menu','Pick in the headset']];
+const WHAT=[['play','A match on this PC','With bots or alone'],['join','A server','Any with VAC off'],['menu','CS2\'s own menu','Pick in the headset']];
 // The same modes, maps and presets as in the mod. tests/test-window-logic.cpp compares them.
 const MODES=[['casual','Casual','Relaxed rounds'],['competitive','Competitive','5 on 5, first to 13'],['wingman','Wingman','2 on 2, short rounds'],
 ['deathmatch','Deathmatch','Come back after dying'],['armsrace','Arms Race','A new gun with every kill'],['practice','Practice','Free money, long rounds']];
@@ -287,7 +287,7 @@ function drawStart(free){
     $('steps').replaceChildren(t,o,make('div','line',now.steps.line),button('Copy the line','do',copy(now.steps.line)));
   }
   if(free){
-    $('picked').textContent=want.what==='play'?label(MODES,want.mode)+' on '+mapName(want.map):want.what==='join'?'Your private server':'CS2\'s own menu';
+    $('picked').textContent=want.what==='play'?label(MODES,want.mode)+' on '+mapName(want.map):want.what==='join'?'A server with VAC off':'CS2\'s own menu';
     $('hint').textContent=steps?'Do the two steps in Steam first.':'Start SteamVR'+(now.system==='linux'?'':', or the link to your Quest,')+' first, and switch both controllers on.';
     const b=steps?button('Look again','go',()=>act('look')):button('Start in VR','go',start);b.disabled=waiting;parts.push(b);
   }else{

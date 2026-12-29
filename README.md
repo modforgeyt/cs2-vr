@@ -3,7 +3,7 @@
 Play Counter-Strike 2 in PC VR, against bots or on a private server. For Windows 10 and 11, and for
 Linux that runs Steam and SteamVR.
 
-**Version 1.1.0 has run in a real CS2 on a Quest 3. This one, 1.5.0, has not yet.** It has what came out of
+**Version 1.1.0 has run in a real CS2 on a Quest 3. This one, 1.6.0, has not yet.** It has what came out of
 that first run, and more. It builds and passes its tests against a stand-in for the game; how it feels in a headset
 is what your test is for. See What has been tried, below. On Linux read `LINUX.md` first: starting is a
 little different there.
@@ -32,7 +32,7 @@ SteamVR has to run before the mod does, or the game goes to Meta's.
 | | Tried | Not tried |
 |---|---|---|
 | Real CS2 | version 1.1.0, once | everything that is new since |
-| Headsets | version 1.1.0 on a Quest 3; 1.5.0 on a pretend one, with Index, Quest, Vive and Windows MR controllers | an Index, a Quest 2 and all others |
+| Headsets | version 1.1.0 on a Quest 3; 1.6.0 on a pretend one, with Index, Quest, Vive and Windows MR controllers | an Index, a Quest 2 and all others |
 | Windows | the starter, the updater and the unit tests, on GitHub's Windows Server 2022 and 2025, close relatives of Windows 10 and 11 | Windows 10 and 11 themselves |
 | Linux | the starter in Ubuntu 24.04's own Wine, with a pretend Steam and a pretend CS2; window sizes under KDE's, GNOME's and Sway's window managers | Proton, SteamVR on Linux, any real Linux PC |
 
@@ -58,7 +58,7 @@ SteamVR has to run before the mod does, or the game goes to Meta's.
 
 This is for Windows. For Linux see `LINUX.md`.
 
-1. Close CS2. Download `cs2vr-1.5.0.zip` and unzip all of it into a folder of its own, somewhere you can write to, like Documents.
+1. Close CS2. Download `cs2vr-1.6.0.zip` and unzip all of it into a folder of its own, somewhere you can write to, like Documents.
 2. Turn on the headset and start SteamVR. Wait until both controllers show as on.
 3. Run `cs2vr.exe`. Its window opens: pick a mode and a map, switch bots on or off, and press Start.
 4. Put the headset on once the window says that it has a picture.
@@ -99,6 +99,31 @@ not right, it says so in one line and starts the version you have.
 
 Version 0.9.2 and older cannot do this. Unzip 1.0.0 into a new folder, and copy your old `settings`
 folder into it if you want to keep it.
+
+## The practice range
+
+**New in 1.6.0, and not tried in real CS2.** Pick **Practice range** in the window, and a side in the headset. You stand
+in a shooting range that the mod draws around you: four steel plates and three boards, 7 to 23 yards away, and a score
+over the lanes. CS2 runs underneath and does everything about the gun: its sound, its recoil, its rounds and
+reloading by hand. You are alone in it, spare magazines never run out, and B on the left hand opens CS2's buy menu for any gun.
+
+- **Just shoot:** plates ring and swing. Boards keep their holes and count 5 to 10 points by the ring, 10 for the middle
+  and for the ring on the head.
+- **A round on time:** shoot the blue plate on the left. After 3, 2, 1 one target at a time lights up green, ten of them.
+  The board shows your time and your best one since you started CS2. Shoot the blue plate again to start over.
+- **Turn** with the right stick or your body. The left stick does nothing here. Recenter on the VR menu's Play page puts
+  the lanes in front of you again.
+- **Where a shot goes** is worked out by the mod, from where the barrel points, with the climb of the shots before it.
+  CS2's small random spread is not in it, as in every match that is started here. How much a spray climbs
+  is an estimate until somebody has compared it with CS2's own bullet holes. All pellets of a shotgun count as one shot, and
+  grenades and the knife do nothing to the targets.
+- Nothing is sent anywhere, and the score is not kept when CS2 closes.
+
+**Still bots** is the other choice: a map of CS2's with nine bots that stand still and don't shoot. All of them
+are targets, whichever side you pick, and CS2 itself says how much a hit does. They come back a moment after you hit them.
+
+Both only exist in your own offline match. They need CS2's cheat switch, `sv_cheats`, for bots that stand and spare ammo
+that never ends. It is on in these two matches only, and every other match that you start from the window turns it off.
 
 ## Picking your side
 
@@ -261,7 +286,7 @@ CS2's recoil is untouched, in one hand or two. Two hands take nothing off it.
 
 ### Shooting from cover
 
-**New in 1.5.0, and not tried in real CS2.** CS2 fires from your eyes. With this on, a shot starts at the end of the
+**Since 1.5.0, and not tried in real CS2.** CS2 fires from your eyes. With this on, a shot starts at the end of the
 barrel and goes where the barrel points. So you can hold a gun over a wall or around a corner, keep your head down, and
 guess where they are.
 
@@ -452,6 +477,10 @@ models or the mod's. **Play page:** stop showing your hands to others, or take t
 ## Test
 
 Start a match in Practice, first with bots off, and stop at the first check that fails.
+
+*New in 1.6.0, the practice range:* does the room stay still around you while you look, turn and crouch, with the floor
+under your feet? Do shots hit where the gun points, near and far? Then shoot a short spray at a wall in a normal match and at the end
+wall of the range from the same distance: does it climb as much? Do the still bots really stand still?
 
 0. Picking your side: do a T and a CT stand in front of you, as big as people? Does pointing at one and
    pulling the trigger join it?

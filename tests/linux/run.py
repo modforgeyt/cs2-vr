@@ -202,6 +202,24 @@ w.end_game(); check(t.close() == 0, "ends with the game", t.text); check("consol
 check(not (w.mod / "settings/linux/wanted").exists() and not (w.mod / "settings/linux/running").exists(), "nothing left behind")
 w.close()
 
+case("the practice range and the bots that stand still, by the menu")
+for picked, asks, command, told, inside in (("7", False, ["de_dust2", "--mode", "range"], "1", ("bot_quota 0", "bot_kick all", "sv_infinite_ammo 2")),
+                                            ("8", True, ["de_mirage", "--mode", "stillbots"], "2", ("bot_quota 10", "bot_stop 1", "bot_dont_shoot 1"))):
+    w = World(); t = Window(w)
+    check(t.until("A number (Enter for 1): "), "the first question", t.text); t.type("1")
+    check(t.until("Which game mode?"), "modes", t.text); t.type(picked)
+    if asks: check(t.until("Which map?"), "maps", t.text); t.type("2")
+    check(t.until("The headset has a picture. Put it on."), "it starts", t.text + w.got("proton-got"))
+    check("Bots?" not in t.text and (asks or "Which map?" not in t.text), "asks what it need not", t.text)
+    check(w.got("proton-got").splitlines()[2:5] == ["play"] + command[:1] + command[1:2] and command[2] in w.got("proton-got"), "what Proton was given", w.got("proton-got"))
+    if real:
+        check(w.wait_for("environment.txt"), "CS2 started", t.text)
+        e = dict(l.split("=", 1) for l in w.got("environment.txt").replace("\r", "").splitlines() if "=" in l)
+        check(e["AFXVR_RANGE"] == told, "the hook is told", e)
+        c = w.got("command.txt"); check(all(x in c for x in ("-insecure", "+game_type 3", "+game_mode 0")), "CS2's command line", c)
+        rules = (w.game / "game/csgo/cfg/cs2vr/match.cfg").read_text(); check(all(x + "\n" in rules for x in inside), "the rules of the match", rules)
+    w.end_game(); t.close(); w.close()
+
 case("the same from Steam, with nobody asking: no mod")
 for windows in (True, False):
     w = World(windows=windows)
@@ -354,7 +372,7 @@ case("the modes and maps are those of cs2vr.exe")
 h = (repo / "tools/launcher/LauncherLogic.h").read_text(); s = (repo / "cs2vr-linux.sh").read_text()
 usual = " ".join(re.search(r'CS2VR_USUAL_MAPS (.*?)\ninline', h, re.S).group(1).replace("\\\n", " ").replace('"', " ").split())
 check(re.search(r'usual_maps="([^"]*)"', s).group(1) == usual, "the usual maps", usual)
-table = re.findall(r'\{ "(\w+)",\s+"([^"]+)",\s+\d, \d, \d+,\s+(CS2VR_USUAL_MAPS|"[^"]*") \}', h)
+table = re.findall(r'\{ "(\w+)",\s+"([^"]+)",\s+\d, \d, \d+,\s+(CS2VR_USUAL_MAPS|"[^"]*"), -?\d \}', h)
 check(" ".join(m[0] for m in table) == re.search(r'modes=\(([^)]*)\)', s).group(1), "the modes", table)
 check(" ".join(f'"{m[1]}"' for m in table) == re.search(r'titles=\(([^)]*)\)', s).group(1), "their names", table)
 for name, _, maps in table:

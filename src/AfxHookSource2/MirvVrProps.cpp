@@ -31,7 +31,7 @@ extern bool g_bInOwnDraw;
 namespace MirvVrProps {
 namespace {
 
-const float kNear = 0.02f, kFar = 20.0f;
+const float kNear = 0.02f, kFar = 40.0f;
 const int kAroundSize = 32, kAroundLevels = 6;
 const int kGamePicture = 1024;               // the finest of the game's pictures that is read
 
@@ -410,6 +410,10 @@ struct Things {
     struct Skin { ID3D11ShaderResourceView * view = nullptr; ID3D11Resource * of = nullptr; bool linear = false; };
     std::map<int, Skin> skins;               // by weapon
     ULONGLONG nextSkin = 0;
+    ID3D11Texture2D * score = nullptr;       // the picture on the range's wall
+    ID3D11ShaderResourceView * scoreView = nullptr;
+    int scoreWide = 0, scoreHigh = 0;
+    bool aroundIndoors = false;              // the light all round is that of our own room
     int skinOf = 0;
     std::shared_ptr<Made> uploading;         // a big thing, a picture of it at a time
     OnCard upload;
@@ -417,6 +421,10 @@ struct Things {
     bool failed = false;
 } g;
 
+std::mutex g_ScoreMutex;
+std::vector<uint8_t> g_ScorePicture;         // see ShowScore
+int g_ScoreWide = 0, g_ScoreHigh = 0;
+bool g_ScoreFresh = false;
 std::atomic<int> g_Proved(0);                // see DepthProved
 std::mutex g_LineMutex;
 AfxVrBarrel::Found g_Line[2];                // see LineSeen
@@ -807,6 +815,28 @@ size_t UploadStep(ID3D11Device * device) {
 }
 
 // A little of it each frame, so that none takes noticeably longer.
+// The newest score, onto the card, with smaller ones of it for further away.
+void UploadScore(ID3D11Device * device, ID3D11DeviceContext * context) {
+    std::lock_guard<std::mutex> lock(g_ScoreMutex);
+    if (!g_ScoreFresh) return;
+    g_ScoreFresh = false;
+    if (!g.scoreView || g.scoreWide != g_ScoreWide || g.scoreHigh != g_ScoreHigh) {
+        Drop(g.scoreView);
+        Drop(g.score);
+        g.scoreWide = g_ScoreWide; g.scoreHigh = g_ScoreHigh;
+        D3D11_TEXTURE2D_DESC desc = {};
+        desc.Width = (UINT)g_ScoreWide; desc.Height = (UINT)g_ScoreHigh;
+        desc.ArraySize = 1;
+        desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+        desc.SampleDesc.Count = 1;
+        desc.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET;
+        desc.MiscFlags = D3D11_RESOURCE_MISC_GENERATE_MIPS;
+        if (FAILED(device->CreateTexture2D(&desc, nullptr, &g.score)) || FAILED(device->CreateShaderResourceView(g.score, nullptr, &g.scoreView))) { Drop(g.scoreView); Drop(g.score); return; }
+    }
+    context->UpdateSubresource(g.score, 0, nullptr, g_ScorePicture.data(), (UINT)g_ScoreWide * 4, 0);
+    context->GenerateMips(g.scoreView);
+}
+
 void Upload(ID3D11Device * device) {
     for (size_t bytes = 0; bytes < (4 << 20); ) { const size_t n = UploadStep(device); if (!n) return; bytes += n; }
 }
@@ -946,7 +976,7 @@ void DrawItems(ID3D11DeviceContext * context, const Scene & scene, const Eye * e
         order[i] = i;
         const float d[3] = { item.at[0] - (eye ? eye->at[0] : 0), item.at[1] - (eye ? eye->at[1] : 0), item.at[2] - (eye ? eye->at[2] : 0) };
         const bool through = item.solid < 0.999f || MirvVrGear::kFlame == item.thing || MirvVrGear::kRigT == item.thing || MirvVrGear::kRigCt == item.thing;
-        far2[i] = through ? 1e6f + (float)i : MirvVrGear::kBeltT == item.thing || MirvVrGear::kBeltCt == item.thing ? 1e5f : d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
+        far2[i] = MirvVrGear::kRangeRoom == item.thing ? 9e4f : through ? 1e6f + (float)i : MirvVrGear::kBeltT == item.thing || MirvVrGear::kBeltCt == item.thing ? 1e5f : d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
     }
     if (eye) std::sort(order, order + count, [&far2](int a, int b) { return far2[a] < far2[b]; });
     for (int o = 0; o < count; o++) {
@@ -954,6 +984,7 @@ void DrawItems(ID3D11DeviceContext * context, const Scene & scene, const Eye * e
         const auto found = g.made.find(item.thing);
         if (g.made.end() == found || !found->second.vertices) continue;
         const OnCard & it = found->second;
+        if (shadow && MirvVrGear::kRangeRoom == item.thing) continue;
         if (shadow && (item.solid < 0.5f || item.self > 0.5f || kBlock == item.thing)) continue;
         if (eye) { const float s = std::max(item.size[0], std::max(item.size[1], item.size[2])); if (!InSight(*eye, e, item.at, s * sqrtf(it.half[0] * it.half[0] + it.half[1] * it.half[1] + it.half[2] * it.half[2]))) continue; }
         ItemConstants c = {};
@@ -985,6 +1016,15 @@ void DrawItems(ID3D11DeviceContext * context, const Scene & scene, const Eye * e
         const UINT stride = sizeof(Vertex), offset = 0;
         context->IASetVertexBuffers(0, 1, &it.vertices, &stride, &offset);
         context->IASetIndexBuffer(it.indices, DXGI_FORMAT_R32_UINT, 0);
+        if (MirvVrGear::kRangeScore == item.thing) {
+            if (shadow || !g.scoreView) continue;
+            ID3D11ShaderResourceView * views[4] = { g.scoreView, g.plain[1], g.plain[2], g.plain[3] };
+            context->PSSetShaderResources(5, 4, views);
+            context->PSSetShader(g.psGame, nullptr, 0);
+            looks = 0;
+            for (const Made::Piece & piece : it.pieces) context->DrawIndexed(piece.count, piece.start, 0);
+            continue;
+        }
         if (!item.noMagazine && 0.0f == item.slide) { DrawPieces(context, it, shadow, looks, -1, skin, painted); continue; }
         DrawPieces(context, it, shadow, looks, MirvVrGear::kPartBody, skin);
         if (!item.noMagazine) DrawPieces(context, it, shadow, looks, MirvVrGear::kPartMagazine, skin);
@@ -1006,8 +1046,8 @@ void SetUpModels(ID3D11DeviceContext * context, ID3D11VertexShader * vs) {
 void Shadows(ID3D11DeviceContext * context, const Scene & scene) {
     // From above and a little ahead of the body and to its right, whatever way that faces, so
     // that nobody looks at the dark side of their own belt.
-    const float a = scene.yaw * 3.14159265f / 180.0f, c = cosf(a), s = sinf(a);
-    const float right = 0.42f, up = 0.80f, ahead = 0.43f;
+    const float a = (scene.indoors ? scene.lightYaw : scene.yaw) * 3.14159265f / 180.0f, c = cosf(a), s = sinf(a);
+    const float right = scene.indoors ? 0.22f : 0.42f, up = 0.80f, ahead = scene.indoors ? -0.34f : 0.43f;
     g.sun[0] = right * c - ahead * s; g.sun[1] = up; g.sun[2] = -right * s - ahead * c;
     const float n = sqrtf(g.sun[0] * g.sun[0] + g.sun[1] * g.sun[1] + g.sun[2] * g.sun[2]);
     for (int k = 0; k < 3; k++) g.sun[k] /= n;
@@ -1037,7 +1077,10 @@ void Shadows(ID3D11DeviceContext * context, const Scene & scene) {
 
 // Keeps up what is known of the light in the place: a small picture of all directions, filled
 // in from what the eyes are shown as the player looks about.
-void LookAround(ID3D11DeviceContext * context, ID3D11Texture2D * target, const Eye & eye) {
+void LookAround(ID3D11DeviceContext * context, ID3D11Texture2D * target, const Eye & eye, bool indoors) {
+    // What the eyes are shown is still the map, so our own room says what light there is in it.
+    if (indoors && g.aroundIndoors && !g.aroundFresh) return;
+    if (indoors != g.aroundIndoors) { g.aroundIndoors = indoors; g.aroundFresh = true; }
     context->CopySubresourceRegion(g.picture.texture, 0, 0, 0, 0, target, 0, nullptr);
     context->GenerateMips(g.picture.view);
     AroundConstants c = {};
@@ -1049,6 +1092,7 @@ void LookAround(ID3D11DeviceContext * context, ID3D11Texture2D * target, const E
     c.how[1] = (float)g.width;
     c.how[2] = IsSrgb(g.format) ? 0.0f : 1.0f;
     c.how[3] = g.aroundFresh ? 1.0f : 0.0f;
+    if (indoors) { c.how[2] = 2.0f; c.window[0] = c.window[2] = 1000.0f; c.window[1] = c.window[3] = 1001.0f; }
     if (!Write(context, g.aroundConstants, c)) return;
     Canvas & from = g.around[g.aroundNow], & to = g.around[1 - g.aroundNow];
     const D3D11_VIEWPORT port = { 0.0f, 0.0f, (float)kAroundSize, (float)kAroundSize, 0.0f, 1.0f };
@@ -1434,6 +1478,7 @@ bool Draw(ID3D11DeviceContext * context, ID3D11Texture2D * target, DXGI_FORMAT f
         for (int i = 0; i < scene.count && i < kMostItems; i++) Ask(scene.items[i].thing);
         if (scene.body.thing) Ask(scene.body.thing);
         Upload(device);
+        if (scene.indoors) UploadScore(device, context);
         ok = !g.failed;
     }
     if (ok && g.stuffs[0] && g.stuffs[1]) {
@@ -1442,7 +1487,7 @@ bool Draw(ID3D11DeviceContext * context, ID3D11Texture2D * target, DXGI_FORMAT f
 
         if (g.stamp != scene.stamp || 0 == g.stamp) {
             // Once a frame, for both eyes.
-            if (g.aroundFresh || 0 == g.looked++ % 3) LookAround(context, target, eye);
+            if (g.aroundFresh || 0 == g.looked++ % 3) LookAround(context, target, eye, scene.indoors);
             Shadows(context, scene);
             g.stamp = scene.stamp;
         }
@@ -1508,6 +1553,14 @@ bool Draw(ID3D11DeviceContext * context, ID3D11Texture2D * target, DXGI_FORMAT f
     Drop(context1);
     device->Release();
     return ok;
+}
+
+void ShowScore(const std::vector<uint8_t> & rgba, int width, int height) {
+    if (width <= 0 || height <= 0 || rgba.size() < (size_t)width * height * 4) return;
+    std::lock_guard<std::mutex> lock(g_ScoreMutex);
+    g_ScorePicture = rgba;
+    g_ScoreWide = width; g_ScoreHigh = height;
+    g_ScoreFresh = true;
 }
 
 bool KeepForMonitor(ID3D11DeviceContext * context, ID3D11Texture2D * eye) {
@@ -1602,6 +1655,9 @@ bool DrawOnMonitor(ID3D11DeviceContext * context, ID3D11Texture2D * window, cons
 }
 
 void Release() {
+    Drop(g.scoreView);
+    Drop(g.score);
+    { std::lock_guard<std::mutex> lock(g_ScoreMutex); g_ScoreFresh = !g_ScorePicture.empty(); }
     Drop(g.rasterCut);
     Drop(g.keptView[0]);
     Drop(g.keptView[1]);

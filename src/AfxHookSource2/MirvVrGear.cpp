@@ -1,5 +1,6 @@
 #include "MirvVrGear.h"
 #include "MirvVrHandMesh.h"
+#include "MirvVrRange.h"
 
 #include <math.h>
 #include <string.h>

@@ -666,6 +666,7 @@ void EngineThread_BuildBody(const XrPosef & head, float dt) {
         MirvVrProps::UseGame(from ? AfxVr_ModelFolder() : std::string());
     }
     g_HintText.clear();
+    BuildRange(head, dt);
     const double now = NowSeconds();
     const bool playing = AfxVrMath::kVrModePlay == g_Mode.mode && !g_Mode.sheet && !g_Stage.On() && g_Facts.valid && g_Facts.alive;
     if (!playing) { g_Body.valid = false; for (Falling & f : g_Falling) f.on = false; StopFigure(); return; }
@@ -679,7 +680,7 @@ void EngineThread_BuildBody(const XrPosef & head, float dt) {
         const Place middle = { 0.0f, -down, -MirvVrGear::kBehind };
         ToRoom(middle, eyes, g_Body.yaw, g_Scene.middle);
     }
-    g_Scene.behind = g_Settings.bodyBehind;
+    g_Scene.behind = g_Settings.bodyBehind && !g_OnRange;
     const bool body = EngineThread_BuildFigure(head, eyes, dt) && g_Settings.body;
     FindSpots(eyes);
     if (body) { const float none[3] = {}; float rest[3]; AtRest(none, rest); OnFigure(MirvVrFigure::kPelvis, rest, g_Scene.middle); }

@@ -137,3 +137,8 @@ change made here.
   - No crosshair while the gun, or the line it points along, is behind something.
   - Going down for real crouches in CS2 as well, and the floor stays where it is.
   - After a crash with shots from the barrel on, the next start has it off and says so.
+- 1.6.0:
+  - A practice range: a room of the mod's own with steel plates that swing, boards with rings, a score on the wall and a round
+    of ten targets on time. CS2 runs underneath and does the shooting; what is hit is worked out from where the barrel points.
+  - Still bots: a match on any of the usual maps with bots that stand still and don't shoot.
+  - Both are modes of the starter and its window, in the player's own offline match only.

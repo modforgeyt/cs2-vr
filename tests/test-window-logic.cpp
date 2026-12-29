@@ -164,6 +164,11 @@ static void TestNoBots() {
     check::Case("no bots, in every mode");
     for (const GameMode & mode : GameModes()) {
         const std::string with = MatchConfig(mode, mode.players, true), without = MatchConfig(mode, mode.players, false);
+        if (mode.bots >= 0) {
+            // Nobody on the range and somebody to shoot at in the other, whatever the window says.
+            CHECK(with == without && (0 != mode.bots) == (std::string::npos != with.find("bot_quota_mode fill\nbot_quota 10\n")) && (0 == mode.bots) == (std::string::npos != with.find("bot_kick all\n")));
+            continue;
+        }
         CHECK(std::string::npos != with.find("bot_quota_mode fill\nbot_quota " + std::to_string(mode.players) + "\n") && std::string::npos == with.find("bot_kick"));
         CHECK(std::string::npos != without.find("bot_quota 0\nbot_kick all\n") && std::string::npos == without.find("fill") && std::string::npos != without.find("mp_warmup_end"));
         CHECK(std::string::npos != without.find("mp_autoteambalance 0"));

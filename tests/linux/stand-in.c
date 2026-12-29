@@ -32,10 +32,10 @@ int wmain(int argc, wchar_t ** argv) {
 
 #ifdef GAME
 int wmain(void) {
-    static const wchar_t * const names[] = { L"XR_RUNTIME_JSON", L"USRLOCALCSGO", L"AFXVR_MATCH", L"AFXVR_MENU_ROOM", L"CS2VR_PASSWORD", L"CS2VR_STEAM", L"SDL_VIDEODRIVER" };
+    static const wchar_t * const names[] = { L"XR_RUNTIME_JSON", L"USRLOCALCSGO", L"AFXVR_MATCH", L"AFXVR_MENU_ROOM", L"CS2VR_PASSWORD", L"CS2VR_STEAM", L"SDL_VIDEODRIVER", L"AFXVR_RANGE" };
     wchar_t text[8192], value[4096];
     Note(L"command.txt", GetCommandLineW());
-    for (int i = 0; i < 7; i++) {
+    for (int i = 0; i < 8; i++) {
         value[0] = 0; GetEnvironmentVariableW(names[i], value, 4096);
         wsprintfW(text, L"%s=", names[i]); wcscat(text, value);
         Note(L"environment.txt", text);

@@ -29,7 +29,8 @@ bool ParallelToTheBarrel() { return g_BarrelAim; }
 // Once a frame, before the aim. Through a scope one looks along CS2's own aim, so there it is
 // left alone, and the shot with it.
 void DecideTheBarrel() {
-    const bool on = WantsBarrel() && g_Link.Barrel() && g_Facts.valid && g_Facts.alive && g_Facts.shotsFromGun
+    // On the range nobody has to be asked: what is hit there is reckoned from the barrel itself.
+    const bool on = (g_OnRange ? kAimHand == g_AimMethod : WantsBarrel() && g_Link.Barrel() && g_Facts.shotsFromGun) && g_Facts.valid && g_Facts.alive
         && FiresBullets(GunInHand()) && !g_Facts.scoped;
     if (on != g_BarrelAim) {
         g_BarrelAim = on;

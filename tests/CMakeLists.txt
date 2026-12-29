@@ -99,6 +99,17 @@ endif()
 
 add_test(NAME bomb COMMAND test-bomb)
 
+# The practice range: what a shot hits, the plates, the score and the round.
+add_executable(test-range test-range.cpp)
+
+if(MSVC)
+    target_compile_options(test-range PRIVATE /W4)
+else()
+    target_compile_options(test-range PRIVATE -Wall -Wextra)
+endif()
+
+add_test(NAME range COMMAND test-range)
+
 # The rounds in the gun, on a server in the player's own CS2.
 add_executable(test-own-server test-own-server.cpp)
 

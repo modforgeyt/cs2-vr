@@ -667,6 +667,7 @@ std::string AskForMode() {
 
 std::string AskForMap(const std::string & mode) {
     const std::vector<std::string> maps = MapsOf(*FindGameMode(mode));
+    if (1 == maps.size()) return maps[0];
     printf("\n  Which map?\n\n");
     for (size_t i = 0; i < maps.size(); i++) printf("    %2u  %s\n", (unsigned)(i + 1), maps[i].c_str());
     std::string answer = Ask("\n  A number or a map name (Enter for " + maps[0] + "): ");
@@ -770,7 +771,7 @@ bool ParseArguments(int argc, wchar_t ** argv, Arguments & a, std::string & erro
         }
     }
     if (!FindGameMode(a.options.mode)) {
-        error = "Unknown mode " + a.options.mode + ". There is casual, competitive, wingman, deathmatch, armsrace and practice.";
+        error = "Unknown mode " + a.options.mode + ". There is casual, competitive, wingman, deathmatch, armsrace, practice, range and stillbots.";
         return false;
     }
     if (!ExtraArgsAllowed(a.options.extra)) { error = "--game-args may not touch the game's security mode."; return false; }
@@ -881,7 +882,8 @@ void PrintHelp() {
         "  cs2vr update           look for a new version now; update off / update on for every start\n"
         "  cs2vr selftest         try the DLL-loading step on a harmless process, not the game\n"
         "\n"
-        "  --mode <mode>          casual, competitive, wingman, deathmatch, armsrace, practice\n"
+        "  --mode <mode>          casual, competitive, wingman, deathmatch, armsrace, practice,\n"
+        "                         range (a room with targets), stillbots (they don't move or shoot)\n"
         "  --players N            bots fill the match up to this many (default: what suits the mode)\n"
         "  --no-bots  --bots      an empty match, or one with bots, whatever the setting says\n"
         "  --width N --height N   pixels per eye, instead of the resolution in the VR menu\n"
@@ -1070,7 +1072,8 @@ int wmain(int argc, wchar_t ** argv) {
             args.command = "play";
             args.options.mode = AskForMode();
             args.options.map = AskForMap(args.options.mode);
-            const std::string bots = Ask(std::string("\n  Bots? y or n (Enter for ") + (settings.bots ? "yes" : "no") + "): ");
+            const bool asks = FindGameMode(args.options.mode)->bots < 0;
+            const std::string bots = asks ? Ask(std::string("\n  Bots? y or n (Enter for ") + (settings.bots ? "yes" : "no") + "): ") : std::string();
             if (!bots.empty()) args.options.bots = 'n' == bots[0] || 'N' == bots[0] ? 0 : 1;
             if (!IsPlainMapName(args.options.map)) { Say("STOP  ", "That does not look like a map name."); return 1; }
         } else if ("2" == pick) {
@@ -1117,7 +1120,8 @@ int wmain(int argc, wchar_t ** argv) {
         settings.server = address.Text();
     }
 
-    if (args.options.bots >= 0) settings.bots = 0 != args.options.bots;
+    // Of the modes that have their own answer to that, nothing is kept.
+    if (args.options.bots >= 0 && FindGameMode(args.options.mode)->bots < 0) settings.bots = 0 != args.options.bots;
     if (!WriteTextFile(settingsFile, AfxVrSettings::Serialize(settings))) {
         Say("STOP  ", "Could not write to " + settingsDir + ". Unpack the zip somewhere you can write,"
                       " like a folder on your desktop, and not into Program Files.");
@@ -1157,7 +1161,8 @@ int wmain(int argc, wchar_t ** argv) {
             Say("STOP  ", "Could not write the match settings into " + cs2.cfgDir + ".");
             return 1;
         }
-        Say("", std::string(mode.title) + " on " + args.options.map + (settings.bots ? ", filled up to " + std::to_string(players) + " players with bots" : std::string(", no bots")));
+        if (std::string("range") == mode.name) Say("", "Practice range, in a room of its own");
+        else Say("", std::string(mode.title) + " on " + args.options.map + (BotsIn(mode, settings.bots) ? ", filled up to " + std::to_string(players) + " players with bots" : std::string(", no bots")));
     }
     // With SteamVR not up yet, a start that never reaches the headset says nothing about the
     // graphics settings.
@@ -1174,6 +1179,8 @@ int wmain(int argc, wchar_t ** argv) {
     env[L"AFXVR_SETTINGS"] = Widen(settingsDir);
     env[L"AFXVR_MATCH"] = match ? L"1" : L"0";
     if (match) env[L"AFXVR_MATCH_PLAYERS"] = std::to_wstring(args.options.players < 0 ? FindGameMode(args.options.mode)->players : args.options.players);
+    // The practice range's room, and that the bots of this match are not for the menu to change.
+    env[L"AFXVR_RANGE"] = match && "range" == LowerAscii(args.options.mode) ? L"1" : match && FindGameMode(args.options.mode)->bots >= 0 ? L"2" : L"0";
     // Not for a match, a server or a demo: those have a map of their own on the way.
     env[L"AFXVR_MENU_ROOM"] = "menu" == args.command ? L"1" : L"0";
     // For the menu's own "Join my server", so nobody types a password with a headset on.

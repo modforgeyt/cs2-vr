@@ -17,6 +17,7 @@
 
 #include <d3d11.h>
 #include <string>
+#include <vector>
 
 namespace MirvVrProps {
 
@@ -38,7 +39,7 @@ struct Item {
     float slide = 0.0f;
 };
 
-const int kMostItems = 160;
+const int kMostItems = 288;
 
 // Whose body it is and how it stands. The pose is made for one build of the figure, whose
 // number goes with it: see Figure.
@@ -62,6 +63,9 @@ struct Scene {
     // The barrel's line, to be followed through what the game drew: see LineSeen.
     bool line = false;
     float lineAt[3] = {}, lineWay[3] = {};
+    // In the practice range's own room, which has its own light, from over the player's shoulder.
+    bool indoors = false;
+    float lightYaw = 0;  // the way its lanes run, in degrees
 };
 
 // How far away the game drew everything in one eye, as it keeps it on the card.
@@ -136,6 +140,9 @@ void UseWeapon(int item, const std::string & model, uint64_t shown);
 // CS2 put on the player's own weapon; there is no choosing here.
 void SeeSkin(ID3D11DeviceContext * context, int item);
 bool HasSkin(int item);              // on the render thread as well
+
+// The picture on MirvVrGear::kRangeScore, four bytes a point with the top row first; from any thread.
+void ShowScore(const std::vector<uint8_t> & rgba, int width, int height);
 
 // Nothing is waiting to be made any more. For the tests and the pictures.
 bool Settled();

@@ -13,6 +13,7 @@
 #include "MirvVrHud.h"
 #include "MirvVrGear.h"
 #include "MirvVrStage.h"
+#include "MirvVrRange.h"
 
 namespace MirvVrText {
 
@@ -52,6 +53,8 @@ struct SignState {
     bool operator==(const SignState & o) const { return over == o.over && ctOnTheLeft == o.ctOnTheLeft && count[0] == o.count[0] && count[1] == o.count[1] && says == o.says; }
 };
 bool DrawSign(const SignState & state, Picture & out);
+// The score on the wall of the practice range. Always from the same thread.
+bool DrawRange(const AfxVrRange::Score & score, Picture & out);
 // One panel of the display in a match. Always from the same thread.
 bool DrawHud(int panel, const AfxVrHud::State & state, Picture & out);
 // How much of it is CS2's own, in words, for the log. From the same thread.

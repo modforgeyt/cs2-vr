@@ -98,6 +98,11 @@ enum Thing {
     // For practice.
     kTargetStand, kTargetPlate,      // a steel plate that swings, hung at nought, and what it hangs on
     kTargetMan,                      // a board with rings on it, as high as a player, standing on nought
+    kTargetStart,                    // the blue plate that starts a round
+    kTargetLamp,                     // over each of them, white to be tinted
+    kTargetHole,                     // what a shot leaves, lying on z with its face to the back
+    kRangeRoom,                      // the room of MirvVrRange.h, nought on its floor
+    kRangeScore,                     // the picture on its wall, 1 wide and 1 high, facing back
     kWeapon = 100,                   // and CS2's item number
     kMagazine = 1000,                // the same
     kBlock = 1999,                   // from -1 to 1 each way

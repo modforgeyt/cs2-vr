@@ -18,7 +18,7 @@ On CachyOS, Hello has "Install Gaming packages", or: `sudo pacman -S cachyos-gam
 
 ## Once
 
-1. Unzip all of `cs2vr-1.5.0.zip` into a folder in your home folder, like `~/cs2vr`.
+1. Unzip all of `cs2vr-1.6.0.zip` into a folder in your home folder, like `~/cs2vr`.
 2. In Steam, right-click Counter-Strike 2, Properties, **Compatibility**. Tick the box that forces a compatibility
    tool and pick **Proton 11.0**. On CachyOS `proton-cachyos` is as good: its OpenXR part already has a fix that
    the mod works around in Proton 11.0. Steam now downloads the Windows half of CS2, about 1.7 GB, and not the whole game again.

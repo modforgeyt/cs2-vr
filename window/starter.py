@@ -35,7 +35,7 @@ KEYS = {'preset': 1, 'resolution': 100, 'msaa': 4, 'shadows': 1, 'textures': 1, 
         'showFps': 0, 'bots': 1, 'autoReload': 0, 'mirror': 1, 'seated': 0, 'gunShots': 1, 'autoUpdate': 1}
 MADE_FOR = '2000955'                                # the CS2 build, as in MirvVrVersion.h
 BADGES = b'panorama/images/map_icons'
-MODES = ('casual', 'competitive', 'wingman', 'deathmatch', 'armsrace', 'practice')
+MODES = ('casual', 'competitive', 'wingman', 'deathmatch', 'armsrace', 'practice', 'range', 'stillbots')
 LEFT = 150                                          # seconds without the page before this ends by itself
 NO_BROWSER = 3                                      # what cs2vr-linux.sh takes for: ask in the terminal
 

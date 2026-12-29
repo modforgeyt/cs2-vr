@@ -135,6 +135,9 @@ float4 Shade(Mid i, float3 albedo, float3 bump, float rough, float metal, float 
     float lit = 1, sky = 1;
     if (eye.w > 0.5) {
         lit = Open(sunMap, toSun, 0.0022 * picture.y, 0.0012 * picture.y, eye.w > 1.5);
+        // The map of them ends a little way from the player, and they with it, softly.
+        float2 far = abs(toSun.xy);
+        lit = lerp(1.0, lit, saturate((1.0 - max(far.x, far.y)) * 5.0));
         sky = 0.50 + 0.50 * Open(skyMap, toSky, 0.030 * picture.y, 0.006 * picture.y, eye.w > 1.5);
     }
     // The body itself, which is not drawn: what faces it gets little.
@@ -278,6 +281,7 @@ float4 psAround(Mid i) : SV_Target {
     // What was never looked at takes the middle colour of the picture there is.
     float3 mean = picture.SampleLevel(edge, float2(0.5, 0.5), 20).rgb;
     if (how.z > 0.5) mean = pow(max(mean, 0.0), 2.2);
+    if (how.z > 1.5) mean = float3(0.50, 0.51, 0.53);        // the lamps of our own room
     usual = usual * (0.35 + 1.6 * mean);
     if (how.w > 0.5) was = usual;
     was = lerp(was, usual, how.x * 0.10);

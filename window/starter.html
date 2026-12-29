@@ -174,10 +174,11 @@ pre{margin:0;max-height:260px;overflow:auto;background:rgba(0,0,0,.4);padding:10
 const WHAT=[['play','A match on this PC','With bots or alone'],['join','A server','Any with VAC off'],['menu','CS2\'s own menu','Pick in the headset']];
 // The same modes, maps and presets as in the mod. tests/test-window-logic.cpp compares them.
 const MODES=[['casual','Casual','Relaxed rounds'],['competitive','Competitive','5 on 5, first to 13'],['wingman','Wingman','2 on 2, short rounds'],
-['deathmatch','Deathmatch','Come back after dying'],['armsrace','Arms Race','A new gun with every kill'],['practice','Practice','Free money, long rounds']];
+['deathmatch','Deathmatch','Come back after dying'],['armsrace','Arms Race','A new gun with every kill'],['practice','Practice','Free money, long rounds'],
+['range','Practice range','New. A room with steel plates and targets, and a score on the wall'],['stillbots','Still bots','New. They stand still and don\'t shoot']];
 const USUAL='de_dust2 de_mirage de_inferno de_nuke de_ancient de_anubis de_train de_overpass de_vertigo de_cache de_cbble de_ancient_night cs_office cs_italy';
 const MAPS={casual:USUAL,competitive:USUAL,wingman:'de_inferno de_nuke de_overpass de_vertigo de_cbble de_debris de_eldorado de_poseidon',deathmatch:USUAL,
-armsrace:'ar_baggage ar_shoots ar_pool_day ar_shoots_night',practice:USUAL};
+armsrace:'ar_baggage ar_shoots ar_pool_day ar_shoots_night',practice:USUAL,range:'de_dust2',stillbots:USUAL};
 const NAMES={de_dust2:'Dust II',ar_pool_day:'Pool Day',de_cbble:'Cobblestone'};
 const PRESETS=[{resolution:80,msaa:2,shadows:0,textures:0,particles:0,occlusion:0,shaders:0,gear:0},
 {resolution:100,msaa:4,shadows:1,textures:1,particles:0,occlusion:0,shaders:0,gear:1},
@@ -268,7 +269,7 @@ function draw(){
   group('mode',MODES,want.mode,!free,choose('mode'),'mode');
   $('about').textContent=MODES.find(m=>m[0]===want.mode)[2];
   group('map',maps.map(m=>[m,mapName(m)]),want.map,!free,choose('map'),'tile map',mapTile);
-  $('bots').hidden=want.what!=='play';$('bots').setAttribute('aria-checked',!!s.bots);$('bots').disabled=!free;
+  $('bots').hidden=want.what!=='play'||want.mode==='range'||want.mode==='stillbots';$('map').hidden=want.mode==='range';$('bots').setAttribute('aria-checked',!!s.bots);$('bots').disabled=!free;
   $('server').disabled=$('password').disabled=!free;
   for(const [k,,list] of [['preset','',[[0],[1],[2],[3]]],...GRAPHICS]){const e=$('g-'+k);if(document.activeElement!==e||k==='preset'){e.value=list.reduce((a,b)=>Math.abs(b[0]-s[k])<Math.abs(a[0]-s[k])?b:a)[0];if(e.show)e.show()}e.disabled=!free}
   for(const [k] of PLAY){const b=$('p-'+k);b.setAttribute('aria-checked',!!s[k]);b.disabled=!free}
@@ -287,7 +288,7 @@ function drawStart(free){
     $('steps').replaceChildren(t,o,make('div','line',now.steps.line),button('Copy the line','do',copy(now.steps.line)));
   }
   if(free){
-    $('picked').textContent=want.what==='play'?label(MODES,want.mode)+' on '+mapName(want.map):want.what==='join'?'A server with VAC off':'CS2\'s own menu';
+    $('picked').textContent=want.what==='play'?label(MODES,want.mode)+(want.mode==='range'?'':' on '+mapName(want.map)):want.what==='join'?'A server with VAC off':'CS2\'s own menu';
     $('hint').textContent=steps?'Do the two steps in Steam first.':'Start SteamVR'+(now.system==='linux'?'':', or the link to your Quest,')+' first, and switch both controllers on.';
     const b=steps?button('Look again','go',()=>act('look')):button('Start in VR','go',start);b.disabled=waiting;parts.push(b);
   }else{

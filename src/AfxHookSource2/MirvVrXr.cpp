@@ -927,6 +927,7 @@ bool g_HudFollows = false;
 
 // The bot match's own rules, run again once its map is up. See LauncherLogic.h, MatchConfig.
 bool g_MatchConfigWanted = false;
+bool g_BotsFixed = false;                      // this one is a kind of practice with its own answer to who is in it
 AfxVrStage::Stage g_Stage;                     // standing in CS2's scenes; see MirvVrXrStage.inl
 AfxVrScene::Scene g_MenuRoom;                  // standing in CS2's menu; see MirvVrXrScene.inl
 bool g_SceneWanted = false, g_SceneUsed = false, g_FreeLookBeforeScene = false;
@@ -3424,6 +3425,12 @@ void PublishFrameRecord(const XrView * rendered) {
         record.note = g_NoteShown;
         record.notePose = g_NotePose;
         record.noteWidth = g_NoteWidth;
+    } else if (g_RangeItems > 0) {
+        // The room stays round whoever looks through a scope or at the menu.
+        record.scene = g_Scene;
+        record.scene.count = g_RangeItems;
+        record.scene.body.thing = 0;
+        record.scene.line = false;
     }
 
     if (rendered) {
@@ -4032,6 +4039,9 @@ void MirvVrXr_EngineThread_Frame() {
         char match[8] = "";
         DWORD n = GetEnvironmentVariableA("AFXVR_MATCH", match, sizeof(match));
         g_MatchConfigWanted = 1 == n && '1' == match[0];
+        n = GetEnvironmentVariableA("AFXVR_RANGE", match, sizeof(match));
+        g_RangeWhen.wanted = g_MatchConfigWanted && 1 == n && '1' == match[0];
+        g_BotsFixed = g_MatchConfigWanted && 1 == n && '0' != match[0];
     }
     AfxVr_ReadGameFacts(g_Facts);
     {
@@ -4285,9 +4295,16 @@ void MirvVrXr_EngineThread_Frame() {
                                        + (int)AfxVr_ReadNumber("game_mode", 0.0f, 9.0f, 0.0f);
                 if (kind < 0) kind = current;
                 if (kind == current && g_MatchConfigWanted) { QueueCommand("exec cs2vr/match"); if (!g_Settings.bots) ApplyBots(); }
+                else if (g_BotsFixed) {
+                    // Another kind of match than the practice this CS2 was started for: nothing of that stays.
+                    g_BotsFixed = false;
+                    for (const char * back : { "bot_stop 0", "bot_dont_shoot 0", "sv_infinite_ammo 0", "sv_cheats 0", "mp_teammates_are_enemies 0", "mp_ignore_round_win_conditions 0" }) QueueCommand(back);
+                }
             }
             TellTheServer(now.c_str());
         }
+
+        DecideTheRange(in.mapLoaded && !in.demoPlaying ? level : "");
 
         if (next.mode != g_Mode.mode || next.sheet != g_Mode.sheet) {
             // The inputs, not just the verdict. Every mode fault this project has had was
@@ -4559,7 +4576,7 @@ void MirvVrXr_EngineThread_Frame() {
 
         // Where the body has got to since the last recentre. The first frame sets the
         // reference, so a session never starts with the viewer displaced.
-        if (!g_RoomRefValid) { g_RoomRefPos = base.position; g_RoomRefValid = true; }
+        if (!g_RoomRefValid) { g_RoomRefPos = base.position; g_RoomRefValid = true; g_RangePlaced = false; }
 
         float rx = base.position.x - g_RoomRefPos.x;
         float ry = base.position.y - g_RoomRefPos.y;
@@ -4608,6 +4625,7 @@ void MirvVrXr_EngineThread_Frame() {
         EngineThread_TellHands();
         TellTheShots();
         LookAlongTheBarrel(base);
+        SightOnTheRange(base);
         // The flat picture of the world is wasted work while the headset has its own two,
         // unless a scope is being looked through or the picture is the sheet itself.
         AfxVr_SetPass0Tiny(g_Settings.boost && playing && !g_Mode.sheet && !LookingThroughScope());
@@ -5425,6 +5443,33 @@ static void SubmitPanel(ID3D11DeviceContext * pContext, ID3D11Texture2D * pTextu
     if (Check(xrWaitSwapchainImage_(g_Swapchain[kPanelSwapchain], &wait), "xrWaitSwapchainImage (panel)")) {
         CopyOrResolve(pContext, g_SwapchainImages[kPanelSwapchain][imageIndex], pTexture, "panel");
         copied = true;
+        // On the range a scope shows the range, along the same aim and as much enlarged.
+        if (frame.valid && frame.scoped && frame.renderedValid && frame.scene.indoors && frame.scene.count > 0) {
+            MirvVrProps::Eye eye;
+            const XrPosef head = MiddleOf(frame.rendered);
+            eye.at[0] = head.position.x; eye.at[1] = head.position.y; eye.at[2] = head.position.z;
+            AfxVrMath::YawThenPitchQuat((float)(frame.roomForwardRadians + AfxVrMath::NormalizeDegrees(frame.aimYaw - frame.bodyForwardWorld) * (M_PI / 180.0)),
+                                        (float)(-frame.aimPitch * (M_PI / 180.0)), eye.turn[0], eye.turn[1], eye.turn[2], eye.turn[3]);
+            eye.right = tanf(0.5f * frame.scopeFov * (float)(M_PI / 180.0));
+            eye.left = -eye.right;
+            eye.up = eye.right * (float)g_SwapchainHeight / (float)g_SwapchainWidth;
+            eye.down = -eye.up;
+            // The two thin lines are CS2's to draw, and are under all this: so here are two more.
+            static MirvVrProps::Scene seen;
+            seen = frame.scene;
+            const float ahead = 0.5f, thin = 0.0011f * ahead * eye.right;
+            for (int line = 0; line < 2 && seen.count < MirvVrProps::kMostItems; line++) {
+                MirvVrProps::Item & item = seen.items[seen.count++];
+                item = MirvVrProps::Item();
+                item.thing = MirvVrProps::kBlock;
+                AfxVrMath::QuatRotate(eye.turn[0], eye.turn[1], eye.turn[2], eye.turn[3], 0.0f, 0.0f, -ahead, item.at[0], item.at[1], item.at[2]);
+                for (int k = 0; k < 3; k++) { item.at[k] += eye.at[k]; item.size[k] = thin; item.tint[k] = 0.0f; }
+                item.size[line] = ahead * eye.right * 1.2f;
+                memcpy(item.turn, eye.turn, sizeof(item.turn));
+                item.solid = item.self = 1.0f;
+            }
+            MirvVrProps::Draw(pContext, g_SwapchainImages[kPanelSwapchain][imageIndex], (DXGI_FORMAT)g_SwapchainFormat, eye, seen);
+        }
     }
 
     XrSwapchainImageReleaseInfo release = { XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO };

@@ -325,20 +325,26 @@ struct GameMode {
     int type, mode;         // CS2's own game_type and game_mode, out of its gamemodes.txt
     int players;            // bots fill the match up to this many, the player included
     const char * maps;      // the maps in the game that suit it, the usual one first
+    int bots;               // 0 never, 1 always, -1 as the player has it
 };
 
+inline bool BotsIn(const GameMode & mode, bool wanted) { return mode.bots < 0 ? wanted : 0 != mode.bots; }
+
 // Modes, numbers and maps as they are in CS2 build 2000955. "practice" is the game's empty
-// custom mode with a long clock and plenty of money.
+// custom mode with a long clock and plenty of money. "range" is the same with nobody in it, and the
+// mod draws a room of its own over the map; in "stillbots" the bots only stand there.
 #define CS2VR_USUAL_MAPS "de_dust2 de_mirage de_inferno de_nuke de_ancient de_anubis de_train de_overpass " \
                          "de_vertigo de_cache de_cbble de_ancient_night cs_office cs_italy"
 inline const std::vector<GameMode> & GameModes() {
     static const std::vector<GameMode> modes = {
-        { "casual",      "Casual",      0, 0, 10, CS2VR_USUAL_MAPS },
-        { "competitive", "Competitive", 0, 1, 10, CS2VR_USUAL_MAPS },
-        { "wingman",     "Wingman",     0, 2, 4,  "de_inferno de_nuke de_overpass de_vertigo de_cbble de_debris de_eldorado de_poseidon" },
-        { "deathmatch",  "Deathmatch",  1, 2, 10, CS2VR_USUAL_MAPS },
-        { "armsrace",    "Arms Race",   1, 0, 10, "ar_baggage ar_shoots ar_pool_day ar_shoots_night" },
-        { "practice",    "Practice",    3, 0, 6,  CS2VR_USUAL_MAPS },
+        { "casual",      "Casual",      0, 0, 10, CS2VR_USUAL_MAPS, -1 },
+        { "competitive", "Competitive", 0, 1, 10, CS2VR_USUAL_MAPS, -1 },
+        { "wingman",     "Wingman",     0, 2, 4,  "de_inferno de_nuke de_overpass de_vertigo de_cbble de_debris de_eldorado de_poseidon", -1 },
+        { "deathmatch",  "Deathmatch",  1, 2, 10, CS2VR_USUAL_MAPS, -1 },
+        { "armsrace",    "Arms Race",   1, 0, 10, "ar_baggage ar_shoots ar_pool_day ar_shoots_night", -1 },
+        { "practice",    "Practice",    3, 0, 6,  CS2VR_USUAL_MAPS, -1 },
+        { "range",       "Practice range", 3, 0, 1, "de_dust2", 0 },
+        { "stillbots",   "Still bots",  3, 0, 10, CS2VR_USUAL_MAPS, 1 },
     };
     return modes;
 }
@@ -369,6 +375,7 @@ inline const GameMode * FindGameMode(const std::string & name) {
 inline std::string MatchConfig(const GameMode & mode, int players, bool bots = true) {
     if (players < 0) players = 0;
     if (players > 20) players = 20;
+    bots = BotsIn(mode, bots);
     std::string c = "// Written by cs2vr.exe for this match.\n"
                     "sv_cheats 0\n"
                     "// Random spread off, for every player in the match: a shot goes where the gun\n"
@@ -390,7 +397,8 @@ inline std::string MatchConfig(const GameMode & mode, int players, bool bots = t
     // behind its cheat switch, which is on for as long as it takes to turn it off.
     if (std::string("deathmatch") == mode.name || std::string("armsrace") == mode.name)
         c += "sv_cheats 1\nsv_infinite_ammo 0\nsv_cheats 0\n";
-    if (std::string("practice") == mode.name) {
+    const bool range = std::string("range") == mode.name, still = std::string("stillbots") == mode.name;
+    if (std::string("practice") == mode.name || range || still) {
         c += "bot_difficulty 0\n"
              "mp_autoteambalance 0\n"
              "mp_limitteams 0\n"
@@ -405,6 +413,20 @@ inline std::string MatchConfig(const GameMode & mode, int players, bool bots = t
              "mp_respawn_on_death_t 1\n"
              "mp_warmup_end\n";
     }
+    if (range || still) {
+        // Practice that goes on for as long as somebody wants it: no round is won, nobody is sent
+        // away for standing still, and spare ammo never ends, though a gun still has to be reloaded.
+        // CS2 keeps that last one, and bots that only stand there, behind its cheat switch. It is on
+        // in this match alone, which is the player's own and has nobody else in it: every other one
+        // that is started here turns it off first.
+        c += "mp_ignore_round_win_conditions 1\n"
+             "mp_autokick 0\n"
+             "mp_give_player_c4 0\n"
+             "sv_cheats 1\n"
+             "sv_infinite_ammo 2\n";
+        // Every bot is somebody to shoot at, whichever side one is on.
+        if (still) c += "bot_stop 1\nbot_dont_shoot 1\nmp_teammates_are_enemies 1\n";
+    } else c += "mp_ignore_round_win_conditions 0\nmp_teammates_are_enemies 0\n";
     return c;
 }
 

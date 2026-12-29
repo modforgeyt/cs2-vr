@@ -90,6 +90,7 @@ void ApplyLiveSettings() {
 
 // Only does anything in a match that this PC hosts: CS2 takes these from nobody else.
 void ApplyBots() {
+    if (g_BotsFixed) return;
     char text[16] = "";
     const DWORD n = GetEnvironmentVariableA("AFXVR_MATCH_PLAYERS", text, sizeof(text));
     const int players = n > 0 && n < sizeof(text) ? AfxVrSettings::ClampInt(atoi(text), 2, 20) : 10;
@@ -124,7 +125,7 @@ void FindSounds() {
     if (folder.empty()) return;
     std::thread([folder] {
         MirvVrModels::Package package;
-        if (package.Open(folder + "/pak01_dir.vpk", { AfxVrSounds::kFolder, AfxVrSounds::kGuns })) {
+        if (package.Open(folder + "/pak01_dir.vpk", { AfxVrSounds::kFolder, AfxVrSounds::kGuns, AfxVrSounds::kMetal })) {
             const std::vector<std::string> names = package.Names();
             for (int i = 0; i < AfxVrSounds::kSoundCount; i++) g_SoundCommand[i] = AfxVrSounds::Command(AfxVrSounds::Best((AfxVrSounds::Sound)i, names));
         }

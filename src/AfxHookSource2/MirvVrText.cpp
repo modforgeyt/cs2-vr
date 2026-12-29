@@ -458,6 +458,43 @@ bool DrawSign(const SignState & s, Picture & out) {
     return true;
 }
 
+bool DrawRange(const AfxVrRange::Score & s, Picture & out) {
+    using namespace AfxVrRange;
+    const int w = kScorePixelsWide, h = kScorePixelsHigh;
+    Canvas c(w, h);
+    if (!c.bits) return false;
+    const Faces & face = Letters();
+    // Not the menus' ground: that one is kept for one size at a time, on another thread.
+    c.Fill(0, 0, w, h, RGB(17, 25, 33));
+    Over(c, 0, 0, w, 78, kBar, 1.0f);
+    c.Fill(0, 78, w, 3, kTick);
+    c.Text("PRACTICE RANGE", 36, 0, 520, 78, 52, DT_LEFT, kPure, false, face.caps);
+    const bool busy = kRunning == s.state || kCounting == s.state;
+    c.Text(NextInWords(s), 560, 0, w - 596, 78, 40, DT_RIGHT, busy ? RGB(126, 226, 150) : kPale, false, face.plain);
+    const int all = s.hits + s.misses;
+    const struct { const char * name; std::string says; COLORREF colour; } cells[6] = {
+        { "HITS", std::to_string(s.hits), kPure }, { "MISSES", std::to_string(s.misses), kPure },
+        { "HIT RATE", all ? std::to_string((int)(100.0f * (float)s.hits / (float)all + 0.5f)) + "%" : std::string("-"), kPure }, { "POINTS", std::to_string(s.points), kPure },
+        { "TIME", s.time > 0.0f || kRunning == s.state ? Clock(s.time) : std::string("-"), kRunning == s.state ? RGB(126, 226, 150) : kPure },
+        { "BEST", s.best > 0.0f ? Clock(s.best) : std::string("-"), s.newBest && kDone == s.state ? RGB(255, 206, 92) : kPure },
+    };
+    const int each = (w - 72) / 6;
+    for (int i = 0; i < 6; i++) {
+        const int x = 36 + i * each;
+        if (i) Over(c, x - 8, 112, 2, 178, kPure, 4 == i ? 0.45f : 0.16f);
+        c.Text(cells[i].name, x + 8, 100, each - 24, 46, 32, DT_CENTER, kHead, false, face.wide);
+        int size = 118;
+        while (size > 50 && c.Wide(cells[i].says, size, false, face.caps) > each - 28) size -= 4;
+        c.Text(cells[i].says, x + 8, 146, each - 24, 146, size, DT_CENTER, cells[i].colour, false, face.caps);
+    }
+    Over(c, 0, 310, w, h - 310, kBar, 1.0f);
+    c.Text("LAST SHOT", 36, 310, 220, h - 310, 32, DT_LEFT, kHead, false, face.wide);
+    c.Text(LastInWords(s), 250, 310, w - 286, h - 310, 38, DT_LEFT, -1 == s.lastTarget ? kWarn : kInk, false, face.plain);
+    if (s.wrong && kFree != s.state) c.Text(std::to_string(s.wrong) + (1 == s.wrong ? " shot" : " shots") + " off the lit one", w - 560, 310, 524, h - 310, 34, DT_RIGHT, kSoft, false, face.plain);
+    c.Take(out, 255);
+    return true;
+}
+
 bool DrawLine(const std::string & text, int width, int height, Picture & out) {
     Canvas c(width, height);
     if (!c.bits) return false;

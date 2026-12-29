@@ -171,12 +171,13 @@ ask() { local answer; printf '%s' "$1" >&2; IFS= read -r answer || exit 1; print
 
 # The same modes and maps as in cs2vr.exe; tests/linux/run.sh compares the two.
 usual_maps="de_dust2 de_mirage de_inferno de_nuke de_ancient de_anubis de_train de_overpass de_vertigo de_cache de_cbble de_ancient_night cs_office cs_italy"
-modes=(casual competitive wingman deathmatch armsrace practice)
-titles=("Casual" "Competitive" "Wingman" "Deathmatch" "Arms Race" "Practice")
+modes=(casual competitive wingman deathmatch armsrace practice range stillbots)
+titles=("Casual" "Competitive" "Wingman" "Deathmatch" "Arms Race" "Practice" "Practice range" "Still bots")
 maps_of() {
     case "$1" in
     wingman)  echo "de_inferno de_nuke de_overpass de_vertigo de_cbble de_debris de_eldorado de_poseidon" ;;
     armsrace) echo "ar_baggage ar_shoots ar_pool_day ar_shoots_night" ;;
+    range)    echo "de_dust2" ;;
     *)        echo "$usual_maps" ;;
     esac
 }
@@ -192,15 +193,18 @@ ask_what() {
         printf '\n  Which game mode?\n\n'
         for i in "${!modes[@]}"; do printf '    %d  %s\n' $((i + 1)) "${titles[$i]}"; done
         pick=$(ask "$nl  A number (Enter for Casual): ") || exit 1
-        [[ "$pick" =~ ^[1-6]$ ]] || pick=1
+        [[ "$pick" =~ ^[1-8]$ ]] || pick=1
         local mode=${modes[$((pick - 1))]}
         read -r -a maps <<< "$(maps_of "$mode")"
+        # The range is a room of its own, with nobody in it.
+        if [[ "$mode" == range ]]; then arguments=(play "${maps[0]}" --mode range); return; fi
         printf '\n  Which map?\n\n'
         for i in "${!maps[@]}"; do printf '    %2d  %s\n' $((i + 1)) "${maps[$i]}"; done
         pick=$(ask "$nl  A number or a map name (Enter for ${maps[0]}): ") || exit 1
         map=${pick:-${maps[0]}}
         [[ "$map" =~ ^[0-9]{1,2}$ ]] && (( 10#$map >= 1 && 10#$map <= ${#maps[@]} )) && map=${maps[$((10#$map - 1))]}
         arguments=(play "$map" --mode "$mode")
+        [[ "$mode" == stillbots ]] && return
         last=yes; [[ "$(setting bots)" == 0 ]] && last=no
         pick=$(ask "$nl  Bots? y or n (Enter for $last): ") || exit 1
         case "${pick:-$last}" in [nN]*) arguments+=(--no-bots) ;; *) arguments+=(--bots) ;; esac ;;

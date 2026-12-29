@@ -235,6 +235,8 @@ void EngineThread_PlaceGun(const XrPosef & head, float eyeFov) {
                  eyeFov, AspectOfImage());
 }
 
+bool g_OnRange = false;                      // see MirvVrXrRange.inl
+void BuildRange(const XrPosef & head, float dt);
 #include "MirvVrXrBody.inl"
 #include "MirvVrXrFigure.inl"
 
@@ -256,6 +258,7 @@ bool g_HandsFree = false;
 
 bool AimArrived(float yaw, float pitch);
 #include "MirvVrXrShots.inl"
+#include "MirvVrXrRange.inl"
 #include "MirvVrXrBomb.inl"
 #include "MirvVrXrRadio.inl"
 #include "MirvVrXrHold.inl"
@@ -541,7 +544,12 @@ void PlayingInput(float dt) {
     float x = 0.0f, y = 0.0f;
 
     float walkX = 0.0f, walkY = 0.0f;
-    if (GetVec2(g_MoveAction, x, y)) { WalkFromStick(x, y); walkX = x; walkY = y; }
+    if (g_OnRange) {
+        // CS2's player stays where they are: what is round them is not CS2's.
+        for (int i = kHeldForward; i <= kHeldRight; i++) SetHeldKey(i, false);
+        static double said = -100.0;
+        if (GetVec2(g_MoveAction, x, y) && x * x + y * y > 0.5f && NowSeconds() - said > 20.0) { said = NowSeconds(); SayOnce("You stay at the line here: step or turn to aim", 3.0); }
+    } else if (GetVec2(g_MoveAction, x, y)) { WalkFromStick(x, y); walkX = x; walkY = y; }
     else for (int i = kHeldForward; i <= kHeldRight; i++) SetHeldKey(i, false);
     g_WalkNow = sqrtf(walkX * walkX + walkY * walkY);
 

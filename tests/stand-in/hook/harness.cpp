@@ -954,9 +954,48 @@ static void BarrelRun(const char*which){const bool crash=strstr(which,"crash"),c
   printf("== switched off in the menu\n");g_sent.clear();g_heard=0;const auto Slow=[](int ms){DWORD t=GetTickCount();while(GetTickCount()-t<(DWORD)ms*2)Run(1);};PressRow(AfxVrSettings::kItemGunShots,Slow);val[L "trackpad/force"]=1;Slow(120);val[L "trackpad/force"]=0;Slow(150);EXPECT(Ini().find("gunShots=0")!=std::string::npos,"not kept");RunFor(6000);EXPECT(Sent("cs2vr_hello 0")==1&&Sent("cs2vr_hello 3")==1&&Sent("cs2vr_hello 4")==0,"hello 0: %d, 3: %d, 4: %d",Sent("cs2vr_hello 0"),Sent("cs2vr_hello 3"),Sent("cs2vr_hello 4"));
   EXPECT(Aim()==0,"the aim stays parallel");}
 }
+// ---- the practice range
+#include "MirvVrRange.h"
+static AfxVrRange::Place g_stands;                     // the room, as it was put round the pretend player
+static XrVector3f InRange(float x,float y,float z){const float in[3]={x,y,z};float o[3];g_stands.Out(in,o);return{o[0],o[1],o[2]};}
+// The hand turned until the crosshair, which is where the barrel points, is on it.
+static bool AimAtRange(XrVector3f to){float off=9;for(int k=0;k<14&&off>.012f;k++){Frames(10);const Lay*c=ByW(32);if(!c)return false;const XrVector3f p=c->pose.position;
+ const float a=sqrtf((p.x-hand[1].x)*(p.x-hand[1].x)+(p.z-hand[1].z)*(p.z-hand[1].z)),b=sqrtf((to.x-hand[1].x)*(to.x-hand[1].x)+(to.z-hand[1].z)*(to.z-hand[1].z));
+ const float y1=atan2f(-(p.x-hand[1].x),-(p.z-hand[1].z)),y2=atan2f(-(to.x-hand[1].x),-(to.z-hand[1].z)),p1=atan2f(p.y-hand[1].y,a),p2=atan2f(to.y-hand[1].y,b);
+ hand[1].yaw=AfxVrMath::NormalizeDegrees(hand[1].yaw+(y2-y1)*57.29578f);hand[1].pitch+=(p2-p1)*57.29578f;off=sqrtf((y2-y1)*(y2-y1)+(p2-p1)*(p2-p1))*b;}Frames(25);return off<=.03f;}
+static XrVector3f TargetAt(int i){using namespace AfxVrRange;return kBoard==kTargets[i].kind?InRange(kTargets[i].x,kBodyRings,DepthOf(i)):InRange(kTargets[i].x,kHang-kDrop,DepthOf(i));}
+struct Landed{int target=-9,points=-1;float along=0,x=0,y=0,z=0;int shots=0;};
+static int LogCount(const char*w){int n=0;for(size_t at=0;(at=g_log.find(w,at))!=std::string::npos;at++)n++;return n;}
+static Landed Shot(){const size_t from=g_log.size();facts.shotsFired++;facts.clip--;if(facts.clip<=0)facts.clip=30;Frames(8);Landed t;for(size_t at=from;(at=g_log.find("AFXVR: range: weapon",at))!=std::string::npos;at++){t.shots++;const char*p=strstr(g_log.c_str()+at,"target ");sscanf(p,"target %d, %d points, %f m, %f/%f/%f",&t.target,&t.points,&t.along,&t.x,&t.y,&t.z);}return t;}
+static int LitNow(){const size_t at=g_log.rfind("AFXVR: range: target ");int i=-1;if(at!=std::string::npos)sscanf(g_log.c_str()+at,"AFXVR: range: target %d is lit",&i);return i;}
+static void RangeRun(){using namespace AfxVrRange;printf("== practice range\n");g_quiet=true;
+ EXPECT(strstr(g_log.c_str(),"range: open")&&LogCount("range: open")==1,"not open");
+ facts.item=7;facts.weaponId=6002;facts.reloadingKnown=true;facts.feetKnown=true;facts.onGround=true;facts.stillFor=5000;Carry({7,4,42});head={0,0,.1f,1.6f,.05f};hand[1]={0,0,.17f,1.38f,-.3f};hand[0]={0,-20,-.25f,1.f,-.1f};
+ // the room goes round whoever recenters
+ {const Pose was=hand[1];const auto Slow=[](int ms){Wait(ms*2);};PressRow(AfxVrSettings::kItemRecenter,Slow);hand[1]=was;Wait(900);EXPECT(!ByW(1024),"menu stays");}
+ g_stands.at[0]=head.x;g_stands.at[1]=g_floorY;g_stands.at[2]=head.z;g_stands.yaw=0;
+ for(int i=0;i<kCount;i++){EXPECT(AimAtRange(TargetAt(i)),"cannot aim at %d",i);const Landed t=Shot();EXPECT(1==t.shots&&i==t.target,"at %d: %d shots, on %d at %.2f %.2f %.2f",i,t.shots,t.target,t.x,t.y,t.z);
+  if(kBoard==kTargets[i].kind)EXPECT(t.points>=8,"at the middle of %d: %d",i,t.points);Wait(300);}
+ // by its log a round is on; walking does nothing
+ keys.clear();val2[L "thumbstick"]={0,1};Frames(12);EXPECT(!KeyDown('W')&&!KeyDown('A'),"walks off the range");val2[L "thumbstick"]={0,0};Frames(5);
+ Wait(3300);EXPECT(strstr(g_log.c_str(),"range: a round of 10"),"no round");
+ int last1=-1;for(int n=0;n<kRoundTargets;n++){const int i=LitNow();EXPECT(i>=0&&i<kStartPlate&&i!=last1,"lit %d after %d",i,last1);last1=i;if(i<0)break;if(n==4){hand[1].pitch=25;Frames(30);const Landed t=Shot();EXPECT(-1==t.target,"a miss hits %d",t.target);}EXPECT(AimAtRange(TargetAt(i)),"cannot aim at %d",i);const Landed t=Shot();EXPECT(i==t.target,"lit %d, hit %d",i,t.target);Frames(4);}
+ {const size_t at=g_log.rfind("range: done in ");float s=0;int w=-1;EXPECT(at!=std::string::npos&&2==sscanf(g_log.c_str()+at,"range: done in %f s, %d beside",&s,&w)&&w==1&&s>3&&s<60,"the round: %.1f s, %d beside",s,w);}
+ // turned by the stick the room turns the other way round the player, and stays where it is
+ {const float was=AfxVr_YawOffsetDegrees();val2[R "thumbstick"]={1,0};Frames(4);val2[R "thumbstick"]={0,0};Frames(20);const float by=AfxVrMath::NormalizeDegrees(AfxVr_YawOffsetDegrees()-was);EXPECT(fabsf(by)>10,"did not turn: %.1f",by);const float h[3]={head.x,0,head.z};g_stands.Turn(-by*(float)M_PI/180,h);
+  for(int i:{1,4,6}){EXPECT(AimAtRange(TargetAt(i)),"turned: cannot aim at %d",i);const Landed t=Shot();EXPECT(i==t.target,"turned: at %d, on %d",i,t.target);Wait(200);}}
+ // the kick of the shot itself is not in it, that of the ones before is
+ {XrVector3f to=InRange(-3.6f,1.9f,-kEnd);EXPECT(AimAtRange(to),"cannot aim at the end");Wait(800);const Landed a=Shot();EXPECT(-1==a.target&&fabsf(a.z+kEnd)<.02f&&fabsf(a.y-1.9f)<.12f,"end: %d at %.2f %.2f %.2f",a.target,a.x,a.y,a.z);
+  val[R "trigger/value"]=1;Frames(3);kickPitch=-1.5f;const Landed b=Shot();Wait(120);const Landed c=Shot();val[R "trigger/value"]=0;kickPitch=0;printf("first %.2f, with its own kick %.2f, after it %.2f\n",a.y,b.y,c.y);EXPECT(fabsf(b.y-a.y)<.25f,"its own kick %.2f",b.y-a.y);EXPECT(c.y-a.y>.9f&&c.y-a.y<2.f,"kick of the last: %.2f",c.y-a.y);Wait(900);}
+ // a knife shoots nothing, and nothing is heard of a round that is thrown away
+ {const int n=LogCount("range: weapon");const int item=facts.item;facts.item=42;strcpy(facts.weapon,"weapon_knife");facts.weaponId=77;Frames(20);facts.shotsFired++;Frames(20);EXPECT(LogCount("range: weapon")==n,"a knife shoots");facts.item=item;strcpy(facts.weapon,"weapon_ak47");facts.weaponId=6002;Wait(400);}
+ // dead or on another map there is no range, and alive again there is
+ {facts.alive=false;facts.health=0;Wait(300);const int n=LogCount("range: weapon");facts.shotsFired++;Frames(10);facts.alive=true;facts.health=100;Wait(500);EXPECT(LogCount("range: weapon")==n,"shot while dead");EXPECT(AimAtRange(TargetAt(2)),"gone after a death");EXPECT(2==Shot().target,"other place after a death");
+  EXPECT(LogCount("range: open")==1,"opened twice");g_level="";cursorShowing=true;facts.valid=false;Wait(300);g_level="de_nuke";cursorShowing=false;facts.valid=true;Wait(600);EXPECT(LogCount("range: closed")==1,"still there on another map");const int m=LogCount("range: weapon");facts.shotsFired++;Frames(10);EXPECT(LogCount("range: weapon")==m,"shoots on another map");keys.clear();val2[L "thumbstick"]={0,1};Frames(6);EXPECT(KeyDown('W'),"cannot walk after the range");val2[L "thumbstick"]={0,0};Frames(3);}
+}
 int main(int argc,char**argv){bool hands=argc>1;if(argc>1&&!strncmp(argv[1],"with-",5)){g_with=argv[1]+5;if(g_with.back()=='+'){g_with.pop_back();g_withBelt=true;}else hands=false;}bool trouble=argc>1&&!strcmp(argv[1],"trouble"),knife=argc>1&&!strncmp(argv[1],"knife",5);g_plain=argc>1&&strstr(argv[1],"plain");
   setvbuf(stdout,0,_IONBF,0);
-  char me[MAX_PATH];GetModuleFileNameA(0,me,MAX_PATH);SetEnvironmentVariableA("AFXVR_OPENXR_LOADER",me);bool scene=argc>1&&!strncmp(argv[1],"scene",5);SetEnvironmentVariableA("AFXVR_MATCH",scene?"0":"1");SetEnvironmentVariableA("AFXVR_MENU_ROOM",scene?"1":"0");
+  char me[MAX_PATH];GetModuleFileNameA(0,me,MAX_PATH);SetEnvironmentVariableA("AFXVR_OPENXR_LOADER",me);bool scene=argc>1&&!strncmp(argv[1],"scene",5);SetEnvironmentVariableA("AFXVR_MATCH",scene?"0":"1");if(argc>1&&!strcmp(argv[1],"range"))SetEnvironmentVariableA("AFXVR_RANGE","1");SetEnvironmentVariableA("AFXVR_MENU_ROOM",scene?"1":"0");
   CreateDirectoryA("set",0);FILE*mk=fopen("set\\starting","w");fclose(mk);SetEnvironmentVariableA("AFXVR_SETTINGS","set");remove("set\\cs2vr.ini");remove("set\\menu-room");remove("set\\shots-off");if(argc>1&&!strcmp(argv[1],"barrel-crash")){FILE*f=fopen("set\\shots-off","w");fclose(f);}if(scene&&strstr(argv[1],"crash")){FILE*f=fopen("set\\menu-room","w");fclose(f);}{FILE*f=fopen("set\\cs2vr.ini","w");/* a detailed belt takes a tenth of a second a frame without a graphics card */if(!getenv("DETAIL"))fputs("gear=0\n",f);/* whose arms are whose: with CS2's own gun in the hand */if(argc>1&&!strcmp(argv[1],"body"))fputs("vrGun=0\n",f);if(getenv("INI"))fprintf(f,"%s\n",getenv("INI"));if(!(argc>1&&!strcmp(argv[1],"measure")))fputs("measureAsked=1\n",f);if(argc>1&&!strcmp(argv[1],"new"))fputs("autoReload=1\n",f);if(strcmp(argc>1?argv[1]:"","body")&&!getenv("BODY"))fputs("body=0\n",f);if(strcmp(argc>1?argv[1]:"","hold"))fputs("sway=0\n",f);if(argc>1&&!strcmp(argv[1],"rack-off"))fputs("rackWaste=0\n",f);if(!hands||g_plain)fputs(g_plain?"grenadeByHand=0\nknifeSwing=0\n":"belt=0\nhandReload=0\n",f);fclose(f);}
   WNDCLASSA wc={};wc.lpfnWndProc=DefWindowProcA;wc.lpszClassName="x";RegisterClassA(&wc);wnd=CreateWindowA("x","x",WS_POPUP|WS_VISIBLE,0,0,504,560,0,0,0,0);
   DXGI_SWAP_CHAIN_DESC sd={};sd.BufferCount=2;sd.BufferDesc.Width=504;sd.BufferDesc.Height=560;sd.BufferDesc.Format=DXGI_FORMAT_R8G8B8A8_UNORM;sd.BufferUsage=DXGI_USAGE_RENDER_TARGET_OUTPUT;sd.OutputWindow=wnd;sd.SampleDesc.Count=1;sd.Windowed=TRUE;D3D_FEATURE_LEVEL fl;
@@ -982,6 +1021,7 @@ int main(int argc,char**argv){bool hands=argc>1;if(argc>1&&!strncmp(argv[1],"wit
   if(argc>1&&!strcmp(argv[1],"hold")){Wait(800);HoldRun();printf("DONE fails=%d\n",g_fail);return g_fail?1:0;}
   if(argc>1&&!strncmp(argv[1],"rack",4)){Wait(800);RackRun(strstr(argv[1],"off"));printf("DONE fails=%d\n",g_fail);return g_fail?1:0;}
   if(argc>1&&!strncmp(argv[1],"barrel",6)){Wait(800);BarrelRun(argv[1]);printf("DONE fails=%d\n",g_fail);return g_fail?1:0;}
+  if(argc>1&&!strcmp(argv[1],"range")){Wait(800);RangeRun();printf("DONE fails=%d\n",g_fail);return g_fail?1:0;}
   if(argc>1&&!strcmp(argv[1],"radio")){Wait(800);RadioRun();printf("DONE fails=%d\n",g_fail);return g_fail?1:0;}
   if(argc>1&&!strncmp(argv[1],"with-",5)){With();printf("DONE fails=%d\n",g_fail);return g_fail?1:0;}
   if(const char*e=getenv("HGUN"))g_only=atoi(e);

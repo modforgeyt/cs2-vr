@@ -3,7 +3,7 @@
 Play Counter-Strike 2 in PC VR, against bots or on a private server. For Windows 10 and 11, and for
 Linux that runs Steam and SteamVR.
 
-**Version 1.1.0 has run in a real CS2 on a Quest 3. This one, 1.3.0, has not yet.** It has what came out of
+**Version 1.1.0 has run in a real CS2 on a Quest 3. This one, 1.4.0, has not yet.** It has what came out of
 that first run, and more. It builds and passes its tests against a stand-in for the game; how it feels in a headset
 is what your test is for. See What has been tried, below. On Linux read `LINUX.md` first: starting is a
 little different there.
@@ -32,7 +32,7 @@ SteamVR has to run before the mod does, or the game goes to Meta's.
 | | Tried | Not tried |
 |---|---|---|
 | Real CS2 | version 1.1.0, once | everything that is new since |
-| Headsets | version 1.1.0 on a Quest 3; 1.3.0 on a pretend one, with Index, Quest, Vive and Windows MR controllers | an Index, a Quest 2 and all others |
+| Headsets | version 1.1.0 on a Quest 3; 1.4.0 on a pretend one, with Index, Quest, Vive and Windows MR controllers | an Index, a Quest 2 and all others |
 | Windows | the starter, the updater and the unit tests, on GitHub's Windows Server 2022 and 2025, close relatives of Windows 10 and 11 | Windows 10 and 11 themselves |
 | Linux | the starter in Ubuntu 24.04's own Wine, with a pretend Steam and a pretend CS2; window sizes under KDE's, GNOME's and Sway's window managers | Proton, SteamVR on Linux, any real Linux PC |
 
@@ -57,15 +57,16 @@ SteamVR has to run before the mod does, or the game goes to Meta's.
 
 This is for Windows. For Linux see `LINUX.md`.
 
-1. Close CS2. Download `cs2vr-1.3.0.zip` and unzip all of it into a folder of its own, somewhere you can write to, like Documents.
+1. Close CS2. Download `cs2vr-1.4.0.zip` and unzip all of it into a folder of its own, somewhere you can write to, like Documents.
 2. Turn on the headset and start SteamVR. Wait until both controllers show as on.
 3. Run `cs2vr.exe`. Its window opens: pick a mode and a map, switch bots on or off, and press Start.
 4. Put the headset on once the window says that it has a picture.
 5. The first time, the mod asks you to stand straight, hold your arms out and pull both triggers. That gives
    your body its height and the length of your arms.
 
-**The window** also joins a server, opens CS2's own menu in VR, and has the graphics settings, the same ones
-as the menu in VR. It is a page in Edge or Chrome that only this PC can open. Without a browser, or with
+**The window** looks like CS2's own menu, with the map pictures of your installed CS2. Play starts a match, joins
+your server or opens CS2's own menu in VR. Settings has the graphics and the most used switches, the same ones as
+the menu in VR. Help has the buttons, and copies a report if something is wrong. It is a page in Edge or Chrome that only this PC can open. Without a browser, or with
 `cs2vr.exe --text`, the same is asked in the black window. `cs2vr.exe check` looks for problems without
 starting the game.
 
@@ -110,7 +111,7 @@ blink takes you there and back, and you look around with your head.
 
 - **If CS2 has no such scene,** as on some community maps, you get its normal window on a screen.
 - **If it is not clear which character is yours,** you stand still where CS2's camera is.
-- **Turn it off:** VR menu, Play page, Picking a side, side switch: Screen.
+- **Turn it off:** VR menu, Display page, Picking a side, side switch: Screen.
 - Players on a normal screen see it as always.
 
 ## CS2's main menu, from the inside
@@ -127,7 +128,7 @@ its pictures all come from your installed CS2.
 - **Matchmaking does not work**, because CS2 runs with `-insecure`. CS2 says so itself when you try.
 - **After a match:** VR menu, Play page, Leave this match brings you back to the room. If you leave
   another way you get the screen, and CS2's own menu in the VR menu takes you to the room.
-- **Turn it off:** VR menu, Play page, Main menu, Screen.
+- **Turn it off:** VR menu, Display page, Main menu: Screen.
 
 Nobody has seen CS2 load that room as a map yet. If it does not come up within a minute, or CS2
 closed while loading it last time, you keep CS2's real menu on the screen. If you press
@@ -142,7 +143,8 @@ headset and the two controllers, and the rest is worked out.
   triggers. It is kept on this PC. I play, on the same page, switches between standing and sitting.
 - **Hands and arms:** your hands are where the controllers are, and the elbows and shoulders follow.
   Fingers close with the grip and the trigger, and round whatever you hold: a gun, a magazine, the
-  radio, a pin.
+  radio, a pin. With Index and Quest controllers, a finger off the trigger lies straight along the gun, and your
+  empty hand can point and give a thumbs-up.
 - **Legs:** the knees bend when you crouch or sit, and the feet step when you walk or turn.
 - **CS2's own character:** the mod tries the one your player has, read from your installed game. If
   that does not work you get the mod's own CT or T body. `console.log` says which.
@@ -343,13 +345,19 @@ Your weapons are on your belt and in your hand, so the display does not repeat t
 the gun is not shown either. The number on your left hip is what you have left to reload with.
 
 It has CS2's look: its icons, opened in your installed CS2 while it runs, and the HUD color you chose there. An
-icon that cannot be read is drawn by the mod instead. The letters are Windows' own, because CS2's are sealed.
+icon that cannot be read is drawn by the mod instead. CS2's own letters are sealed, so the numbers are in a free font that is close to them.
 
 With both hands on a gun the wristband is turned away from you. Let go with the left hand for a look. The map stays
 dark while your gun is in front of it. While you are dead, or the left controller is off, it is at the top left.
 
-VR menu, Body page: Minimap puts it at the top left for good. Play page: Display in a match changes between this
+VR menu, Display page: Minimap puts it at the top left for good. Display in a match changes between this
 one and CS2's own, which has the rounds as well, and the other rows make it bigger and move its corners apart.
+
+### The VR menu
+
+It is set out like CS2's settings, and clicks with CS2's own menu sounds.
+Anywhere on a row with a box ticks it; elsewhere the arrows at both ends change the value. At the bottom of the Graphics page it says
+how fast the game runs in the headset and what holds it back.
 
 ### On the PC's screen
 
@@ -405,6 +413,7 @@ still, and it goes where you point.
 swings, the bomb's code or the belt off, turn auto reload on, choose how hard a knife swing has to be, work bolts and pumps after
 every shot, or stop a second pull of the slide from wasting a round. **Gun page:** how much a gun drifts in one hand. **Body page:** your body, whose arms hold the gun, and whether body and weapons are CS2's
 models or the mod's. **Play page:** stop showing your hands to others, or take the walkie-talkie off.
+**Display page:** what you see in a match, the minimap, the PC's screen, the main menu and picking a side.
 
 ## Test
 
@@ -460,7 +469,7 @@ addresses, so look it over first.
 - Every CS2 update can break this. It was made for the 16 December 2026 build (2000955).
 - The picture is made at the Index's size and shape, 2016 x 2240 for each eye at 100%. On another headset SteamVR
   fits it; Resolution in the VR menu makes it finer or lighter.
-- 80 fps is a target. Nobody has measured it yet.
+- 80 fps is a target. Nobody has measured it yet. The log has a line a minute that starts with `AFXVR: speed`.
 - Spread is off in bot matches the starter program sets up (`weapon_accuracy_nospread 1`),
   so shots go where the gun points. The gun still climbs.
 - The gun in your hand is drawn by the mod, from CS2's own model. If CS2 does not let its own be left out, you
@@ -504,12 +513,15 @@ addresses, so look it over first.
 ## If something goes wrong
 
 - Nothing in the headset: close CS2, check SteamVR shows the headset, run `cs2vr.exe check`.
-- SteamVR closed or crashed: start it again, then press `r` and Enter in the cs2vr window.
-- Game too slow: VR menu, Graphics, Preset, Performance. That also makes the belt simpler. It starts on
+- SteamVR closed or crashed: start it again, and the picture comes back by itself. On Linux, or if it does not, press
+  `r` and Enter in the cs2vr window.
+- Game too slow: the bottom of the VR menu's Graphics page says what holds it back. Preset, Performance is the first try. That also makes the belt simpler. It starts on
   Balanced on every card. An RTX 3090 has less to spare than an RTX 4080, so try Performance there first if it stutters.
   Some settings need a restart.
 - An update does not go in: the line says why. You can always download the zip by hand and unzip it
   over this folder; `settings` stays.
+- To tell somebody what is wrong: Help, Copy a report in the window. It has what the mod wrote down and your settings, and no
+  names, addresses or passwords. You paste it yourself; nothing is sent.
 - To undo all settings: delete the `settings` folder beside `cs2vr.exe`.
 
 ## Remove it

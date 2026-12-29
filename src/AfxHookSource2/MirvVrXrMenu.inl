@@ -369,6 +369,14 @@ std::string SpeedLine() {
     sprintf_s(line, "%.0f fps   game %.1f ms   card %.1f ms", g_SubmitFps, g_LastCpuMs, g_LastGpuMs);
     return line;
 }
+// The same for the page where something can be done about it.
+std::string SpeedAdvice() {
+    const char * advice = AfxVrSpeed::Advice(g_SubmitFps, (float)HeadsetRate(), g_LastCpuMs, g_LastGpuMs);
+    if (!advice[0]) return SpeedLine();
+    char line[128];
+    sprintf_s(line, "%.0f of %d fps. %s", g_SubmitFps, HeadsetRate(), advice);
+    return line;
+}
 
 void EngineThread_DrawText() {
     static double nextStatus = 0.0;
@@ -401,7 +409,7 @@ void EngineThread_DrawText() {
     state.status = AfxVrSettings::kPagePlay == g_VrMenuPage
         ? (g_Settings.server.empty() ? "No server yet: join one from cs2vr.exe first." : "My server: " + g_Settings.server)
         : AfxVrSettings::kPageBody == g_VrMenuPage ? AfxVrMeasure::Outcome(g_Settings.eyes, g_Settings.reach) + (g_Settings.eyes ? "" : ". Calibrate my body does it in two seconds.")
-        : SpeedLine();
+        : AfxVrSettings::kPageGraphics == g_VrMenuPage ? SpeedAdvice() : SpeedLine();
     MirvVrText::Picture picture;
     if (MirvVrText::DrawMenu(state, picture)) {
         std::lock_guard<std::mutex> lock(g_TextMutex);

@@ -20,6 +20,7 @@ theirs — in either direction.
 | [meshoptimizer](https://github.com/zeux/meshoptimizer) (its index and vertex decoders, commit 67a14bf) | inside `AfxHookSource2.dll`; source in `src/third-party/` | MIT, `hook\LICENSES\LICENSE-meshoptimizer.txt` | Unpacks CS2's own models while the game runs. |
 | Hand shape from [WebXR Input Profiles](https://github.com/immersive-web/webxr-input-profiles), `generic-hand` of `@webxr-input-profiles/assets` 1.0.20 | inside `AfxHookSource2.dll`; numbers in `src/AfxHookSource2/MirvVrHandMesh.h` | MIT, Copyright (c) 2019 Amazon: `hook\LICENSES\LICENSE-webxr-input-profiles.txt` | The shape of your hands. The gloves, skin and grips are the mod's own. |
 | [Zstandard](https://github.com/facebook/zstd) (its decoder, commit 9943ea1) | inside `AfxHookSource2.dll`; source in `src/third-party/` | BSD-3-Clause, `hook\LICENSES\LICENSE-zstd.txt` | The same. |
+| [Saira Condensed and Saira Semi Condensed](https://github.com/Omnibus-Type/Saira), and [Noto Sans](https://github.com/notofonts/latin-greek-cyrillic) | inside `AfxHookSource2.dll` and in `window\fonts.css`; source in `src/AfxHookSource2/MirvVrFonts.inl` | SIL Open Font License 1.1: `hook\LICENSES\LICENSE-saira.txt`, `LICENSE-noto-sans.txt` | The letters in the menus. Changed: only the letters that are needed, under the names Vrmenu Caps, Wide, Text and Strong. These copies stay under that same licence. |
 | [Detours](https://github.com/microsoft/Detours) and [RapidXML](https://rapidxml.sourceforge.net) | inside `AfxHookSource2.dll` | MIT; Boost or MIT: `hook\LICENSES\LICENSE-detours.txt`, `LICENSE-rapidxml.txt` | HLAE's own dependencies. |
 | The Rust libraries in HLAE's hook | inside `AfxHookSource2.dll` | each one's licence is in `hook\LICENSES\advancedfx\THIRDPARTY.yml` | HLAE's own dependencies. |
 | Small helper classes from Valve's Source SDK, in HLAE's changed version | inside `AfxHookSource2.dll`; not in this repository | Copyright Valve Corporation. Valve publishes that SDK for free mods, not for ones that are sold | How HLAE's code talks to the running game. |
@@ -29,8 +30,8 @@ files — and nothing here may be used to redistribute them. The records of the 
 experiments, in `docs/experiments`, have screenshots of the running game. Counter-Strike 2 has to be installed
 from Steam by whoever runs this.
 
-The mod can show CS2's own weapon models on the belt, CS2's own character as the player's body and CS2's own icons
-in the display. It opens them in the Counter-Strike 2
+The mod can show CS2's own weapon models on the belt, CS2's own character as the player's body, CS2's own icons
+in the display and its map pictures in the starter's window. It opens them in the Counter-Strike 2
 that is installed on the same PC, while the game runs, and only reads them: no copy of them is
 in this project, in a release, or left on the disk. How those files are laid out was learnt from
 [ValveResourceFormat](https://github.com/ValveResourceFormat/ValveResourceFormat) (MIT, commit

@@ -116,3 +116,14 @@ change made here.
   - The teams coming on, at the start and at a side switch: through the eyes of the player's own character, with a
     view that holds still. One setting puts both back on CS2's screen.
   - Fixed: after a respawn the view turned to where the character faces only when the next menu opened.
+- 1.4.0, after going through all of it:
+  - Every menu in the manner of CS2's own: the VR menu, body calibration, picking a side, and the starter's window, which has
+    the map pictures of the installed CS2. The VR menu has a new page, Display, and clicks with CS2's own sounds. The
+    letters are two free fonts that come with the mod, so they look the same on every PC.
+  - The hand that is drawn follows the fingers: off the trigger, pointing, and thumb up. Index and Quest controllers.
+  - The VR menu, the window and the log say how fast it runs and what holds it back.
+  - The picture comes back by itself after SteamVR was closed. SteamVR may also be started up to ten minutes late.
+  - The window copies a report, says when CS2 is newer than the build the mod was made for, and says when CS2 closed by itself.
+  - Fixed: a headset that takes only a few layers could lose the VR menu behind the display; one touch point
+    that SteamVR refuses no longer costs the other buttons; words that did not fit their buttons in the window. The log
+    names every field of CS2 that an update has moved, in one line.

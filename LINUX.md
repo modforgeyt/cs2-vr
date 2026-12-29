@@ -18,7 +18,7 @@ On CachyOS, Hello has "Install Gaming packages", or: `sudo pacman -S cachyos-gam
 
 ## Once
 
-1. Unzip all of `cs2vr-1.3.0.zip` into a folder in your home folder, like `~/cs2vr`.
+1. Unzip all of `cs2vr-1.4.0.zip` into a folder in your home folder, like `~/cs2vr`.
 2. In Steam, right-click Counter-Strike 2, Properties, **Compatibility**. Tick the box that forces a compatibility
    tool and pick **Proton 11.0**. On CachyOS `proton-cachyos` is as good: its OpenXR part already has a fix that
    the mod works around in Proton 11.0. Steam now downloads the Windows half of CS2, about 1.7 GB, and not the whole game again.
@@ -70,7 +70,8 @@ plain Wine only. If it does not work in Proton, it says so in one line and start
   OpenXR runtime. Then try Proton Experimental.
 - **SteamVR itself does not show the headset:** that comes before the mod. On an Index, try another DisplayPort
   and fewer USB devices.
-- **It stutters:** VR menu, Graphics, Preset, Performance. In SteamVR, set the resolution to 100%.
+- **SteamVR closed or crashed:** start it again, then press `r` and Enter in the terminal.
+- **It stutters:** the bottom of the VR menu's Graphics page says what holds it back. Preset, Performance is the first try. In SteamVR, set the resolution to 100%.
 
 For a report send `game/csgo/console.log` from CS2's folder and `settings/linux/proton.txt` and `last-start.txt`
 from the mod's. Look them over first: they can hold player names, server addresses and your user name.

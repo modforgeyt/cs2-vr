@@ -95,6 +95,9 @@ enum Thing {
     kRadioClipT, kRadioClipCt,       // what it hangs in
     kWatch,                          // the map's case: its face to y, the hand to x, nought where it lies on the arm
     kWatchStrapT, kWatchStrapCt,     // round an arm that is kArm thick each way, for its size to fit to the one there is
+    // For practice.
+    kTargetStand, kTargetPlate,      // a steel plate that swings, hung at nought, and what it hangs on
+    kTargetMan,                      // a board with rings on it, as high as a player, standing on nought
     kWeapon = 100,                   // and CS2's item number
     kMagazine = 1000,                // the same
     kBlock = 1999,                   // from -1 to 1 each way

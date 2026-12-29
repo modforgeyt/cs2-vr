@@ -1094,6 +1094,47 @@ void Bomb(const Pen & p) {
     }
 }
 
+// --- for practice ---------------------------------------------------------------------------------
+
+void TargetPlate(const Pen & p) {
+    const Pen face = p.In(Shift(0, -0.17f, 0)).In(About(0, 90));
+    face.With(kPaint, 0xe8e6e0).Lathe({ V2(0, 0.0060f), V2(0.148f, 0.0060f), V2(0.150f, 0.0040f), V2(0.150f, -0.0040f), V2(0.148f, -0.0060f), V2(0, -0.0060f) }, 56);
+    face.With(kPaint, 0xd0492c).Lathe({ V2(0.050f, 0.0060f), V2(0.050f, 0.0068f), V2(0.030f, 0.0068f), V2(0.030f, 0.0060f) }, 40);
+    face.With(kPaint, 0xd0492c).Lathe({ V2(0.108f, 0.0060f), V2(0.108f, 0.0068f), V2(0.088f, 0.0068f), V2(0.088f, 0.0060f) }, 56);
+    for (int s = -1; s <= 1; s += 2) p.With(kSteel).Box((float)s * 0.055f, -0.0250f, -0.0070f, 0.0090f, 0.0350f, 0.0025f, 0.0010f);
+}
+
+// The plate hangs at 1.45 m; nought is the floor under it.
+void TargetStand(const Pen & p) {
+    const Pen steel = p.With(kPaint, 0x3c4046);
+    for (int s = -1; s <= 1; s += 2) {
+        steel.Box((float)s * 0.215f, 0.73f, 0, 0.0160f, 0.73f, 0.0160f, 0.0020f);
+        steel.Box((float)s * 0.215f, 0.0150f, 0, 0.0200f, 0.0150f, 0.24f, 0.0020f);
+        for (int k = -1; k <= 1; k += 2) steel.In(Shift((float)s * 0.215f, 0.16f, (float)k * 0.095f)).In(About(0, (float)k * -38.0f)).Box(0, 0, 0, 0.0080f, 0.165f, 0.0080f, 0.0015f);
+    }
+    steel.Box(0, 1.465f, 0, 0.235f, 0.0160f, 0.0160f, 0.0020f);
+    p.With(kBare).Rod(V3(-0.075f, 1.45f, -0.004f), V3(0.075f, 1.45f, -0.004f), 0.0060f, 16, 0.0010f);
+}
+
+void TargetMan(const Pen & p) {
+    // A board cut to the outline of head and shoulders, on two feet of wood.
+    const Pen board = p.With(kPaper, 0xcfae78);
+    board.Box(0, 1.10f, 0, 0.225f, 0.36f, 0.0050f, 0.0040f);
+    board.Box(0, 1.60f, 0, 0.085f, 0.115f, 0.0050f, 0.0040f);
+    board.Box(0, 1.475f, 0, 0.150f, 0.030f, 0.0050f, 0.0040f);
+    const Pen face = p.In(Shift(0, 1.18f, 0)).In(About(0, 90));
+    static const float rings[3] = { 0.165f, 0.110f, 0.055f };
+    for (int i = 0; i < 3; i++) face.With(kPaint, 0x2a2a2c).Lathe({ V2(rings[i], 0.0050f), V2(rings[i], 0.0058f), V2(rings[i] - 0.006f, 0.0058f), V2(rings[i] - 0.006f, 0.0050f) }, 56);
+    face.With(kPaint, 0xd0492c).Lathe({ V2(0.020f, 0.0050f), V2(0.020f, 0.0058f), V2(0, 0.0058f) }, 32);
+    const Pen head = p.In(Shift(0, 1.615f, 0)).In(About(0, 90));
+    head.With(kPaint, 0x2a2a2c).Lathe({ V2(0.060f, 0.0050f), V2(0.060f, 0.0058f), V2(0.055f, 0.0058f), V2(0.055f, 0.0050f) }, 40);
+    head.With(kPaint, 0xd0492c).Lathe({ V2(0.014f, 0.0050f), V2(0.014f, 0.0058f), V2(0, 0.0058f) }, 28);
+    for (int s = -1; s <= 1; s += 2) {
+        p.With(kPaint, 0x8a6a42).Box((float)s * 0.150f, 0.42f, 0.0140f, 0.0200f, 0.42f, 0.0090f, 0.0015f);
+        p.With(kPaint, 0x8a6a42).Box((float)s * 0.150f, 0.0180f, 0, 0.0200f, 0.0180f, 0.24f, 0.0015f);
+    }
+}
+
 // In the gun: its top a little inside, leaning back at the bottom.
 void GunMagazine(const Pen & p, int item, float f, float u, float lean) {
     const MagazineOf * m = MagazineFor(item);
@@ -1162,6 +1203,9 @@ bool Draw(int thing, const Pen & p) {
     case kShellCardT: case kShellCardCt: ShellCard(p, kShellCardCt == thing); return true;
     case kBombStrapsT: case kBombStrapsCt: BombStraps(p, kBombStrapsCt == thing); return true;
     case kSlingT: case kSlingCt: Sling(p, kSlingCt == thing); return true;
+    case kTargetStand: TargetStand(p); return true;
+    case kTargetPlate: TargetPlate(p); return true;
+    case kTargetMan: TargetMan(p); return true;
     case kPin:
         // A ring to put a finger through, in the plane of x and y, and the pin behind it.
         p.With(kBare).Wire(Circle(V3(0, 0, 0), V3(1, 0, 0), V3(0, 1, 0), 0.0155f, 28), 0.0014f, true, 10);

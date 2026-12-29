@@ -130,7 +130,7 @@ change made here.
     that SteamVR refuses no longer costs the other buttons; words that did not fit their buttons in the window. The log
     names every field of CS2 that an update has moved, in one line.
 - 1.5.0:
-  - Shots start at the end of the barrel and go where it points, also over a wall or round a corner with the head behind it. Only on a private
+  - Shots start at the end of the barrel and go where it points, also over a wall or around a corner with the head behind it. Only on a private
     server with the VR add-on 1.2.0, which checks that an arm could reach there. On from the start; one setting puts shots back at the eyes.
     The aim is parallel to the barrel then, the server is told where the barrel is right before each shot, and the player's own tracers, holes
     and blood start there once the mod has seen from a few shots which of CS2's values is the place.

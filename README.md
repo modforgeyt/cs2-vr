@@ -262,7 +262,7 @@ CS2's recoil is untouched, in one hand or two. Two hands take nothing off it.
 ### Shooting from cover
 
 **New in 1.5.0, and not tried in real CS2.** CS2 fires from your eyes. With this on, a shot starts at the end of the
-barrel and goes where the barrel points. So you can hold a gun over a wall or round a corner, keep your head down, and
+barrel and goes where the barrel points. So you can hold a gun over a wall or around a corner, keep your head down, and
 guess where they are.
 
 - **Where it works:** on your own private server with the VR add-on 1.2.0, which is in the server kit 1.7.0. "Just me" in the

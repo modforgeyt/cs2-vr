@@ -55,20 +55,23 @@ static APART void Fire(int player, const Three & at, const Three & way, int weap
 }
 #endif
 
+// By way of a pointer that could change, so that no compiler makes the call a special one.
+static decltype(&Fire) volatile g_Fire = Fire;
+
 extern "C" __declspec(dllexport) void Shoot(float x, float y, float z, float wx, float wy, float wz, int seed) {
     // Not next to each other, as the caller's own would not be either.
     static struct { Three at; char between[600]; Three way; char after[600]; Three again; } here;
     here.at = { x, y, z }; here.way = { wx, wy, wz }; here.again = here.at;
     int gun = 7;
 #if SHOT_KIND == 2
-    Fire(1, &gun, 0.25f, 0.5f, seed, here.at, 1, here.way);
+    g_Fire(1, &gun, 0.25f, 0.5f, seed, here.at, 1, here.way);
 #elif SHOT_KIND == 3
     Block all = { 1, here.at, here.way, 0.25f, 0.5f, seed };
-    Fire(all, 1);
+    g_Fire(all, 1);
 #elif SHOT_KIND == 4
-    Fire(here.at, here.way, here.again, seed, 0.25f, 0.5f);
+    g_Fire(here.at, here.way, here.again, seed, 0.25f, 0.5f);
 #else
-    Fire(1, here.at, here.way, 7, 1, seed, 0.25f, 0.5f, &gun);
+    g_Fire(1, here.at, here.way, 7, 1, seed, 0.25f, 0.5f, &gun);
 #endif
     if (memcmp(&here.at, &here.again, sizeof(Three))) g_Told.calls = -1000;       // the caller's own has been changed
 }

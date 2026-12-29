@@ -303,6 +303,7 @@ endif()
 # Catching CS2's function for a shot, with the real Detours, against six made-up ones. Needs
 # Windows, and the folder of advancedfx for Detours: -DAFX_DIR=...
 if(WIN32 AND AFX_DIR)
+    file(TO_CMAKE_PATH "${AFX_DIR}" AFX_DIR)       # CMake reads a backslash as something else
     set(DETOURS ${AFX_DIR}/deps/release/Detours/src)
     add_executable(test-shots test-shots.cpp ../src/AfxHookSource2/MirvVrShots.cpp ${DETOURS}/detours.cpp ${DETOURS}/disasm.cpp ${DETOURS}/modules.cpp)
     target_include_directories(test-shots PRIVATE stand-in/shots ${AFX_DIR}/AfxHookSource2 ${AFX_DIR})

@@ -265,12 +265,14 @@ for ready in (True, False):
         check(v["state"] == "running" and "picture" in v["last"], "runs", v); check("CS2VR_PASSWORD=pass.w_1" in w.got("proton-env") and "pass.w_1" not in w.got("proton-got") + json.dumps(v), "the password arrives, unseen", w.got("proton-env"))
         check(ask(address, "/api/save", {"bots": 1}, key)[1]["settings"]["bots"] == 0, "nothing changes under a running game")
         ask(address, "/api/again", {}, key); check(real or (w.mod / "settings/linux/orders.txt").read_text() == "mirv_vr_xr start\n", "the picture again")
+        if real: (w.mod / "settings/shots").write_text("")          # as the hook does while shots start at the barrel
         w.end_game("c0000005")
         for _ in range(300):
             v = ask(address, "/api/state", {}, key)[1]
             if v["state"] == "idle": break
             time.sleep(0.1)
         check(v["state"] == "idle" and ("CS2 crashed (0xc0000005)" in v["problem"] if real else not v["problem"]), "ends with the game, and says when that crashed", v)
+        if real: check("so that is off now" in v["problem"] and v["settings"]["gunShots"] == 0 and "gunShots=0" in (w.mod / "settings/cs2vr.ini").read_text() and (w.mod / "settings/shots-off").exists() and not (w.mod / "settings/shots").exists(), "and shots from the barrel are off after it", v)
         svg = b"<svg>dust</svg>"; one = lambda name, at, size: name + b"\0" + struct.pack("<IHHIIH", 0, 0, 0, at, size, 0xffff)
         tree = b"vsvg_c\0panorama/images/map_icons\0" + one(b"map_icon_de_dust2", 3, len(svg) + 4) + one(b"map_icon_de_far", 999, 9) + b"\0\0\0"
         (w.game / "game/csgo/pak01_000.vpk").write_bytes(b"abc\1\2" + svg + b"\0\0"); (w.game / "game/csgo/pak01_dir.vpk").write_bytes(struct.pack("<7I", 0x55aa1234, 2, len(tree), 0, 0, 0, 0) + tree)
@@ -297,7 +299,10 @@ check("CS2VR_PASSWORD=se_cr.et-1" in w.got("proton-env") and "se_cr.et-1" not in
 if real: check(w.wait_for("command.txt") and "+password se_cr.et-1 +connect 192.168.1.20:27015" in w.got("command.txt"), "CS2 is told", w.got("command.txt"))
 for f in (w.mod / "settings").rglob("*"):
     if f.is_file(): check(b"se_cr.et-1" not in f.read_bytes(), f"not kept in {f.name}")
-w.end_game(); t.close(); w.close()
+if real: (w.mod / "settings/shots").write_text("")
+w.end_game(); t.close()
+if real: check(not (w.mod / "settings/shots").exists() and not (w.mod / "settings/shots-off").exists() and "gunShots=1" in (w.mod / "settings/cs2vr.ini").read_text(), "an ordinary end leaves shots from the barrel on")
+w.close()
 
 case("a first time: the two steps, then SteamVR")
 w = World(windows=False, option=False, running=False); w.launch = f'bash "{w.script}" %command%'; w.tool("steam", w.pretend_steam()); t = Window(w, "menu")

@@ -104,7 +104,7 @@ if args.edge:
     # The page alone, with a made-up answer for a program: every word inside what it is in, in the
     # letters that Windows has. What sticks out is written into the page, and Edge prints that.
     print("- every word has room")
-    keys = "preset resolution msaa shadows textures particles occlusion shaders gear showFps bots autoReload mirror seated autoUpdate".split()
+    keys = "preset resolution msaa shadows textures particles occlusion shaders gear showFps bots autoReload mirror seated gunShots autoUpdate".split()
     base = {"system": "windows", "version": "9.99.99", "server": "", "settings": dict.fromkeys(keys, 1), "note": "", "speed": "", "problem": "", "last": "", "log": [], "steps": None, "state": "idle"}
     long = "CS2 was updated after this version of the mod was made. If VR does not work now, wait for the mod's next version."
     cases = {"ready": base, "all of it": dict(base, note=long, problem=long, log=["x" * 390, "y y " * 90], speed="71 of 90 frames a second (lowest 48). The graphics card is the limit: lower the resolution."),

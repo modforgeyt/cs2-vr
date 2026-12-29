@@ -1291,6 +1291,7 @@ int wmain(int argc, wchar_t ** argv) {
     if (WAIT_OBJECT_0 == WaitForSingleObject(child.hProcess, fromWindow ? INFINITE : 0)) {
         PutPlayerFilesBack(playerFiles);
         DWORD ended = 0;
+        bool shots = false;
         const bool crashed = GetExitCodeProcess(child.hProcess, &ended) && WasCrash(ended);
         if (FileExists(shotsMark)) {
             DeleteFileW(Widen(shotsMark).c_str());
@@ -1301,13 +1302,15 @@ int wmain(int argc, wchar_t ** argv) {
                 after.gunShots = false;
                 WriteTextFile(settingsFile, AfxVrSettings::Serialize(after));
                 WriteTextFile(shotsOff, "");
-                Say("note  ", kShotsOff);
+                shots = true;
             }
         }
         if (crashed) {
             char number[16];
             snprintf(number, sizeof(number), "0x%08lx", (unsigned long)ended);
-            Say("STOP  ", std::string("CS2 crashed (") + number + "). If it does that again, copy a report in the mod's window and send it.");
+            Say("STOP  ", std::string("CS2 crashed (") + number + (shots
+                ? ") while your shots started at the barrel, so that is off now. Copy a report in the mod's window and send it."
+                : "). If it does that again, copy a report in the mod's window and send it."));
         }
     }
 

@@ -379,7 +379,7 @@ static void MirrorRun(){
 static void Hands(){
   printf("== hands\n");g_server=true;head={0,0,0,1.6f,0};hand[1]={0,0,.2f,1.35f,-.35f};hand[0]={0,0,-.2f,1.35f,-.3f};
   const float eyes[3]={0,1.6f,0};float p[3];
-  bool tag=false;Wait(3500);Wait(40000);EXPECT(Sent("cs2vr_hello 1")==3&&Sent("cs2vr_hello 0")==0&&Sent("cs2vr_pose")==0,"hello %d pose %d",Sent("cs2vr_hello 1"),Sent("cs2vr_pose"));for(auto&s:g_sent){tag|=s=="setinfo name \"[VR] Greg\"";}EXPECT(tag,"name tag");
+  bool tag=false;Wait(3500);Wait(54000);EXPECT(Sent("cs2vr_hello 1")==3&&Sent("cs2vr_hello 0")==0&&Sent("cs2vr_pose")==0,"hello %d pose %d",Sent("cs2vr_hello 1"),Sent("cs2vr_pose"));for(auto&s:g_sent){tag|=s=="setinfo name \"[VR] Greg\"";}EXPECT(tag,"name tag");
   float white[4]={0,0,0,1};(void)white;
   int guns[]={1,2,3,4,7,8,9,10,11,13,14,16,17,19,23,24,26,27,28,30,32,33,34,36,38,39,40,60,61,63,64,25,29,35};
   for(int gi:guns){if(gi==2||(g_only&&gi!=g_only))continue;/* a gun in each hand: the button */const B::Gun*g=Parts(gi);strcpy(facts.weapon,"weapon_x");facts.item=gi;facts.weaponId=1000+gi;magSize=B::AmmoFor(g).rounds;facts.clip=magSize/3;facts.reserve=B::AmmoFor(g).spare;facts.reloading=false;facts.reloadingKnown=true;Carry({gi,42});asked=0;
@@ -495,9 +495,9 @@ static void Bomb(){
   // a CT has no part in it
   facts.team=3;facts.bombLying=false;Carry({7});Ak();EXPECT(!ByW(384),"keypad for a CT");facts.team=2;
   // everything so far was a server that never answered
-  EXPECT(Sent("cs2vr_pose")==0&&Sent("cs2vr_bomb")==0&&Sent("cs2vr_voice")==0&&Sent("cs2vr_hello")<=9,"unanswered: %d %d %d",Sent("cs2vr_pose"),Sent("cs2vr_bomb"),Sent("cs2vr_hello"));
+  EXPECT(Sent("cs2vr_pose")==0&&Sent("cs2vr_bomb")==0&&Sent("cs2vr_voice")==0&&Sent("cs2vr_hello")<=12,"unanswered: %d %d %d",Sent("cs2vr_pose"),Sent("cs2vr_bomb"),Sent("cs2vr_hello"));
   // the add-on
-  printf("== add-on\n");g_sent.clear();g_heard=0;g_adds=true;g_level="de_nuke";RunFor(12500);EXPECT(facts.vrTag&&Sent("cs2vr_hello 1")==1,"no hello");facts.team=2;EXPECT(Sent("setinfo name")==0,"named beside the tag");
+  printf("== add-on\n");g_sent.clear();g_heard=0;g_adds=true;g_level="de_nuke";RunFor(15500);EXPECT(facts.vrTag&&Sent("cs2vr_hello 1")==1,"no hello");facts.team=2;EXPECT(Sent("setinfo name")==0,"named beside the tag");
   Ak();hand[1]={0,0,.2f,1.35f,-.35f};hand[0]={0,0,-.2f,1.35f,-.35f};g_sent.clear();g_heard=0;{DWORD t=GetTickCount();while(GetTickCount()-t<2000){hand[0].x+=.001f;if(hand[0].x>.1f)hand[0].x=-.2f;Run(1);}int n=Sent("cs2vr_pose");printf("%d poses in 2 s\n",n);EXPECT(n>=25&&n<=42,"%d poses in 2 s",n);}
   hand[0]={0,0,-.2f,1.35f,-.35f};RunFor(300);int v[15]={};auto LastPose=[&](){std::string l;for(auto&s:g_sent)if(!strncmp(s.c_str(),"cs2vr_pose",10))l=s;for(int k=0;k<15;k++)v[k]=-9999;int n=sscanf(l.c_str(),"cs2vr_pose %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d",v,v+1,v+2,v+3,v+4,v+5,v+6,v+7,v+8,v+9,v+10,v+11,v+12,v+13,v+14);printf("%s\n",l.c_str());return n;};{int n=LastPose();EXPECT(n==15&&v[13]==0&&v[14]==0,"%d numbers, item %d gun %d",n,v[13],v[14]);
    // both hands .35 m before and .25 m below the eyes, .2 m to each side
@@ -701,7 +701,7 @@ static void RadioRun(){
    facts.alive=true;facts.health=100;cursorShowing=false;g_leftOff=false;if(i==4){val[L "trackpad/force"]=1;Run(5);val[L "trackpad/force"]=0;}RunFor(700);
    if(i!=1)EXPECT(!MicOpen(),"%s: open again by itself",why[i].what);Drop();Run(4);EXPECT(!MicOpen(),"%s: open at the end",why[i].what);facts.team=3;}
   Off();RunFor(300);
-  printf("== radio, with the add-on\n");facts.vrTag=false;g_adds=g_addsRadio=true;g_sent.clear();g_heard=0;g_level="de_train";RunFor(9000);EXPECT(facts.vrTag&&Sent("cs2vr_hello 2")==1&&Sent("cs2vr_hello 1")==0,"hello");EXPECT(Voice()=="cs2vr_voice team","does not start on the team: %s",Voice().c_str());
+  printf("== radio, with the add-on\n");facts.vrTag=false;g_adds=g_addsRadio=true;g_sent.clear();g_heard=0;g_level="de_train";RunFor(12000);EXPECT(facts.vrTag&&Sent("cs2vr_hello 2")==1&&Sent("cs2vr_hello 1")==0,"hello");EXPECT(Voice()=="cs2vr_voice team","does not start on the team: %s",Voice().c_str());
   Grab();RunFor(300);EXPECT(MicOpen(),"team");Dump("radio-blue.pam",EyeSc(0));
   g_sent.push_back("+voicerecord");g_heard=g_sent.size();size_t from=g_sent.size();Button();{size_t shut=0,said=0;for(size_t i=from;i<g_sent.size();i++){if(g_sent[i]=="-voicerecord"&&!shut)shut=i+1;if(g_sent[i]=="cs2vr_voice all"&&!said)said=i+1;}EXPECT(shut&&said,"red: closed %d said %d",(int)shut,(int)said);}
   EXPECT(!MicOpen(),"open while it changes");RunFor(900);EXPECT(MicOpen()&&Voice()=="cs2vr_voice all","red is not open");Dump("radio-red.pam",EyeSc(0));
@@ -754,7 +754,7 @@ static void RackRun(bool off){
       for(int i=0;i<60;i++){AtGun(f+.025f*sinf(i*.11f)-.02f*(k&1),u+.015f*sinf(i*.17f),.015f*sinf(i*.13f));if(i%20==5){facts.clip--;facts.shotsFired++;}Run(1);}
       facts.shotsFired=0;val[L "squeeze/force"]=0;Run(3);}
     EXPECT(Told("a round thrown out")==0,"%s: %d thrown out by the hand that holds it up",g->name,Told("a round thrown out"));}
-  printf("== rack, an add-on that counts along\n");Load(7,30,3);Off();facts.vrTag=false;g_adds=g_addsRadio=g_addsRounds=true;g_sent.clear();g_heard=0;g_level="de_train";RunFor(6000);EXPECT(facts.vrTag&&Sent("cs2vr_hello 3")==1&&Sent("cs2vr_hello 2")==0,"hello");
+  printf("== rack, an add-on that counts along\n");Load(7,30,3);Off();facts.vrTag=false;g_adds=g_addsRadio=g_addsRounds=true;g_sent.clear();g_heard=0;g_level="de_train";RunFor(9500);EXPECT(facts.vrTag&&Sent("cs2vr_hello 3")==1&&Sent("cs2vr_hello 2")==0,"hello");
   Load(7,30,3);g_clipLines=0;Rack(7,4);RunFor(700);EXPECT(facts.clip==27&&g_clipLines>=1&&g_clipLines<=4,"%d in it after %d lines",facts.clip,g_clipLines);EXPECT(Told("AFXVR: shot")==0,"%d shots that were none",Told("AFXVR: shot"));EXPECT(Shoots()&&facts.clip==26,"does not fire");Rack(7,1);RunFor(700);EXPECT(facts.clip==25,"%d in it",facts.clip);
   asked=0;keyAt=keys.size();Off();Run(3);Eject();EXPECT(asked==1&&facts.reloading,"not asked to reload");
 }

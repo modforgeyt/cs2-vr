@@ -131,7 +131,7 @@ jobs:
           if ($LASTEXITCODE) { throw 'launcher' }
           & build/launcher/Release/cs2vr.exe --help
           if ($LASTEXITCODE) { throw 'cs2vr --help' }
-          cmake -S tests -B build/tests -A x64
+          cmake -S tests -B build/tests -A x64 "-DAFX_DIR=$env:GITHUB_WORKSPACE/advancedfx"
           cmake --build build/tests --config Release
           & build/tests/Release/test-shaders.exe
           ctest --test-dir build/tests -C Release --output-on-failure

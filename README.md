@@ -3,7 +3,7 @@
 Play Counter-Strike 2 in PC VR, against bots or on a private server. For Windows 10 and 11, and for
 Linux that runs Steam and SteamVR.
 
-**Version 1.1.0 has run in a real CS2 on a Quest 3. This one, 1.4.0, has not yet.** It has what came out of
+**Version 1.1.0 has run in a real CS2 on a Quest 3. This one, 1.5.0, has not yet.** It has what came out of
 that first run, and more. It builds and passes its tests against a stand-in for the game; how it feels in a headset
 is what your test is for. See What has been tried, below. On Linux read `LINUX.md` first: starting is a
 little different there.
@@ -32,7 +32,7 @@ SteamVR has to run before the mod does, or the game goes to Meta's.
 | | Tried | Not tried |
 |---|---|---|
 | Real CS2 | version 1.1.0, once | everything that is new since |
-| Headsets | version 1.1.0 on a Quest 3; 1.4.0 on a pretend one, with Index, Quest, Vive and Windows MR controllers | an Index, a Quest 2 and all others |
+| Headsets | version 1.1.0 on a Quest 3; 1.5.0 on a pretend one, with Index, Quest, Vive and Windows MR controllers | an Index, a Quest 2 and all others |
 | Windows | the starter, the updater and the unit tests, on GitHub's Windows Server 2022 and 2025, close relatives of Windows 10 and 11 | Windows 10 and 11 themselves |
 | Linux | the starter in Ubuntu 24.04's own Wine, with a pretend Steam and a pretend CS2; window sizes under KDE's, GNOME's and Sway's window managers | Proton, SteamVR on Linux, any real Linux PC |
 
@@ -58,7 +58,7 @@ SteamVR has to run before the mod does, or the game goes to Meta's.
 
 This is for Windows. For Linux see `LINUX.md`.
 
-1. Close CS2. Download `cs2vr-1.4.0.zip` and unzip all of it into a folder of its own, somewhere you can write to, like Documents.
+1. Close CS2. Download `cs2vr-1.5.0.zip` and unzip all of it into a folder of its own, somewhere you can write to, like Documents.
 2. Turn on the headset and start SteamVR. Wait until both controllers show as on.
 3. Run `cs2vr.exe`. Its window opens: pick a mode and a map, switch bots on or off, and press Start.
 4. Put the headset on once the window says that it has a picture.
@@ -241,7 +241,7 @@ Every gun can be held in one hand. What differs is how still it is.
 - **Take hold:** put your left hand on the front of the gun, where the handguard is. It buzzes. Squeeze
   the grip and keep it squeezed. On a pistol, squeeze round the right hand.
 - The gun then points along the line between your two hands. A pistol still goes by the right one.
-- **Crouch** with the left trigger while both hands are on the gun, or crouch yourself.
+- **Crouch** with the left trigger while both hands are on the gun, or go down yourself.
 - The drift is in the gun itself: shots go where you see it point, also with spread turned off. Big
   guns drift most, and walking makes it worse.
 - **How much:** VR menu, Gun page, Gun in one hand: Steady, A little shaky, Shaky or Very shaky.
@@ -258,6 +258,30 @@ Every gun can be held in one hand. What differs is how still it is.
 - If the left controller is off, no gun drifts, and the right trigger has the rounds of both Berettas.
 
 CS2's recoil is untouched, in one hand or two. Two hands take nothing off it.
+
+### Shooting from cover
+
+**New in 1.5.0, and not tried in real CS2.** CS2 fires from your eyes. With this on, a shot starts at the end of the
+barrel and goes where the barrel points. So you can hold a gun over a wall or round a corner, keep your head down, and
+guess where they are.
+
+- **Where it works:** on your own private server with the VR add-on 1.2.0, which is in the server kit 1.7.0. "Just me" in the
+  kit's window is such a server on this PC, with bots. In a bot match without a server, on an older add-on and on anybody
+  else's server, shots start at your eyes as before.
+- **It is on from the start.** To turn it off: Settings, Shots start at the barrel in the window, or VR menu, Gun page, Shots
+  start at. The line under that page says what it is doing right now.
+- **Blind is blind:** while your gun is behind something, there is no crosshair and nothing else that says what it points at.
+- **Not through walls:** your arm has to have a real way there, over or round the edge, and no further than an arm reaches. The
+  server checks that for each shot. If it is not so, that shot starts at your eyes.
+- **It needs a few shots first.** The server and the mod each find CS2's own numbers for a shot by watching a few calm ones.
+  Until those are clear nothing is moved. If they never are, the menu and `console.log` say so.
+- **After a crash** of CS2 while it was on, it is off at the next start, and the window says so.
+- **Two hands, one hand, Dual Berettas:** all the same, each Beretta from its own barrel. Guns that shake in one hand still do.
+- Through a scope, shots go where the scope looks, from your eyes. Knife, Zeus and grenades are as before.
+
+**Crouching for real:** go down in your room by more than a foot, and your player crouches in CS2 too, so that others do
+not see your head over the wall. If you sit down to rest, press Recenter on the VR menu's Play page. To turn it off:
+Body page, Crouch when I really do. It is off by itself when you play sitting.
 
 ### Reloading
 
@@ -421,7 +445,7 @@ still, and it goes where you point.
 
 **VR menu, Reload page:** move the belt up or down, turn hand reloading, grenade pins, knife
 swings, the bomb's code or the belt off, turn auto reload on, choose how hard a knife swing has to be, work bolts and pumps after
-every shot, or stop a second pull of the slide from wasting a round. **Gun page:** how much a gun drifts in one hand. **Body page:** your body, whose arms hold the gun, and whether body and weapons are CS2's
+every shot, or stop a second pull of the slide from wasting a round. **Gun page:** where shots start, and how much a gun drifts in one hand. **Body page:** crouching for real, your body, whose arms hold the gun, and whether body and weapons are CS2's
 models or the mod's. **Play page:** stop showing your hands to others, or take the walkie-talkie off.
 **Display page:** what you see in a match, the minimap, the PC's screen, the main menu and picking a side.
 
@@ -469,9 +493,13 @@ Start a match in Practice, first with bots off, and stop at the first check that
     hold still?
 18. On the server, grab the radio and talk to a friend on your team. Let go: they must hear nothing. With the
     VR add-on, switch to red and ask somebody on the other side.
+19. On your own server, "Just me" with bots: fire a few calm single shots from different places. Does the line at the bottom of the
+    VR menu's Gun page say that shots start at the barrel? Then hold the gun over a low wall with your head
+    behind it: is the crosshair gone, do the bullets land beyond the wall, and do the tracers come out of the gun?
+20. Go down on your knees: does your player crouch, and does the floor stay where it is?
 
 Then close the game and send back `game\csgo\console.log`. It has the frame timing, a line for
-each shot and a line for each step of a reload. It can also hold player names and server
+each shot, what became of shots from the barrel, and a line for each step of a reload. It can also hold player names and server
 addresses, so look it over first.
 
 ## Known limits
@@ -514,8 +542,10 @@ addresses, so look it over first.
   is meant to change that, and has not been tried with this version yet.
 - The keypad and the note are flat pictures with drawn relief. CS2 still plays its own typing on the bomb.
 - The revolver fires after you hold the trigger for a moment. B fans it.
-- Very close up, trust the crosshair and not the barrel: CS2 fires from your eye, and your hand
-  is beside it. The two meet about 50 feet out.
+- Where shots start at your eyes, trust the crosshair and not the barrel very close up: your hand is beside your eye, and the
+  two lines meet about 50 feet out. Where they start at the barrel, the two are one.
+- Shots from the barrel depend on two functions of CS2 that nobody has documented. A CS2 update can move them. Then
+  shots start at your eyes until there is a new version.
 - Through a scope you see a flat, enlarged picture in front of you.
 - The VR menu, the scope, thrown grenades and joining a server from inside VR are in this
   version but untested.

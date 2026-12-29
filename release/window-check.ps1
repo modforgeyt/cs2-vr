@@ -1,6 +1,6 @@
 # Checks the window of cs2-private-server on a real, disposable Windows (GitHub's windows-latest), with its own
 # Windows PowerShell 5.1, cmd.exe and Edge. A small stand-in takes the place of cs2.exe. Not part of the kit.
-#   powershell -NoProfile -ExecutionPolicy Bypass -File window-check.ps1 -Zip cs2-private-server-1.3.0.zip
+#   powershell -NoProfile -ExecutionPolicy Bypass -File window-check.ps1 -Zip cs2-private-server-1.6.0.zip
 # It sets HKCU\Software\Valve\Steam and ends cs2.exe, so never run it on a PC that has Steam.
 param([Parameter(Mandatory = $true)][string]$Zip, [string]$Fake = '')
 $ErrorActionPreference = 'Stop'
@@ -41,6 +41,7 @@ function Post([string]$name, $body = @{}, [string]$key = '') {
 }
 function State { $script:Now = Post 'state' @{} $script:Key; $script:Now.state }
 
+function Network([string]$who) { @(& "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "$Kit\network.ps1" $who "$g\bin\win64\cs2.exe") }
 "Windows PowerShell $($PSVersionTable.PSVersion), $([Environment]::OSVersion.VersionString)"
 # As a double-click does it. Its answer 0 means that a browser really opened the page and used the one-time key.
 $p = Start-Process -FilePath "$env:SystemRoot\System32\cmd.exe" -ArgumentList '/d', '/s', '/c', "`"`"$Kit\start-server.cmd`" < nul > `"$T\start.txt`" 2>&1`"" -PassThru -WindowStyle Hidden
@@ -66,6 +67,16 @@ $rules = [IO.File]::ReadAllText("$g\csgo\cfg\cs2private\rules_casual.cfg"); Is (
 [void](Post 'stop' @{} $Key); Is (Wait-For { (State) -eq 'idle' }) 'stops it'; Is ((Told) -match "quit\n" -and -not (Get-Process cs2 -ErrorAction SilentlyContinue)) 'by quit' (Told)
 [void](Post 'start' @{ who = 'solo'; mode = 'casual'; map = 'de_nuke'; bots = $true } $Key); [void](Wait-For { Get-Process cs2 -ErrorAction SilentlyContinue }); [void](Post 'stop' @{} $Key)
 Is ((Wait-For { (State) -eq 'idle' }) -and -not (Get-Process cs2 -ErrorAction SilentlyContinue)) 'stops one that is still starting'
+# Windows' own answers about the network and its firewall, here for a made-up cs2.exe
+if (Get-Command New-NetFirewallRule -ErrorAction SilentlyContinue) { try {
+    $clock = [Diagnostics.Stopwatch]::StartNew(); $a = Network 'lan'; "network.ps1 took $([int]$clock.Elapsed.TotalSeconds) seconds:"; $a
+    Is (@($a | Where-Object { $_ -match '^address \d+\.\d+\.\d+\.\d+$' }).Count -eq 1 -and -not @($a | Where-Object { $_ -notmatch '^(address|NOTE:) ' })) 'finds the address on the network' ($a -join ' | ')
+    $rule = @{ Program = "$g\bin\win64\cs2.exe"; Direction = 'Inbound'; Action = 'Block'; DisplayName = 'window check'; Profile = 'Any' }
+    [void](New-NetFirewallRule @rule); $a = Network 'lan'; Is (@($a | Where-Object { $_ -like 'NOTE: Windows Firewall blocks this server*' }).Count -eq 1) 'sees that the firewall blocks it' ($a -join ' | ')
+    $a = Network 'friends'; Is (@($a).Count -eq 1 -and "$a" -like 'NOTE: Windows Firewall blocks*') 'also for friends elsewhere' ($a -join ' | ')
+} catch { Is $false 'the network checks' $_ } finally { Remove-NetFirewallRule -DisplayName 'window check' -ErrorAction SilentlyContinue } } else { 'skipped: the network checks, 3' }
+Is ($Now.last.map -eq 'de_nuke' -and (Test-Path "$D\last-choices.json")) 'keeps the last choices' ($Now | ConvertTo-Json -Compress)
+[void](Post 'password' @{} $Key); Is (-not (Test-Path "$D\password.txt") -and (State) -eq 'idle' -and -not $Now.saved) 'forgets the password when asked'
 Is ($Now.log.Count -gt 0) 'messages' ; ($Now.log -join "`n")
 "$($n - $bad) of $n"
 Get-Process cs2, msedge -ErrorAction SilentlyContinue | Stop-Process -Force

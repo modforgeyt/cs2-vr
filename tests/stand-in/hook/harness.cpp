@@ -421,7 +421,7 @@ static void Hands(){
    if(!g_plain)Pins();
    strcpy(facts.weapon,"weapon_ak47");facts.item=7;facts.weaponId=6000;facts.clip=30;Step(10);}
   // turned right round: the belt comes along
-  head.pitch=0;for(int i=0;i<200;i++){head.yaw=170;Step(1);}float back=170;B::ToRoom(B::SlotPlace(B::kSlotPistol,.62f),eyes,back,p);Put(1,p);Step(4);EXPECT(ByW(640),"belt did not turn");
+  head.pitch=0;for(int i=0;i<200;i++){head.yaw=170;Step(1);}float back=170;Carry({7,4});B::ToRoom(B::SlotPlace(B::kSlotPistol,.62f),eyes,back,p);Put(1,p);Step(4);EXPECT(ByW(640),"belt did not turn");
   // the left controller switched off: the button reloads
   // dead: nothing drawn, nothing taken
   facts.alive=false;facts.health=0;Step(10);EXPECT(Coloured(EyeSc(0),0)==0,"belt on a dead player");EXPECT(!ByW(640),"words for a dead player");

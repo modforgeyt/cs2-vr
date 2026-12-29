@@ -140,7 +140,7 @@ static void TestReport() {
     CHECK("to (address), no" == CleanLine("to 192.168.1.20:27015, no") && "(address)" == CleanLine("10.0.0.5") && "from (address)." == CleanLine("from 1.2.3.4."));
     CHECK("HLAE 2.194.0, 1.5 m, 88.5/3.25" == CleanLine("HLAE 2.194.0, 1.5 m, 88.5/3.25") && "1.2.3.4.5" == CleanLine("1.2.3.4.5"));
     CHECK("cs2.exe +connect (address) -w 1" == CleanLine("cs2.exe +connect my.server.org:27015 -w 1") && "+connect (address)" == CleanLine("+connect a"));
-    std::string log = "noise\n12/28 AFXVR: one\r\nGregory connected\n";
+    std::string log = "noise\n12/28 AFXVR: one\r\nSomebody connected\n";
     CHECK((std::vector<std::string>{ "AFXVR: one" }) == ModLines(log) && ModLines("").empty() && LastSpeed(log).empty());
     log += "AFXVR: speed: 71 of 90 frames a second. | game 3\nAFXVR: speed: 88 of 90 frames a second (lowest 80). | game 5.1 ms\nAFXVR: two";
     CHECK("88 of 90 frames a second (lowest 80)." == LastSpeed(log));
@@ -150,7 +150,7 @@ static void TestReport() {
     AfxVrSettings::Settings s; s.server = "10.0.0.5:27015"; s.menuSpot = "secret";
     const std::string text = ReportText("1.4.0", "2000955", "", "Windows 11, build 26100.", AfxVrSettings::Serialize(s), { "CS2  C:\\Users\\ann\\cs2.exe", "server    Ann's, on de_dust2", "  AFXVR: twice", "STOP  no" }, log);
     CHECK(0 == text.find("CS2 in VR 1.4.0, made for CS2 build 2000955. This CS2 is build unknown. Windows 11, build 26100.\n") && std::string::npos != text.find("resolution=100") && std::string::npos != text.find("STOP  no"));
-    for (const char * no : { "10.0.0.5", "secret", "ann", "Ann", "twice", "Gregory" }) CHECK(std::string::npos == text.find(no));
+    for (const char * no : { "10.0.0.5", "secret", "ann", "Ann", "twice", "Somebody" }) CHECK(std::string::npos == text.find(no));
 
     check::Case("a CS2 that is newer than the mod, and one that has crashed");
     CHECK(NewerCs2("", "2000955").empty() && NewerCs2("2000955", "2000955").empty() && std::string::npos != NewerCs2("2000999", "2000955").find("updated after") && std::string::npos != NewerCs2("2000900", "2000955").find("older"));

@@ -109,6 +109,43 @@ AfxVrMeasure::Measure g_Measure;
 double g_MeasureSeen = -1.0;       // since when both hands are there, for offering it the first time
 
 void OpenVrMenu(bool open);
+
+// --- the sounds of the menus ---
+
+std::string g_SoundCommand[AfxVrSounds::kSoundCount];
+std::atomic<bool> g_SoundsFound{ false };
+
+// Which of them this game has: read once, on a thread of its own, for the list is long.
+void FindSounds() {
+    static bool asked = false;
+    if (asked) return;
+    asked = true;
+    const std::string folder = AfxVr_ModelFolder();
+    if (folder.empty()) return;
+    std::thread([folder] {
+        MirvVrModels::Package package;
+        if (package.Open(folder + "/pak01_dir.vpk", { AfxVrSounds::kFolder })) {
+            const std::vector<std::string> names = package.Names();
+            for (int i = 0; i < AfxVrSounds::kSoundCount; i++) g_SoundCommand[i] = AfxVrSounds::Command(AfxVrSounds::Best((AfxVrSounds::Sound)i, names));
+        }
+        g_SoundsFound = true;
+    }).detach();
+}
+
+void PlaySound_(AfxVrSounds::Sound sound) {
+    static double last = 0.0;
+    static bool told = false;
+    if (!g_SoundsFound) return;
+    if (!told) {
+        told = true;
+        advancedfx::Message("AFXVR: the menus sound with CS2's own: %s, %s.\n", g_SoundCommand[0].empty() ? "nothing" : g_SoundCommand[0].c_str(), g_SoundCommand[1].empty() ? "nothing" : g_SoundCommand[1].c_str());
+    }
+    // Sweeping over ten rows is not ten sounds.
+    const double now = NowSeconds();
+    if (g_SoundCommand[sound].empty() || (AfxVrSounds::kOver == sound && now - last < 0.07)) return;
+    last = now;
+    MirvVrXrInternal::QueueCommand(g_SoundCommand[sound].c_str(), 0);
+}
 bool MeasureInputNow(AfxVrMeasure::Input & in) {
     bool valid = false;
     const XrPosef head = HeadNow(valid);
@@ -186,6 +223,7 @@ void OpenVrMenu(bool open) {
     } else {
         SaveSettings();
     }
+    if (open != g_VrMenuOpen) PlaySound_(open ? AfxVrSounds::kOpen : AfxVrSounds::kClose);
     g_VrMenuOpen = open;
     g_VrMenuSince = NowSeconds();
     g_Measure.Stop();
@@ -306,7 +344,7 @@ bool EngineThread_PointAtVrMenu() {
 
             const bool pressed = g_SoftTrigger[h].down || GetPressed(1 == h ? g_SeekForwardAction : g_SeekBackAction);
             if (pressed && !g_VrMenuPressed) {
-                if (hover.tab >= 0 || hover.item >= 0) Buzz(h, 0.4f, 15.0f);
+                if (hover.tab >= 0 || hover.item >= 0) { Buzz(h, 0.4f, 15.0f); if (AfxVrSettings::kItemClose != hover.item) PlaySound_(AfxVrSounds::kPress); }
                 g_VrMenuPressed = true;
                 PressVrMenu(hover);
             } else if (!pressed) {
@@ -317,6 +355,7 @@ bool EngineThread_PointAtVrMenu() {
     }
 
     if (hover.item != g_VrMenuHover.item || hover.tab != g_VrMenuHover.tab || hover.direction != g_VrMenuHover.direction) {
+        if (hover.item >= 0 || hover.tab >= 0) PlaySound_(AfxVrSounds::kOver);
         g_VrMenuHover = hover;
         g_VrMenuDirty = true;
     }

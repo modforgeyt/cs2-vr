@@ -296,7 +296,7 @@ inline Grip GripOf(int what, const V3 & half, float bow, float squeeze, float tr
         const float press = Clamp(trigger, 0, 1);
         // Off the trigger it lies straight along the side of the gun, over the guard.
         g.pulls = !point;
-        if (point) { g.open[0][0] = -0.45f; g.open[0][1] = 0.10f; g.open[0][2] = 0.04f; g.Bend(0, 0.25f, 0.22f, 0.12f); g.splay[0] = 0.10f; }
+        if (point) { g.open[0][0] = -0.45f; g.open[0][1] = 0.10f; g.open[0][2] = 0.04f; g.Bend(0, 0.12f, 0.16f, 0.06f); g.splay[0] = 0.26f; }
         g.trigger = to + (Known(pull) ? pull : Vec(0.038f, 0.052f, 0)) + Vec(0, -0.009f * press, -0.001f);
         g.feels[0] = point;
         // The thumb over the back and ahead along the other side.

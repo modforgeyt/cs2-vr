@@ -143,6 +143,17 @@ endif()
 
 add_test(NAME layers COMMAND test-layers)
 
+# What is said about the speed, and the sounds of the menus.
+add_executable(test-speed test-speed.cpp)
+
+if(MSVC)
+    target_compile_options(test-speed PRIVATE /W4)
+else()
+    target_compile_options(test-speed PRIVATE -Wall -Wextra)
+endif()
+
+add_test(NAME speed COMMAND test-speed)
+
 # Standing in CS2's main menu.
 add_executable(test-scene test-scene.cpp)
 

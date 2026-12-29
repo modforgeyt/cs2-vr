@@ -61,6 +61,7 @@ public:
     // The whole file, checked against its checksum, or its first `most` bytes.
     bool Read(const std::string & name, Bytes & out, size_t most = 0) const;
     size_t Count() const { return m_Files.size(); }
+    std::vector<std::string> Names() const;
 private:
     struct File { uint32_t crc, offset, length; uint16_t archive; Bytes preload; };
     std::map<std::string, File> m_Files;

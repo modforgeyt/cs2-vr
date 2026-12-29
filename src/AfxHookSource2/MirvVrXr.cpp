@@ -42,6 +42,8 @@
 #include <openxr/openxr_platform.h>
 #include "MirvVrLayers.h"
 #include "MirvVrSpeed.h"
+#include "MirvVrSounds.h"
+#include "MirvVrModels.h"
 
 // The game's D3D11 device, owned by RenderSystemDX11Hooks.cpp. The session is created on
 // it, so an eye can be submitted with a plain CopyResource.
@@ -4012,6 +4014,7 @@ void MirvVrXr_EngineThread_Frame() {
         LoadSettingsOnce();
         LoadSceneOnce();
         AfxVr_SayWhatIsMissing();
+        FindSounds();
         ApplyLiveSettings();
         char match[8] = "";
         DWORD n = GetEnvironmentVariableA("AFXVR_MATCH", match, sizeof(match));

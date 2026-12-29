@@ -82,5 +82,9 @@ static void RunTests() {
         CHECK(5 == AfxVrLayers::QuadBeforeWorld(f.layers, 5, 5, f.tiny));
         CHECK(f.Now() == before && !f.layers[5]);
     }
+
+    check::Case("no more layers than the headset takes: the display gives way, one panel after the other");
+    CHECK(6 == AfxVrLayers::PanelsThatFit(6, 12, 0) && 6 == AfxVrLayers::PanelsThatFit(6, 12, 16) && 6 == AfxVrLayers::PanelsThatFit(6, 16, 16));
+    CHECK(5 == AfxVrLayers::PanelsThatFit(6, 17, 16) && 0 == AfxVrLayers::PanelsThatFit(6, 30, 16) && 0 == AfxVrLayers::PanelsThatFit(0, 20, 16));
 }
 CHECK_MAIN()

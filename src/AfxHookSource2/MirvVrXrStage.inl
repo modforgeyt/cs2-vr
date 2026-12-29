@@ -171,7 +171,7 @@ void EngineThread_PointAtStage(bool busy) {
     // window: nothing is pressed there.
     if (over != was) {
         was = over;
-        if (kNone != over) Buzz(1, 0.15f, 8.0f);
+        if (kNone != over) { Buzz(1, 0.15f, 8.0f); PlaySound_(AfxVrSounds::kOver); }
         MoveMouseToSheet(kT == over ? 0.25f : kCt == over ? 0.75f : 0.5f, kT == over || kCt == over ? 0.5f : 0.02f, false, false);
     }
 

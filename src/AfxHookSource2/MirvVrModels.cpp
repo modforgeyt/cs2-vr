@@ -355,6 +355,12 @@ bool Package::Open(const std::string & dirFile, const std::vector<std::string> &
     return r.ok;
 }
 
+std::vector<std::string> Package::Names() const {
+    std::vector<std::string> out;
+    for (const auto & file : m_Files) out.push_back(file.first);
+    return out;
+}
+
 bool Package::Has(const std::string & name) const { return m_Files.end() != m_Files.find(name); }
 
 size_t Package::SizeOf(const std::string & name) const {

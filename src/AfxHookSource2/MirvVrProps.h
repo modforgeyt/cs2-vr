@@ -13,6 +13,7 @@
 
 #include "MirvVrFigure.h"
 #include "MirvVrGear.h"
+#include "MirvVrBarrel.h"
 
 #include <d3d11.h>
 #include <string>
@@ -58,6 +59,9 @@ struct Scene {
     bool behind = true;  // may be hidden by what the game drew nearer
     bool floorKnown = false;
     float floor = 0;     // how high the game's floor is under the player, in the room
+    // The barrel's line, to be followed through what the game drew: see LineSeen.
+    bool line = false;
+    float lineAt[3] = {}, lineWay[3] = {};
 };
 
 // How far away the game drew everything in one eye, as it keeps it on the card.
@@ -74,6 +78,7 @@ struct Eye {
     float at[3];
     float turn[4];
     float left, right, up, down;
+    int which = 0;       // 0 left, 1 right
 };
 
 // Where the installed game keeps its models: the folder with pak01_dir.vpk in it, in UTF-8.
@@ -96,6 +101,10 @@ bool FigureBuild(int thing, Figure & out);
 
 // What came of checking the game's depth against the floor: 0 not known yet, 1 right, -1 wrong.
 int DepthProved();
+
+// What each eye sees of the scene's line, by what the game drew at those places a frame or a few
+// ago; from any thread. The number changes with every answer, and stays 0 while there is none.
+unsigned LineSeen(AfxVrBarrel::Found out[2]);
 
 // Has Windows compile the shaders on a thread of its own. That takes a third of a second, which
 // the first frame with a belt would otherwise stand still for.

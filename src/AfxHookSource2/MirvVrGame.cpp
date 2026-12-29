@@ -159,22 +159,21 @@ void ReadWeaponModel(CEntityInstance * weapon, AfxVrGameFacts & facts) {
 }
 
 // The short tag beside the player's name. Letter by letter, since only its start is known.
-bool HasVrTag(CEntityInstance * controller) {
-    static bool has = false;
+AfxVrBarrel::Tag TagOf(CEntityInstance * controller) {
+    static AfxVrBarrel::Tag has = AfxVrBarrel::kNoTag;
     static ULONGLONG nextLook = 0;
     const ULONGLONG now = GetTickCount64();
     if (now < nextLook) return has;
     nextLook = now + 250;
-    has = false;
+    has = AfxVrBarrel::kNoTag;
     const char * text = nullptr;
-    if (!g_Offsets.haveClan || !ReadSafely((const unsigned char *)controller + g_Offsets.clan, &text, sizeof(text)) || !text) return false;
+    if (!g_Offsets.haveClan || !ReadSafely((const unsigned char *)controller + g_Offsets.clan, &text, sizeof(text)) || !text) return has;
     char tag[8] = "";
     for (int i = 0; i < 7; i++) {
-        if (!ReadSafely(text + i, &tag[i], 1)) return false;
+        if (!ReadSafely(text + i, &tag[i], 1)) return has;
         if (!tag[i]) break;
     }
-    has = AfxVrBomb::IsVrTag(tag);
-    return has;
+    return has = AfxVrBarrel::ReadTag(tag);
 }
 
 // --- the player's own server ------------------------------------------------------------
@@ -389,6 +388,12 @@ void AfxVr_ReadGameFacts(AfxVrGameFacts & facts) {
         pawn->GetOrigin(x, y, facts.feetZ);
         facts.feetKnown = facts.feetZ > -1e5f && facts.feetZ < 1e5f;
         facts.pawnId = (unsigned)pawn->GetHandle().ToInt();
+        // Whether the player stands still, for what is learned from a shot.
+        static float stood[3] = {};
+        static ULONGLONG movedAt = 0;
+        if (!(fabsf(x - stood[0]) + fabsf(y - stood[1]) + fabsf(facts.feetZ - stood[2]) < 0.2f)) movedAt = GetTickCount64();
+        stood[0] = x; stood[1] = y; stood[2] = facts.feetZ;
+        facts.stillFor = (int)(GetTickCount64() - movedAt < 60000 ? GetTickCount64() - movedAt : 60000);
         unsigned number = 0;
         if (g_Offsets.haveFlags && ReadSafely(p + g_Offsets.flags, &number, sizeof(number))) facts.onGround = 0 != (number & 1u);
         number = 0;
@@ -455,7 +460,9 @@ void AfxVr_ReadGameFacts(AfxVrGameFacts & facts) {
     FindLyingBomb(facts);
 
     if (player->IsPlayerController()) {
-        facts.vrTag = HasVrTag(player);
+        const AfxVrBarrel::Tag tag = TagOf(player);
+        facts.vrTag = AfxVrBarrel::kNoTag != tag;
+        facts.shotsFromGun = AfxVrBarrel::kVrFromTheGun == tag;
         const unsigned char * services = nullptr;
         int money = -1;
         if (g_Offsets.haveMoney && ReadSafely((const unsigned char *)player + g_Offsets.moneyServices, &services, sizeof(services)) && services

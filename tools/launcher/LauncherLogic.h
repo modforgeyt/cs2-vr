@@ -177,6 +177,9 @@ inline bool WasCrash(unsigned long code) {
     return 0xc000013aul != code && ((code >= 0xc0000000ul && code < 0xd0000000ul) || 0x80000003ul == code || 0xe06d7363ul == code);
 }
 
+// After a crash while shots started at the barrel: said once, and the next start has it off.
+const char * const kShotsOff = "CS2 crashed while your shots started at the barrel, so that is off now. You can turn it on again in the settings.";
+
 // Which graphics card a video file of CS2's was made on, or "" if it does not say. A folder
 // that was carried to another PC brings the old PC's file with it, and CS2 throws away the
 // video settings of a card that is not there.

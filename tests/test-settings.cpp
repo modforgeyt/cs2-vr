@@ -144,6 +144,13 @@ static void TestBody() {
     CHECK(40 == Parse("beltDown=-5\n").beltDown && 90 == Parse("beltDown=9999\n").beltDown);
     CHECK(Parse("").belt && Parse("").handReload);
 
+    check::Case("shots from the barrel: on from the start, and it takes what it needs along");
+    CHECK(Parse("").gunShots && Parse("").realCrouch);
+    s = Settings(); s.gunShots = s.realCrouch = false; r = Parse(Serialize(s)); CHECK(!r.gunShots && !r.realCrouch);
+    s.vrTag = s.showHands = false; Adjust(s, kItemGunShots, 1, std::vector<int>(), 0); CHECK(s.gunShots && s.vrTag && s.showHands && "The barrel" == ValueText(s, kItemGunShots, 0));
+    Adjust(s, kItemGunShots, -1, std::vector<int>(), 0); CHECK(!s.gunShots && s.vrTag && s.showHands && "My eyes" == ValueText(s, kItemGunShots, 0));
+    Adjust(s, kItemRealCrouch, 1, std::vector<int>(), 0); CHECK(s.realCrouch && IsSwitch(kItemRealCrouch) && IsOn(s, kItemRealCrouch));
+
     check::Case("a name with VR in front is safe on a console line");
     CHECK("[VR] Greg" == TaggedName("Greg"));
     CHECK("[VR] ab quit" == TaggedName("a\"b; quit"));

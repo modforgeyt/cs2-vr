@@ -1049,6 +1049,16 @@ int wmain(int argc, wchar_t ** argv) {
         Say("note  ", "The last start never reached the headset, so this one uses the Performance preset.");
     }
 
+    // The hook leaves this one while the player's shots start at the barrel, and takes it away again
+    // once that has gone well for a while. Still there, nobody saw how the last game ended.
+    const std::string shotsMark = JoinPath(settingsDir, "shots"), shotsOff = JoinPath(settingsDir, "shots-off");
+    if (FileExists(shotsMark)) {
+        DeleteFileW(Widen(shotsMark).c_str());
+        if (settings.gunShots) WriteTextFile(shotsOff, "");
+        settings.gunShots = false;
+        Say("note  ", kShotsOff);
+    }
+
     // --- what to start ---
     if (!args.chosen && HaveConsoleInput()) {
         printf("  What would you like to start?\n\n"
@@ -1281,7 +1291,20 @@ int wmain(int argc, wchar_t ** argv) {
     if (WAIT_OBJECT_0 == WaitForSingleObject(child.hProcess, fromWindow ? INFINITE : 0)) {
         PutPlayerFilesBack(playerFiles);
         DWORD ended = 0;
-        if (GetExitCodeProcess(child.hProcess, &ended) && WasCrash(ended)) {
+        const bool crashed = GetExitCodeProcess(child.hProcess, &ended) && WasCrash(ended);
+        if (FileExists(shotsMark)) {
+            DeleteFileW(Widen(shotsMark).c_str());
+            if (crashed) {
+                std::string text;
+                ReadTextFile(settingsFile, text);
+                AfxVrSettings::Settings after = AfxVrSettings::Parse(text);
+                after.gunShots = false;
+                WriteTextFile(settingsFile, AfxVrSettings::Serialize(after));
+                WriteTextFile(shotsOff, "");
+                Say("note  ", kShotsOff);
+            }
+        }
+        if (crashed) {
             char number[16];
             snprintf(number, sizeof(number), "0x%08lx", (unsigned long)ended);
             Say("STOP  ", std::string("CS2 crashed (") + number + "). If it does that again, copy a report in the mod's window and send it.");

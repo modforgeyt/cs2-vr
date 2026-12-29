@@ -13,6 +13,8 @@
 #include <string.h>
 #include <string>
 
+#include "MirvVrBarrel.h"
+
 namespace AfxVrBomb {
 
 // The one Counter-Strike's bomb has always had, and the one its planting animation types.
@@ -235,7 +237,7 @@ struct BombHands {
 // CS2 passes on to the server.
 
 // The add-on sets the tag to exactly this. The brackets are the game's.
-inline bool IsVrTag(const char * tag) { return tag && 0 == strcmp(tag, "VR"); }
+inline bool IsVrTag(const char * tag) { return AfxVrBarrel::kNoTag != AfxVrBarrel::ReadTag(tag); }
 
 // Whether there is anybody at the other end. CS2 throws out players who send too many commands
 // a server does not know, so nothing is streamed until the add-on has answered a hello by
@@ -249,15 +251,18 @@ struct ServerLink {
     bool joined = false;             // a team has been picked on this map
     bool wantsRadio = true;          // a mod that can do without one says so
     bool wantsRounds = true;         // and one that throws no rounds away
+    bool wantsBarrel = false;        // and one whose shots may stay at the eyes
+    bool saidBarrel = false;
     // What the add-on can do, by the hello it answered to: 1 the hands and the bomb, 2 the radio
-    // as well, 3 the rounds as well.
+    // as well, 3 the rounds as well, 4 shots from the gun as well.
     int can = 0;
     int trying = 0;                  // the hello that is out
     std::string map;
 
     bool Live() const { return kLive == state; }
     bool Radio() const { return kLive == state && wantsRadio && can >= 2; }
-    bool Rounds() const { return kLive == state && can >= 3; }
+    bool Rounds() const { return kLive == state && wantsRounds && can >= 3; }
+    bool Barrel() const { return kLive == state && wantsBarrel && can >= 4; }        // it knows of shots from the gun
     // It was asked and has had its time: there is no add-on here.
     bool NoAnswer(double now) const { return kOff == state && hellos >= 3 && now >= next; }
 
@@ -273,6 +278,8 @@ struct ServerLink {
             next = now + 1.5;
             return "cs2vr_hello 0";
         }
+        // Switched on or off in the menu: said again from the start.
+        if (kLive == state && wantsBarrel != saidBarrel) { state = kOff; hellos = 0; next = now + 3.0; return "cs2vr_hello 0"; }
         switch (state) {
         case kOff:
             if (!joined || now < next || hellos >= 3) return nullptr;
@@ -289,7 +296,7 @@ struct ServerLink {
             return nullptr;
         case kAsked:
             if (tag) { state = kLive; can = trying; tagSeen = now; hellos = 0; }
-            else if (trying > 1 && now - at > 3.0) { trying = 3 == trying && wantsRadio ? 2 : 1; at = now; return Line(); }      // an older add-on
+            else if (trying > 1 && now - at > 3.0) { trying = Below(); at = now; return Line(); }      // an older add-on
             else if (now - at > 5.0) state = kOff;
             return nullptr;
         case kLive:
@@ -304,11 +311,14 @@ private:
     const char * Hello(double now) {
         state = kAsked;
         at = now;
-        // Three has a radio in it: a player without one is not told about rounds either.
-        trying = !wantsRadio ? 1 : wantsRounds ? 3 : 2;
+        // Three has a radio in it: a player without one is not told about rounds either. Four has
+        // both, and is worth it: without a radio nothing more is ever said about that.
+        saidBarrel = wantsBarrel;
+        trying = wantsBarrel ? 4 : !wantsRadio ? 1 : wantsRounds ? 3 : 2;
         return Line();
     }
-    const char * Line() const { return 3 == trying ? "cs2vr_hello 3" : 2 == trying ? "cs2vr_hello 2" : "cs2vr_hello 1"; }
+    int Below() const { return !wantsRadio ? 1 : 4 == trying && wantsRounds ? 3 : 2 < trying ? 2 : 1; }
+    const char * Line() const { return 4 == trying ? "cs2vr_hello 4" : 3 == trying ? "cs2vr_hello 3" : 2 == trying ? "cs2vr_hello 2" : "cs2vr_hello 1"; }
 };
 
 // A hand as it is told to the server: from the player's eyes, along the map's own axes and in
@@ -339,7 +349,8 @@ struct HandsTeller {
     double sentAt = -10.0;
     std::string last;                // empty: nothing of ours is showing
 
-    static std::string Numbers(const SentHand hands[2], int item, int gun) {
+    // `barrels`: for an add-on that starts shots at the gun, seven numbers more.
+    static std::string Numbers(const SentHand hands[2], int item, int gun, const AfxVrBarrel::Barrels * barrels = nullptr) {
         std::string out;
         for (int i = 0; i < 2; i++) {
             const SentHand & s = hands[i];
@@ -355,7 +366,17 @@ struct HandsTeller {
         }
         char tail[32];
         snprintf(tail, sizeof(tail), " %d %d", item, gun);
-        return out + tail;
+        out += tail;
+        if (!barrels) return out;
+        for (int h = 1; h >= 0; h--) {                   // the right one first
+            const float * at = barrels->at[h];
+            const float away = at[0] * at[0] + at[1] * at[1] + at[2] * at[2];
+            char text[64];
+            if (!barrels->there[h] || !hands[h].shown || !(away < 95.0f * 95.0f)) { out += " 0 0 0"; continue; }
+            snprintf(text, sizeof(text), " %d %d %d", Whole(at[0] * 10.0f), Whole(at[1] * 10.0f), Whole(at[2] * 10.0f));
+            out += text;
+        }
+        return out + " " + std::to_string(barrels->Number());
     }
 
     std::string Line(double now, const std::string & numbers) {
@@ -369,10 +390,11 @@ struct HandsTeller {
     // Left hand, right hand, what the left one holds, and how far the gun is: 0 ready, 1 its
     // magazine is out, 2 not cocked. Twenty times a second while something moves, once a second
     // otherwise. Empty: nothing to say now.
-    std::string Step(double now, const SentHand hands[2], int item, int gun) {
-        if (now - sentAt < 0.05) return std::string();
-        const std::string numbers = Numbers(hands, item, gun);
-        if (numbers == last && now - sentAt < 1.0) return std::string();
+    // `shot`: one is about to be fired, so that it is said at once; never more than thirty a second.
+    std::string Step(double now, const SentHand hands[2], int item, int gun, const AfxVrBarrel::Barrels * barrels = nullptr, bool shot = false) {
+        if (now - sentAt < (shot ? 0.034 : 0.05)) return std::string();
+        const std::string numbers = Numbers(hands, item, gun, barrels);
+        if (numbers == last && !shot && now - sentAt < 1.0) return std::string();
         last = numbers;
         return Line(now, numbers);
     }

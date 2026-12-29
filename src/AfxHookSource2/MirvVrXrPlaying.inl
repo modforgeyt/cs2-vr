@@ -10,6 +10,8 @@ AfxVrPlay::HandFilter g_FilterYaw, g_FilterPitch;
 AfxVrPlay::SteadyAim g_SteadyYaw, g_SteadyPitch;
 AfxVrPlay::ThrowTracker g_Throw;
 double g_LastKickAt = -100.0;                 // when something last kicked the camera
+double g_HurtAt = -100.0;
+bool ParallelToTheBarrel();                    // see MirvVrXrShots.inl
 bool g_SteadyLive = false;                    // the hand drove the aim this frame
 float g_HandYaw = 0.0f, g_HandPitch = 0.0f;   // where it pointed, tremor and all taken out
 
@@ -100,6 +102,15 @@ bool HandAimWorld(float & outYaw, float & outPitch, int hand = 1) {
     const XrQuaternionf q = AimOfGun(hand, g_AimPose[hand].orientation);
     float d[3];
     AfxVrMath::QuatRotate(q.x, q.y, q.z, q.w, 0.0f, 0.0f, -1.0f, d[0], d[1], d[2]);
+
+    if (ParallelToTheBarrel()) {
+        // The shot starts at the gun itself, so the two lines are one.
+        outYaw = AfxVrMath::NormalizeDegrees((float)(atan2(-d[0], -d[2]) * 180.0 / M_PI) + AfxVr_YawOffsetDegrees());
+        outPitch = (float)(-asin(d[1] > 1.0f ? 1.0f : d[1] < -1.0f ? -1.0f : d[1]) * 180.0 / M_PI);
+        if (outPitch >  88.0f) outPitch =  88.0f;
+        if (outPitch < -88.0f) outPitch = -88.0f;
+        return true;
+    }
 
     // From the line of the sights, which is what somebody behind them looks along.
     const float reach = 15.0f;
@@ -243,6 +254,8 @@ XrPosef g_ScorePose = {};
 // not be the first shot: nothing is pressed until every trigger has been up once.
 bool g_HandsFree = false;
 
+bool AimArrived(float yaw, float pitch);
+#include "MirvVrXrShots.inl"
 #include "MirvVrXrBomb.inl"
 #include "MirvVrXrRadio.inl"
 #include "MirvVrXrHold.inl"
@@ -379,7 +392,9 @@ void FireThePair(bool & fire) {
     const bool left = aims && HandAimWorld(yaw, pitch, 0);
     if (left) { g_LeftAim.yaw = yaw; g_LeftAim.pitch = pitch; }
     else if (g_PairTurns.AimsLeft()) g_PairTurns.Reset();
-    fire = g_PairTurns.Step(NowSeconds(), left && AimArrived(yaw, pitch), AimArrived(g_HandYaw, g_HandPitch), g_SteadyYaw.lag + 6, shot);
+    // With shots from the barrel the server has to have heard which of the two is next.
+    const bool said = !g_Barrels.along || (!g_TellShot && g_Barrels.hand == (g_PairTurns.AimsLeft() ? 0 : 1));
+    fire = g_PairTurns.Step(NowSeconds(), said && left && AimArrived(yaw, pitch), said && AimArrived(g_HandYaw, g_HandPitch), g_SteadyYaw.lag + (g_Barrels.along ? 14 : 6), shot);
 }
 
 // Trigger and B: fire, the other fire, and - with a grenade in the hand - the throw.
@@ -453,6 +468,12 @@ void FireButtons() {
             return;
         }
     }
+    if (FiresBullets(GunInHand())) {
+        // Where the gun is goes ahead of the shot.
+        bool tell = false;
+        fire = g_Pull.Step(fire, g_Barrels.along, tell);
+        if (tell) g_TellShot = true;
+    } else g_Pull.Reset();
     if (fire || alt) { if (!g_FireHeld && !g_AltFireHeld) g_HeldWeapon = g_Facts.weaponId; }
     if (fire != g_FireHeld)   { g_FireHeld = fire;   QueueMouseButton(false, fire); }
     if (alt != g_AltFireHeld) { g_AltFireHeld = alt; QueueMouseButton(true, alt); }
@@ -496,7 +517,7 @@ void FeelTheGame() {
                 float hurt = 0.3f + (float)(was.health - g_Facts.health) / 60.0f;
                 if (hurt > 1.0f) hurt = 1.0f;
                 // The camera is thrown about by a hit as well, and that is not aim either.
-                g_LastKickAt = NowSeconds();
+                g_LastKickAt = g_HurtAt = NowSeconds();
                 Buzz(0, hurt, 90.0f);
                 Buzz(1, hurt, 90.0f);
             }
@@ -529,6 +550,7 @@ void PlayingInput(float dt) {
     FeelTheGame();
     if (g_FireHeld && !AfxVrPlay::IsGrenade(g_Facts.weapon) && !KnifeInHand()) g_LastKickAt = NowSeconds();
 
+    DecideTheBarrel();
     if (kAimHand == g_AimMethod) {
         AimWithHand(dt, sentX, sentY);
     } else if (kAimStick == g_AimMethod) {
@@ -569,7 +591,8 @@ void PlayingInput(float dt) {
     RadioInHand();
 
     if (g_Made[1].hasStick) crouch = !g_LeftTaken && !g_Hold.both && GetPressed(g_FreeLookAction);
-    SetHeldKey(kHeldCrouch, crouch);
+    g_CrouchButton = crouch;
+    SetHeldKey(kHeldCrouch, crouch || g_RealCrouch.on);
     if (!GetPressed(g_SeekBackAction) && !GetPressed(g_SeekForwardAction) && !GetPressed(g_SlowMoAction)) g_HandsFree = true;
     BombWithHands(sqrtf(walkX * walkX + walkY * walkY) > 0.5f);
     // The left trigger; with a gun in each hand that one fires, and B does it.

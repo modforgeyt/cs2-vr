@@ -895,6 +895,8 @@ void EngineThread_BuildBody(const XrPosef & head, float dt) {
 // CS2 takes a name from Steam when it connects. What is asked for here is for this server
 // alone and touches no profile; whether the server listens is the server's to say. A server
 // with the add-on is told instead that this player is in VR, and shows the tag itself.
+bool WantsBarrel();
+void LogTheShots();
 void TellTheServer(const char * level) {
     const bool inVr = g_SessionRunning && (XR_SESSION_STATE_FOCUSED == g_State || XR_SESSION_STATE_VISIBLE == g_State);
     const double now = NowSeconds();
@@ -903,6 +905,7 @@ void TellTheServer(const char * level) {
     const bool live = g_Link.Live();
     const bool say = inVr && g_Settings.vrTag;
     g_Link.wantsRadio = g_Settings.radio;
+    g_Link.wantsBarrel = WantsBarrel();
     g_Link.wantsRounds = g_Settings.rackWaste && g_Settings.handReload;
     const char * line = g_Link.Step(now, level,
         say && (g_Facts.valid || AfxVrBomb::ServerLink::kOff != g_Link.state), tag,
@@ -911,7 +914,8 @@ void TellTheServer(const char * level) {
         QueueCommand(line);
         if (0 != strcmp(line, "cs2vr_hello 0")) advancedfx::Message("AFXVR: told the server this player is in VR.\n");
     }
-    if (live != g_Link.Live()) advancedfx::Message(live ? "AFXVR: the server's VR add-on is gone.\n" : "AFXVR: the server has the VR add-on%s%s.\n", g_Link.Radio() ? ", with the radio" : "", g_Link.Rounds() ? " and the count of rounds" : "");
+    if (live != g_Link.Live()) advancedfx::Message(live ? "AFXVR: the server's VR add-on is gone.\n" : "AFXVR: the server has the VR add-on%s%s%s.\n", g_Link.Radio() ? ", with the radio" : "", g_Link.Rounds() ? " and the count of rounds" : "", g_Link.Barrel() ? ", and it knows of shots from the gun" : "");
+    LogTheShots();
 
     // Without the add-on, the name itself is asked for, once a map. Not before: the add-on
     // leaves a name alone that says VR already, and then never answers.

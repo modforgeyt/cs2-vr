@@ -202,15 +202,17 @@ void BombWithHands(bool walking) {
 
 // --- the server's add-on ------------------------------------------------------------------
 
-// Where the hands are, for the others to see, if the server has said it can show them.
+// Where the hands are, for the others to see, if the server has said it can show them, and where
+// the barrel is for one that starts shots there.
 void EngineThread_TellHands() {
     using namespace AfxVrBomb;
-    if (!g_Link.Live()) { g_Teller.last.clear(); return; }
+    if (!g_Link.Live()) { g_Teller.last.clear(); NoBarrels(); return; }
     const double now = NowSeconds();
     const bool playing = AfxVrMath::kVrModePlay == g_Mode.mode && !g_Stage.On() && g_Facts.valid && g_Facts.alive;
     bool views = false;
     const XrPosef head = HeadNow(views);
     if (!g_Settings.showHands || !playing || !views || g_AimMethod != kAimHand) {
+        NoBarrels();
         const std::string line = g_Teller.Stop(now);
         if (!line.empty()) QueueCommand(line.c_str());
         return;
@@ -247,6 +249,8 @@ void EngineThread_TellHands() {
     }
     if (g_Grenade.gripping || g_Grenade.ring) item = kSentPin;
     if (g_Grenade.lighter) item = kSentLighter;
-    const std::string line = g_Teller.Step(now, hands, item, state);
-    if (!line.empty()) QueueCommand(line.c_str());
+    const bool shown[2] = { hands[0].shown, hands[1].shown };
+    SetTheBarrels(head, offset, shown);
+    const std::string line = g_Teller.Step(now, hands, item, state, g_Link.can >= 4 ? &g_Barrels : nullptr, g_TellShot);
+    if (!line.empty()) { QueueCommand(line.c_str()); g_TellShot = false; }
 }

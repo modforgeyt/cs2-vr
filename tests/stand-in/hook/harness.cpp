@@ -18,6 +18,7 @@
 #include "MirvVrSettings.h"
 #include "MirvVrBody.h"
 #include "MirvVrProps.h"
+#include "MirvVrShots.h"
 bool g_bInOwnDraw = false;
 #include "../deps/release/prop/cs2/sdk_src/public/cdll_int.h"
 #include <map>
@@ -43,6 +44,9 @@ static std::string g_level;
 struct Eng : SOURCESDK::CS2::ISource2EngineToClient { void ExecuteClientCmd(int,const char*c,bool) override { g_sent.push_back(c); P("  > %s\n", c); } const char*GetLevelNameShort() override { return g_level.c_str(); } bool IsPlayingDemo() override { return false; } } eng;
 SOURCESDK::CS2::ISource2EngineToClient * g_pEngineToClient = &eng;
 CMirvTime g_MirvTime; bool CMirvTime::GetCurrentDemoTick(int&){return false;} float CMirvTime::interval_per_tick_get(){return 1/64.f;}
+// what CS2's own shots are told: test-shots.cpp has the catching of them
+static MirvVrShots::Now g_shotsTold; static MirvVrShots::State g_shotsState;
+namespace MirvVrShots { void Tell(const Now & n) { g_shotsTold = n; if (n.wanted && kIdle == g_shotsState) g_shotsState = kLooking; } State Get() { return g_shotsState; } unsigned Moved() { return 0; } }
 // ---- the pretend game
 static AfxVrGameFacts facts;
 // g_own: the match runs in this CS2. Its server's number of rounds is the true one, and the player's side is behind.
@@ -193,17 +197,19 @@ static bool KeyDown(int vk){bool d=false;for(auto&k:keys)if(k.first==vk||k.first
 static float Diff(float a,float b){return fabsf(AfxVrMath::NormalizeDegrees(a-b));}
 // Where the line of the sights is so far out: they are ten centimetres over the hand.
 static XrVector3f Meets(float r){const float yw=hand[1].yaw*M_PI/180,pt=hand[1].pitch*M_PI/180,up=.1f;return{hand[1].x-sinf(yw)*(cosf(pt)*r-sinf(pt)*up),hand[1].y+sinf(pt)*r+cosf(pt)*up,hand[1].z-cosf(yw)*(cosf(pt)*r-sinf(pt)*up)};}
-// ---- what is in front: 0 the game says nothing of it, 1 the floor, 2 a wall a hand away, 3 numbers that mean something else
-static int g_depthKind; static float g_floorY = 1.6f-64/39.37f;
+// ---- what is in front: 0 the game says nothing of it, 1 the floor, 2 a wall a hand away, 3 numbers that mean something else,
+// 4 a wall five metres ahead, and one with its corner at g_corner, a foot before the eyes
+static int g_depthKind; static float g_corner=9; static float g_floorY = 1.6f-64/39.37f;
 static bool GameDepth(AfxVrGameDepth & out) {
   if (!g_depthKind || last.empty() || last[0].kind) return false;
   const int W=126,H=140; static ID3D11Texture2D * t; static std::vector<float> d((size_t)W*H);
   if (!t) { D3D11_TEXTURE2D_DESC q={};q.Width=W;q.Height=H;q.MipLevels=q.ArraySize=1;q.Format=DXGI_FORMAT_R32_TYPELESS;q.SampleDesc.Count=1;q.BindFlags=D3D11_BIND_SHADER_RESOURCE;g_pDevice->CreateTexture2D(&q,0,&t); }
-  const XrFovf & f=last[0].fov[g_eyeNow]; const XrPosef & e=last[0].eye[g_eyeNow]; const float n=2,far1=8000,from=.1f,to=1;
+  /* the whole picture, of which the headset shows a part */const float wide=tanf(applied[1+g_eyeNow][6]*M_PI/360); const XrPosef & e=last[0].eye[g_eyeNow]; const float n=2,far1=8000,from=.1f,to=1;
   for (int y=0;y<H;y++) for (int x=0;x<W;x++) {
-    float tx=tanf(f.angleLeft)+(tanf(f.angleRight)-tanf(f.angleLeft))*(x+.5f)/W, ty=tanf(f.angleUp)+(tanf(f.angleDown)-tanf(f.angleUp))*(y+.5f)/H, w[3];
+    float tx=wide*(2*(x+.5f)/W-1), ty=wide*H/W*(1-2*(y+.5f)/H), w[3];
     AfxVrMath::QuatRotate(e.orientation.x,e.orientation.y,e.orientation.z,e.orientation.w,tx,ty,-1,w[0],w[1],w[2]);
     float z=far1; if (w[1]<-.01f) z=(e.position.y-g_floorY)/-w[1]*39.37f; if (z>far1) z=far1; if (g_depthKind==2&&z>4) z=4;
+    if (g_depthKind==4&&w[2]<-.01f) { const float a=(e.position.z+5)/-w[2], b=(e.position.z+.3f)/-w[2]; if (a*39.37f<z) z=a*39.37f; if (e.position.x+w[0]*b>g_corner&&b*39.37f<z) z=b*39.37f; }
     d[(size_t)y*W+x]= g_depthKind==3 ? .5f : from+(to-from)*(far1/(far1-n))*(1-n/z);
   }
   ctx->UpdateSubresource(t,0,0,d.data(),W*4,0); t->AddRef(); out={t,{0,0,(float)W,(float)H},from,to,n,far1}; return true;
@@ -434,11 +440,11 @@ static const Lay & Pad(){const Lay*l=ByW(384);return l?*l:g_noLay;}
 static void Tip(float u,float v,float front){const Lay l=Pad();float x=(u-.5f)*l.w,y=(.5f-v)*l.h,d[3];AfxVrMath::QuatRotate(l.pose.orientation.x,l.pose.orientation.y,l.pose.orientation.z,l.pose.orientation.w,x,y,front,d[0],d[1],d[2]);hand[0].yaw=hand[0].pitch=0;hand[0].x=l.pose.position.x+d[0];hand[0].y=l.pose.position.y+d[1];hand[0].z=l.pose.position.z+d[2]+.05f;}
 static bool TypeKeys(const char*code){for(;*code;code++){if(!ByW(384)||Pad().w<=0)return false;float u=0,v=0;for(int i=0;i<AfxVrBomb::kKeys;i++){auto k=AfxVrBomb::KeyAt(i);if(k.what==*code){u=(k.x+59)/384.f;v=(k.y+50)/576.f;}}for(float f=.04f;f>-.012f;f-=.008f){Tip(u,v,f);Step(1);if(!ByW(384))return true;}for(float f=-.012f;f<.045f;f+=.012f){Tip(u,v,f);Step(1);if(!ByW(384))return true;}}return true;}
 static void Away(){hand[0]={0,0,-.35f,1.25f,-.2f};Step(3);}
-static bool g_adds,g_addBusy,g_addsRadio,g_addsRounds;static int g_clipLines;static size_t g_heard;static double g_holdAt;static int g_plants,g_pickups,g_slot5,g_serverArm,g_serverGrab;static bool g_touch;
+static bool g_adds,g_addBusy,g_addsRadio,g_addsRounds,g_addsBarrel;static int g_clipLines;static size_t g_heard;static double g_holdAt;static int g_plants,g_pickups,g_slot5,g_serverArm,g_serverGrab;static bool g_touch;
 // CS2 and, where g_adds, the add-on
 static void World(){for(;g_heard<g_sent.size();g_heard++){const std::string&c=g_sent[g_heard];
    if(c=="slot5"){g_slot5++;bool has=false;for(int i=0;i<facts.carriedCount;i++)has|=facts.carried[i]==49;if(has){strcpy(facts.weapon,"weapon_c4");facts.item=49;facts.weaponId=4949;facts.clip=-1;}}
-   if(g_adds){if(c=="cs2vr_hello 1"||(g_addsRadio&&c=="cs2vr_hello 2")||(g_addsRounds&&c=="cs2vr_hello 3"))facts.vrTag=true;if(g_addsRounds&&!strncmp(c.c_str(),"cs2vr_clip ",11)){int item=0,clip=-1;g_clipLines++;EXPECT(sscanf(c.c_str()+11,"%d %d",&item,&clip)==2&&item==facts.item&&clip>=0&&clip<facts.clip,"%s with %d in it",c.c_str(),facts.clip);if(item==facts.item&&clip>=0&&clip<facts.clip&&!facts.reloading)facts.clip=clip;}if(c=="cs2vr_hello 0")facts.vrTag=false;if(!g_addBusy&&facts.bombLying){if(c=="cs2vr_bomb arm"){g_serverArm++;facts.bombLying=false;g_plants++;}if(c=="cs2vr_bomb grab"){g_serverGrab++;facts.bombLying=false;Carry({7,49});}}}}
+   if(g_adds){if(c=="cs2vr_hello 1"||(g_addsRadio&&c=="cs2vr_hello 2")||(g_addsRounds&&c=="cs2vr_hello 3")||(g_addsBarrel&&c=="cs2vr_hello 4"))facts.vrTag=true;if(g_addsRounds&&!strncmp(c.c_str(),"cs2vr_clip ",11)){int item=0,clip=-1;g_clipLines++;EXPECT(sscanf(c.c_str()+11,"%d %d",&item,&clip)==2&&item==facts.item&&clip>=0&&clip<facts.clip,"%s with %d in it",c.c_str(),facts.clip);if(item==facts.item&&clip>=0&&clip<facts.clip&&!facts.reloading)facts.clip=clip;}if(c=="cs2vr_hello 0")facts.vrTag=facts.shotsFromGun=false;if(!g_addBusy&&facts.bombLying){if(c=="cs2vr_bomb arm"){g_serverArm++;facts.bombLying=false;g_plants++;}if(c=="cs2vr_bomb grab"){g_serverGrab++;facts.bombLying=false;Carry({7,49});}}}}
   bool use=KeyDown('E');if(use&&facts.bombLying&&g_touch){facts.bombLying=false;g_pickups++;Carry({7,49});}
   if(facts.item==49&&leftDown>leftUp&&facts.inBombSite){/* by the clock, as in the game */const double t=GetTickCount()*.001;static double since;if(g_holdAt<0){g_holdAt=T;since=t;}if(T-g_holdAt>3.2||t-since>3.2){g_plants++;Carry({7});strcpy(facts.weapon,"weapon_ak47");facts.item=7;facts.weaponId=6001;facts.clip=30;g_holdAt=-1;}}else g_holdAt=-1;}
 static void Run(int n){for(int i=0;i<n;i++){World();Step(1);}}
@@ -893,10 +899,65 @@ static void MeasureRun(){
   hand[0]={90,0,-.70f,1.50f,.02f};hand[1]={-90,0,.90f,1.50f,.02f};For(500);val[L "trigger/value"]=val[R "trigger/value"]=1;For(2500);val.clear();For(300);
   int eyes=0,reach=0;const std::string s=Ini();if(s.find("eyes=")!=std::string::npos)sscanf(s.c_str()+s.find("eyes="),"eyes=%d",&eyes);if(s.find("reach=")!=std::string::npos)sscanf(s.c_str()+s.find("reach="),"reach=%d",&reach);printf("eyes %d cm, reach %d cm\n",eyes,reach);EXPECT(eyes>=168&&eyes<=176,"eyes at %d",eyes);EXPECT(reach>=150&&reach<=190,"reach %d",reach);
 }
+// ---- shots that start at the barrel
+static int g_v[22]; static std::vector<std::pair<int,int>> g_told;      // each pose's last number, and how many shots there were by then
+static void Shots(int n){static size_t at;for(int i=0;i<n;i++){World();Step(1);if(at>g_sent.size())at=0;for(;at<g_sent.size();at++)if(!strncmp(g_sent[at].c_str(),"cs2vr_pose",10)){int hand=-1;const size_t p=g_sent[at].rfind(' ');sscanf(g_sent[at].c_str()+p,"%d",&hand);g_told.push_back({hand,leftDown});}}}
+static int Pose22(){std::string l;for(auto&s:g_sent)if(!strncmp(s.c_str(),"cs2vr_pose ",11))l=s.substr(11);int n=0;const char*p=l.c_str();while(n<22&&*p){char*e;long x=strtol(p,&e,10);if(e==p)break;g_v[n++]=x;p=e;}while(*p==' ')p++;return *p?99:n;}
+static void BarrelRun(const char*which){const bool crash=strstr(which,"crash"),corner=strstr(which,"corner"),two=strstr(which,"pair"),down=strstr(which,"down"),plain=!corner&&!two&&!down;
+  if(crash){EXPECT(Told("CS2 crashed last time while your shots started at the barrel")==1,"no word of the crash");EXPECT(Ini().find("gunShots=0")!=std::string::npos,"still on after a crash");EXPECT(GetFileAttributesA("set\\shots-off")==INVALID_FILE_ATTRIBUTES,"the note stays");
+    g_adds=g_addsRadio=g_addsRounds=g_addsBarrel=true;g_level="de_nuke";RunFor(5000);EXPECT(Sent("cs2vr_hello 4")==0&&Sent("cs2vr_hello 3")==1,"asks for it all the same");return;}
+  printf("== the sign, and before it\n");facts.feetKnown=true;facts.feetZ=0;facts.stillFor=5000;Ak();hand[1]={-6,3,.2f,1.35f,-.35f};hand[0]={0,0,-.3f,1.2f,-.15f};
+  g_adds=g_addsRadio=g_addsRounds=g_addsBarrel=true;g_sent.clear();g_heard=0;g_level="de_nuke";RunFor(5000);Built();EXPECT(facts.vrTag&&Sent("cs2vr_hello 4")==1&&Sent("cs2vr_hello 3")==0,"hello");EXPECT(Told("and it knows of shots from the gun")==1,"not in the log");
+  const auto Aim=[&]{Run(90);const float o=AfxVr_YawOffsetDegrees();XrVector3f e=Meets(15);float y,p;Dir(e,y,p);const bool today=Diff(camYaw,y+o)<.4f&&fabsf(camPitch+p)<.4f,along=Diff(camYaw,hand[1].yaw+o)<.4f&&fabsf(camPitch+hand[1].pitch)<.4f;if(today==along)printf("aim %.2f %.2f, the hand %.2f %.2f, today's %.2f %.2f\n",camYaw-o,-camPitch,hand[1].yaw,hand[1].pitch,y,p);return today&&!along?0:along&&!today?1:-1;};
+  EXPECT(Aim()==0,"without the sign the aim is another one");RunFor(1200);int n=Pose22();EXPECT(n==22&&g_v[21]==0,"%d numbers, hand %d",n,g_v[21]);EXPECT(!g_shotsTold.wanted&&!g_shotsTold.along,"CS2's own shots are looked at already");
+  // the barrel is ahead of the hand, along the gun, and no further than a rifle is long
+  const auto Barrel=[&](int h){const int*m=g_v+(h?15:18),*a=g_v+(h?7:1);float d[3];for(int k=0;k<3;k++)d[k]=(m[k]-a[k])*.1f;const float yw=(hand[h].yaw+AfxVr_YawOffsetDegrees())*M_PI/180,pt=hand[h].pitch*M_PI/180;const float on=(d[0]*cosf(yw)+d[1]*sinf(yw))*cosf(pt)+d[2]*sinf(pt),n2=d[0]*d[0]+d[1]*d[1]+d[2]*d[2],off=sqrtf(fmaxf(0,n2-on*on));printf("barrel %d: %.1f units on, %.1f off the line of the hand\n",h,on,off);return on>3&&on<32&&off<4;};
+  if(plain){EXPECT(Barrel(1)&&!g_v[18]&&!g_v[19]&&!g_v[20],"where is the barrel");
+  EXPECT(ByW(32),"no crosshair");}
+  printf("== from the barrel\n");facts.shotsFromGun=true;EXPECT(Aim()==1,"the aim is not parallel to the barrel");RunFor(1200);n=Pose22();EXPECT(n==22&&g_v[21]==2,"%d numbers, hand %d",n,g_v[21]);EXPECT(g_shotsTold.wanted&&g_shotsTold.along&&g_shotsTold.calm,"CS2's own shots are not told: %d %d %d",g_shotsTold.wanted,g_shotsTold.along,g_shotsTold.calm);
+  for(int k=0;k<3;k++)EXPECT(fabsf(g_shotsTold.barrel[k]-g_v[15+k]*.1f)<.3f,"axis %d: %.1f there and %.1f here",k,g_v[15+k]*.1f,g_shotsTold.barrel[k]);
+  // the crosshair is on the barrel's own line, seen from anywhere
+  const auto Cross=[&](float&along){const Lay*c=ByW(32);if(!c)return 99.f;const float yw=hand[1].yaw*M_PI/180,pt=hand[1].pitch*M_PI/180;const auto&q=c->pose.position;const float d[3]={q.x-hand[1].x,q.y-hand[1].y,q.z-hand[1].z},w[3]={-sinf(yw)*cosf(pt),sinf(pt),-cosf(yw)*cosf(pt)};along=d[0]*w[0]+d[1]*w[1]+d[2]*w[2];return sqrtf(fmaxf(0,d[0]*d[0]+d[1]*d[1]+d[2]*d[2]-along*along));};
+  float along=0,off=Cross(along);printf("crosshair %.2f m on, %.3f off the line\n",along,off);EXPECT(off<.12f&&along>9.5f&&along<12,"the crosshair is not where the barrel points");
+  if(plain){
+  // a shot, however short the pull: first the server hears of the gun, then CS2 of the trigger
+  g_told.clear();leftDown=leftUp=0;const int before=Sent("cs2vr_pose");hand[1].x+=.02f;val[R "trigger/value"]=1;Shots(1);val[R "trigger/value"]=0;Shots(6);EXPECT(leftDown==1&&leftUp==1,"a short pull: %d down %d up",leftDown,leftUp);EXPECT(Sent("cs2vr_pose")>before,"nothing told with the shot");
+  g_told.clear();leftDown=leftUp=0;RunFor(500);val[R "trigger/value"]=1;Shots(2);EXPECT(!g_told.empty()&&g_told[0].second==0&&g_told[0].first==2,"the shot goes first");DWORD t=GetTickCount();size_t from=g_told.size();while(GetTickCount()-t<1000){hand[1].x+=.0007f;Shots(1);}const int many=(int)(g_told.size()-from);printf("%d poses in a second of firing\n",many);EXPECT(leftDown==1&&leftUp==0,"does not stay down");EXPECT(many<=30,"too many: %d",many);val[R "trigger/value"]=0;Shots(4);hand[1].x=.2f;
+  printf("== what is not from the barrel\n");
+  facts.scoped=true;EXPECT(Aim()==0,"through a scope the aim is another one");RunFor(1100);Pose22();EXPECT(g_v[21]==0&&!g_shotsTold.along,"scoped, hand %d",g_v[21]);facts.scoped=false;EXPECT(Aim()==1,"not back after a scope");
+  strcpy(facts.weapon,"weapon_knife");facts.item=42;facts.weaponId=3042;facts.clip=-1;EXPECT(Aim()==0,"a knife as well");RunFor(1100);n=Pose22();EXPECT(n==22&&!g_v[15]&&!g_v[16]&&!g_v[17]&&g_v[21]==0,"a knife has a barrel: %d, hand %d",g_v[15],g_v[21]);Ak();EXPECT(Aim()==1,"not back after a knife");
+  facts.shotsFromGun=false;EXPECT(Aim()==0,"goes on without the sign");RunFor(1100);Pose22();EXPECT(g_v[21]==0&&!g_shotsTold.wanted,"hand %d without the sign",g_v[21]);facts.shotsFromGun=true;EXPECT(Aim()==1,"the sign came back");}
+  if(corner){printf("== round a corner, without the game's depth\n");const Pose was=hand[1];hand[1]={0,0,.75f,1.4f,-.2f};Run(40);EXPECT(!ByW(32),"a crosshair for a gun far out");hand[1]={0,0,.1f,1.95f,-.3f};Run(40);EXPECT(!ByW(32),"a crosshair for a gun over the head");hand[1]=was;Run(40);EXPECT(ByW(32),"it does not come back");
+  printf("== and with it\n");head.pitch=-50;g_depthKind=1;{DWORD t0=GetTickCount();while(!MirvVrProps::DepthProved()&&GetTickCount()-t0<60000)Run(5);}EXPECT(MirvVrProps::DepthProved()==1,"the floor is not where it is: %d",MirvVrProps::DepthProved());head.pitch=0;g_depthKind=4;hand[1]={0,0,.15f,1.4f,-.4f};
+  const auto Hidden=[&](bool want,const char*what){RunFor(700);const bool c=ByW(32);AfxVrBarrel::Found f[2];MirvVrProps::LineSeen(f);printf("%s: %d %.2f, %d %.2f\n",what,f[0].sight,f[0].along,f[1].sight,f[1].along);EXPECT(c!=want,"%s: %s",what,c?"a crosshair":"none");};
+  Hidden(false,"in the open");off=Cross(along);printf("crosshair %.2f m on, %.3f off the line\n",along,off);EXPECT(off<.12f&&fabsf(along-4.6f)<.35f,"the wall is 4.6 m from the hand");
+  /* the barrel ends two feet before the hand, and the wall is a foot before the eyes */hand[1]={0,0,.3f,1.4f,-.5f};Hidden(false,"to the side, nothing before it");g_corner=.03f;Hidden(true,"round the corner");hand[1]={5,0,-.15f,1.4f,-.5f};Hidden(false,"beside the corner");hand[1]={0,0,.3f,1.4f,-.5f};Hidden(true,"and back");
+  // behind it, but the line comes out into the open: still nothing to be told
+  hand[1]={35,0,.6f,1.4f,-.5f};Hidden(true,"round the corner, pointed across");
+  // seen, and its line goes behind the wall
+  g_corner=.25f;hand[1]={-50,0,-.1f,1.4f,-.2f};Hidden(true,"a line that goes behind the wall");g_corner=9;Hidden(false,"and without the wall");g_depthKind=0;}
+  if(two){printf("== a pair\n");hand[1]={0,0,.2f,1.35f,-.35f};hand[0]={25,0,-.2f,1.35f,-.35f};strcpy(facts.weapon,"weapon_elite");facts.item=2;facts.weaponId=3002;facts.clip=30;magSize=30;facts.reserve=3;facts.reloadingKnown=true;Carry({2,42});Run(10);Built();RunFor(1200);n=Pose22();EXPECT(g_v[21]==2&&Barrel(0)&&Barrel(1),"hand %d",g_v[21]);
+  {struct Ev{double t;int kind;};std::vector<Ev> ev;const float at=camYaw;int seen=leftDown,shots=0,last2=2;facts.shotsFired=0;size_t told;g_told.clear();told=0;double lastShot=-1;bool good=true;
+   for(int i=0;i<260;i++){if(i==5)val[L "trigger/value"]=val[R "trigger/value"]=1;if(i==20)val[L "trigger/value"]=val[R "trigger/value"]=0;if(i==120)val[L "trigger/value"]=1;if(i==130)val[L "trigger/value"]=0;
+    Shots(1);const double now=GetTickCount()*.001;
+    for(;told<g_told.size();told++)if(g_told[told].first!=last2){last2=g_told[told].first;if(lastShot>=0&&now-lastShot<.045){good=false;printf("hand %d told %.3f after a shot\n",last2,now-lastShot);}}
+    if(leftUp>=leftDown)facts.shotsFired=0;
+    if(leftDown>seen){seen=leftDown;shots++;facts.clip--;facts.shotsFired=1;lastShot=now;const bool left=Diff(camYaw,at+25)<2,right=Diff(camYaw,at)<2;printf("shot %d: aim %.1f, told %d\n",shots,camYaw-at,last2);EXPECT((left&&last2==3)||(right&&last2==2),"shot %d: aim %.1f and hand %d do not fit",shots,camYaw-at,last2);}
+    Sleep(6);}
+   EXPECT(shots==3,"%d shots",shots);EXPECT(good,"the other hand is told too soon");}}
+  if(down){printf("== down for real\n");Ak();hand[1]={0,0,.2f,1.35f,-.35f};hand[0]={0,0,-.3f,1.2f,-.15f};head={0,0,0,1.6f,0};Run(30);keys.clear();keyAt=0;const float high=applied[1][2];EXPECT(!KeyDown(VK_CONTROL),"crouches by itself");
+  head.y=1.35f;Run(20);EXPECT(!KeyDown(VK_CONTROL),"a nod is a crouch");head.y=1.05f;Run(3);EXPECT(KeyDown(VK_CONTROL),"does not go down");
+  for(int i=0;i<12;i++){g_eyeZ=64-1.5f*(i+1);Run(1);const float low=high-applied[1][2];EXPECT(low>10&&low<.55f*39.37f+2.5f,"at step %d the eyes are %.1f lower",i,low);}Run(20);{const float low=high-applied[1][2];printf("eyes %.1f lower, the head %.1f\n",low,.55f*39.37f);EXPECT(fabsf(low-.55f*39.37f)<1.5f,"the floor came up twice, or not at all: %.1f",low);}
+  head.y=1.6f;Run(3);EXPECT(!KeyDown(VK_CONTROL),"stays down");for(int i=0;i<12;i++){g_eyeZ=46+1.5f*(i+1);Run(1);}g_eyeZ=64;Run(30);EXPECT(fabsf(applied[1][2]-high)<.6f,"not as high as before: %.1f",applied[1][2]-high);
+  // the button still does what it did
+  Duck(1);Run(4);EXPECT(KeyDown(VK_CONTROL),"the button");g_eyeZ=46;Run(20);EXPECT(fabsf(high-applied[1][2]-18)<.6f,"the button lowers by %.1f",high-applied[1][2]);Duck(0);Run(4);EXPECT(!KeyDown(VK_CONTROL),"the button up");g_eyeZ=64;Run(20);
+  printf("== switched off in the menu\n");g_sent.clear();g_heard=0;const auto Slow=[](int ms){DWORD t=GetTickCount();while(GetTickCount()-t<(DWORD)ms*2)Run(1);};PressRow(AfxVrSettings::kItemGunShots,Slow);val[L "trackpad/force"]=1;Slow(120);val[L "trackpad/force"]=0;Slow(150);EXPECT(Ini().find("gunShots=0")!=std::string::npos,"not kept");RunFor(6000);EXPECT(Sent("cs2vr_hello 0")==1&&Sent("cs2vr_hello 3")==1&&Sent("cs2vr_hello 4")==0,"hello 0: %d, 3: %d, 4: %d",Sent("cs2vr_hello 0"),Sent("cs2vr_hello 3"),Sent("cs2vr_hello 4"));
+  EXPECT(Aim()==0,"the aim stays parallel");}
+}
 int main(int argc,char**argv){bool hands=argc>1;if(argc>1&&!strncmp(argv[1],"with-",5)){g_with=argv[1]+5;if(g_with.back()=='+'){g_with.pop_back();g_withBelt=true;}else hands=false;}bool trouble=argc>1&&!strcmp(argv[1],"trouble"),knife=argc>1&&!strncmp(argv[1],"knife",5);g_plain=argc>1&&strstr(argv[1],"plain");
   setvbuf(stdout,0,_IONBF,0);
   char me[MAX_PATH];GetModuleFileNameA(0,me,MAX_PATH);SetEnvironmentVariableA("AFXVR_OPENXR_LOADER",me);bool scene=argc>1&&!strncmp(argv[1],"scene",5);SetEnvironmentVariableA("AFXVR_MATCH",scene?"0":"1");SetEnvironmentVariableA("AFXVR_MENU_ROOM",scene?"1":"0");
-  CreateDirectoryA("set",0);FILE*mk=fopen("set\\starting","w");fclose(mk);SetEnvironmentVariableA("AFXVR_SETTINGS","set");remove("set\\cs2vr.ini");remove("set\\menu-room");if(scene&&strstr(argv[1],"crash")){FILE*f=fopen("set\\menu-room","w");fclose(f);}{FILE*f=fopen("set\\cs2vr.ini","w");/* a detailed belt takes a tenth of a second a frame without a graphics card */if(!getenv("DETAIL"))fputs("gear=0\n",f);/* whose arms are whose: with CS2's own gun in the hand */if(argc>1&&!strcmp(argv[1],"body"))fputs("vrGun=0\n",f);if(getenv("INI"))fprintf(f,"%s\n",getenv("INI"));if(!(argc>1&&!strcmp(argv[1],"measure")))fputs("measureAsked=1\n",f);if(argc>1&&!strcmp(argv[1],"new"))fputs("autoReload=1\n",f);if(strcmp(argc>1?argv[1]:"","body")&&!getenv("BODY"))fputs("body=0\n",f);if(strcmp(argc>1?argv[1]:"","hold"))fputs("sway=0\n",f);if(argc>1&&!strcmp(argv[1],"rack-off"))fputs("rackWaste=0\n",f);if(!hands||g_plain)fputs(g_plain?"grenadeByHand=0\nknifeSwing=0\n":"belt=0\nhandReload=0\n",f);fclose(f);}
+  CreateDirectoryA("set",0);FILE*mk=fopen("set\\starting","w");fclose(mk);SetEnvironmentVariableA("AFXVR_SETTINGS","set");remove("set\\cs2vr.ini");remove("set\\menu-room");remove("set\\shots-off");if(argc>1&&!strcmp(argv[1],"barrel-crash")){FILE*f=fopen("set\\shots-off","w");fclose(f);}if(scene&&strstr(argv[1],"crash")){FILE*f=fopen("set\\menu-room","w");fclose(f);}{FILE*f=fopen("set\\cs2vr.ini","w");/* a detailed belt takes a tenth of a second a frame without a graphics card */if(!getenv("DETAIL"))fputs("gear=0\n",f);/* whose arms are whose: with CS2's own gun in the hand */if(argc>1&&!strcmp(argv[1],"body"))fputs("vrGun=0\n",f);if(getenv("INI"))fprintf(f,"%s\n",getenv("INI"));if(!(argc>1&&!strcmp(argv[1],"measure")))fputs("measureAsked=1\n",f);if(argc>1&&!strcmp(argv[1],"new"))fputs("autoReload=1\n",f);if(strcmp(argc>1?argv[1]:"","body")&&!getenv("BODY"))fputs("body=0\n",f);if(strcmp(argc>1?argv[1]:"","hold"))fputs("sway=0\n",f);if(argc>1&&!strcmp(argv[1],"rack-off"))fputs("rackWaste=0\n",f);if(!hands||g_plain)fputs(g_plain?"grenadeByHand=0\nknifeSwing=0\n":"belt=0\nhandReload=0\n",f);fclose(f);}
   WNDCLASSA wc={};wc.lpfnWndProc=DefWindowProcA;wc.lpszClassName="x";RegisterClassA(&wc);wnd=CreateWindowA("x","x",WS_POPUP|WS_VISIBLE,0,0,504,560,0,0,0,0);
   DXGI_SWAP_CHAIN_DESC sd={};sd.BufferCount=2;sd.BufferDesc.Width=504;sd.BufferDesc.Height=560;sd.BufferDesc.Format=DXGI_FORMAT_R8G8B8A8_UNORM;sd.BufferUsage=DXGI_USAGE_RENDER_TARGET_OUTPUT;sd.OutputWindow=wnd;sd.SampleDesc.Count=1;sd.Windowed=TRUE;D3D_FEATURE_LEVEL fl;
   HRESULT h=D3D11CreateDeviceAndSwapChain(0,D3D_DRIVER_TYPE_HARDWARE,0,0,0,0,D3D11_SDK_VERSION,&sd,&g_pSwapChain,&g_pDevice,&fl,&ctx);if(FAILED(h)){printf("no d3d %lx\n",h);return 2;}
@@ -920,6 +981,7 @@ int main(int argc,char**argv){bool hands=argc>1;if(argc>1&&!strncmp(argv[1],"wit
   if(argc>1&&!strcmp(argv[1],"body")){Wait(800);BodyRun();printf("DONE fails=%d\n",g_fail);return g_fail?1:0;}
   if(argc>1&&!strcmp(argv[1],"hold")){Wait(800);HoldRun();printf("DONE fails=%d\n",g_fail);return g_fail?1:0;}
   if(argc>1&&!strncmp(argv[1],"rack",4)){Wait(800);RackRun(strstr(argv[1],"off"));printf("DONE fails=%d\n",g_fail);return g_fail?1:0;}
+  if(argc>1&&!strncmp(argv[1],"barrel",6)){Wait(800);BarrelRun(argv[1]);printf("DONE fails=%d\n",g_fail);return g_fail?1:0;}
   if(argc>1&&!strcmp(argv[1],"radio")){Wait(800);RadioRun();printf("DONE fails=%d\n",g_fail);return g_fail?1:0;}
   if(argc>1&&!strncmp(argv[1],"with-",5)){With();printf("DONE fails=%d\n",g_fail);return g_fail?1:0;}
   if(const char*e=getenv("HGUN"))g_only=atoi(e);

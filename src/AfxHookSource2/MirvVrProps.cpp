@@ -404,6 +404,8 @@ struct Things {
     float backFloor = 0;                     // and how far below it the floor was
     unsigned backCount = 0;
     int right = 0, wrong = 0;
+    // The same for the barrel's line: where its points were asked for, for each eye.
+    struct Asked { ID3D11Texture2D * back = nullptr; bool busy = false; AfxVrBarrel::Seen points[AfxVrBarrel::kPoints]; } asked[2][3];
     std::map<int, OnCard> made;
     struct Skin { ID3D11ShaderResourceView * view = nullptr; ID3D11Resource * of = nullptr; bool linear = false; };
     std::map<int, Skin> skins;               // by weapon
@@ -416,6 +418,9 @@ struct Things {
 } g;
 
 std::atomic<int> g_Proved(0);                // see DepthProved
+std::mutex g_LineMutex;
+AfxVrBarrel::Found g_Line[2];                // see LineSeen
+unsigned g_LineCount = 0;
 
 bool Fail(const char * what, HRESULT hr) {
     if (!g.failed) advancedfx::Warning("AFXVR: the belt and the magazines cannot be drawn: %s (0x%08x). They still work.\n", what, (unsigned)hr);
@@ -1070,6 +1075,59 @@ void LookAround(ID3D11DeviceContext * context, ID3D11Texture2D * target, const E
     g.aroundFresh = false;
 }
 
+// Asks what the game drew where the barrel's line passes, and takes up what was asked before. The
+// card answers when it gets there: nothing waits for it.
+void FollowLine(ID3D11Device * device, ID3D11DeviceContext * context, const Eye & eye, const Scene & scene, UINT width, UINT height) {
+    using namespace AfxVrBarrel;
+    Things::Asked (&ring)[3] = g.asked[eye.which ? 1 : 0];
+    Things::Asked * empty = nullptr;
+    for (Things::Asked & a : ring) {
+        if (a.busy) {
+            D3D11_MAPPED_SUBRESOURCE mapped;
+            const HRESULT hr = context->Map(a.back, 0, D3D11_MAP_READ, D3D11_MAP_FLAG_DO_NOT_WAIT, &mapped);
+            if (DXGI_ERROR_WAS_STILL_DRAWING == hr) continue;
+            a.busy = false;
+            if (SUCCEEDED(hr)) {
+                for (int i = 0; i < kPoints; i++) a.points[i].scene = ((const float *)mapped.pData)[i];
+                context->Unmap(a.back, 0);
+                const Found found = Follow(a.points, kPoints);
+                std::lock_guard<std::mutex> lock(g_LineMutex);
+                g_Line[eye.which ? 1 : 0] = found;
+                g_LineCount = g_LineCount + 1 ? g_LineCount + 1 : 1;
+            }
+        }
+        if (!empty) empty = &a;
+    }
+    if (!empty) return;
+    if (!empty->back) {
+        D3D11_TEXTURE2D_DESC b = {};
+        b.Width = kPoints;
+        b.Height = b.MipLevels = b.ArraySize = 1;
+        b.Format = DXGI_FORMAT_R32_FLOAT;
+        b.SampleDesc.Count = 1;
+        b.Usage = D3D11_USAGE_STAGING;
+        b.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+        if (FAILED(device->CreateTexture2D(&b, nullptr, &empty->back))) { empty->back = nullptr; return; }
+    }
+    float e[9];
+    Matrix(eye.turn, e);
+    for (int i = 0; i < kPoints; i++) {
+        Seen & p = empty->points[i];
+        p = Seen();
+        float d[3], v[3];
+        for (int k = 0; k < 3; k++) d[k] = scene.lineAt[k] + scene.lineWay[k] * PointAt(i) - eye.at[k];
+        for (int k = 0; k < 3; k++) v[k] = e[k] * d[0] + e[k + 3] * d[1] + e[k + 6] * d[2];
+        p.line = -v[2];
+        if (!(p.line > 0.02f)) continue;
+        const float x = (v[0] / p.line - eye.left) / (eye.right - eye.left) * (float)width, y = (v[1] / p.line - eye.up) / (eye.down - eye.up) * (float)height;
+        if (!(x >= 0.0f && y >= 0.0f && x < (float)width && y < (float)height)) continue;
+        p.inView = true;
+        const D3D11_BOX box = { (UINT)x, (UINT)y, 0, (UINT)x + 1, (UINT)y + 1, 1 };
+        context->CopySubresourceRegion(empty->back, 0, (UINT)i, 0, 0, g.world.texture, 0, &box);
+    }
+    empty->busy = true;
+}
+
 // Copies what the game drew into metres. False while it cannot be read or is not to be believed.
 //
 // The numbers in it have no meaning of their own, and an update may change what they stand for.
@@ -1137,6 +1195,7 @@ bool ReadWorld(ID3D11Device * device, ID3D11DeviceContext * context, const Depth
     context->PSSetShaderResources(2, 1, &none);
     context->OMSetRenderTargets(0, nullptr, nullptr);
 
+    if (scene.line && g_Proved > 0) FollowLine(device, context, eye, scene, width, height);
     if (0 != g_Proved) return true;
     if (g.backBusy) {
         D3D11_MAPPED_SUBRESOURCE mapped;
@@ -1296,6 +1355,13 @@ bool FigureBuild(int thing, Figure & out) {
 
 int DepthProved() { return g_Proved.load(); }
 
+unsigned LineSeen(AfxVrBarrel::Found out[2]) {
+    std::lock_guard<std::mutex> lock(g_LineMutex);
+    out[0] = g_Line[0];
+    out[1] = g_Line[1];
+    return g_LineCount;
+}
+
 bool PlacesOf(int item, MirvVrGear::GunPlaces & out) {
     const int thing = MirvVrGear::kWeapon + item;
     Shop & shop = TheShop();
@@ -1380,7 +1446,7 @@ bool Draw(ID3D11DeviceContext * context, ID3D11Texture2D * target, DXGI_FORMAT f
             Shadows(context, scene);
             g.stamp = scene.stamp;
         }
-        const bool behind = depth && scene.behind && ReadWorld(device, context, *depth, eye, scene);
+        const bool behind = depth && (scene.behind || scene.line) && ReadWorld(device, context, *depth, eye, scene) && scene.behind;
 
         FrameConstants f = {};
         ToScreen(eye, f.screen);
@@ -1552,6 +1618,7 @@ void Release() {
     g.uploading.reset();
     Drop(g.vsBody); Drop(g.vsBodyShadow); Drop(g.psWorld); Drop(g.psWorldMany); Drop(g.layoutBody); Drop(g.bones);
     Drop(g.depthCopy); Drop(g.depthView); Drop(g.back); g.world.Free();
+    for (auto & eye : g.asked) for (auto & a : eye) { Drop(a.back); a.busy = false; }
     g.depthDesc = D3D11_TEXTURE2D_DESC();
     g.backBusy = false;
     g.right = g.wrong = 0;

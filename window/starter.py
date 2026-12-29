@@ -32,7 +32,7 @@ SETTINGS = os.path.join(HERE, 'settings')
 INI = os.path.join(SETTINGS, 'cs2vr.ini')
 # What the page may change, and what each is before anything was changed: as in MirvVrSettings.h.
 KEYS = {'preset': 1, 'resolution': 100, 'msaa': 4, 'shadows': 1, 'textures': 1, 'particles': 0, 'occlusion': 0, 'shaders': 0, 'gear': 1,
-        'showFps': 0, 'bots': 1, 'autoReload': 0, 'mirror': 1, 'seated': 0, 'autoUpdate': 1}
+        'showFps': 0, 'bots': 1, 'autoReload': 0, 'mirror': 1, 'seated': 0, 'gunShots': 1, 'autoUpdate': 1}
 MADE_FOR = '2000955'                                # the CS2 build, as in MirvVrVersion.h
 BADGES = b'panorama/images/map_icons'
 MODES = ('casual', 'competitive', 'wingman', 'deathmatch', 'armsrace', 'practice')

@@ -154,7 +154,7 @@ inline std::string WebAnswer(int code, const std::string & kind, const std::stri
 inline const std::vector<std::string> & PageSettings() {
     static const std::vector<std::string> keys = {
         "preset", "resolution", "msaa", "shadows", "textures", "particles", "occlusion", "shaders", "gear", "showFps",
-        "bots", "autoReload", "mirror", "seated", "autoUpdate",
+        "bots", "autoReload", "mirror", "seated", "gunShots", "autoUpdate",
     };
     return keys;
 }

@@ -186,7 +186,7 @@ const LOW=['Low','Medium','High','Very high'];
 const GRAPHICS=[['resolution','Resolution',[50,60,70,80,90,100,110,120,130,140,150].map(n=>[n,n+'%'])],['msaa','Anti-aliasing',[[0,'Off'],[2,'2x'],[4,'4x'],[8,'8x']]],
 ['shadows','Shadows',LOW.map((t,i)=>[i,t])],['textures','Textures',LOW.slice(0,3).map((t,i)=>[i,t])],['particles','Particles',LOW.map((t,i)=>[i,t])],
 ['occlusion','Ambient occlusion',[[0,'Off'],[2,'Medium'],[3,'High']]],['shaders','Shader detail',[[0,'Low'],[1,'High']]],['gear','Gun and belt detail',[[0,'Low'],[1,'Medium'],[2,'High']]]];
-const PLAY=[['autoReload','Auto reload','An empty gun reloads by itself'],['mirror','Show my view on this screen','For whoever is watching'],['seated','I play sitting down','The belt goes a little higher'],['autoUpdate','Update by itself','Looks for a new version at every start'],['showFps','FPS counter','In the headset']];
+const PLAY=[['autoReload','Auto reload','An empty gun reloads by itself'],['mirror','Show my view on this screen','For whoever is watching'],['seated','I play sitting down','The belt goes a little higher'],['gunShots','Shots start at the barrel','New. On your own server with its VR add-on. Off: at your eyes'],['autoUpdate','Update by itself','Looks for a new version at every start'],['showFps','FPS counter','In the headset']];
 const $=id=>document.getElementById(id);
 const mapName=m=>NAMES[m]||m.replace(/^[a-z]+_/,'').split('_').map(w=>w[0].toUpperCase()+w.slice(1)).join(' ');
 const label=(list,key)=>{const x=list.find(y=>y[0]===key);return x?x[1]:key};

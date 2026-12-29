@@ -409,6 +409,7 @@ void EngineThread_DrawText() {
     state.status = AfxVrSettings::kPagePlay == g_VrMenuPage
         ? (g_Settings.server.empty() ? "No server yet: join one from cs2vr.exe first." : "My server: " + g_Settings.server)
         : AfxVrSettings::kPageBody == g_VrMenuPage ? AfxVrMeasure::Outcome(g_Settings.eyes, g_Settings.reach) + (g_Settings.eyes ? "" : ". Calibrate my body does it in two seconds.")
+        : AfxVrSettings::kPageGun == g_VrMenuPage ? ShotsInWords()
         : AfxVrSettings::kPageGraphics == g_VrMenuPage ? SpeedAdvice()
         : AfxVrSettings::kPageButtons == g_VrMenuPage && g_Settings.handReload ? "Dual Berettas: reach down to a hip to reload that gun. No button." : SpeedLine();
     MirvVrText::Picture picture;

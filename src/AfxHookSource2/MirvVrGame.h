@@ -42,6 +42,8 @@ struct AfxVrGameFacts {
     int carriedCount = 0;
     char name[64] = "";       // the player's own
     bool vrTag = false;       // the scoreboard's tag beside it is VR
+    bool shotsFromGun = false;       // and it is the one that says this player's shots start at the gun
+    int stillFor = 0;         // milliseconds since the player last moved in the map
 
     // The body: where its feet are in the map, whether they are on the ground, and which of
     // CS2's characters it is.

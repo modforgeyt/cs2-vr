@@ -10,6 +10,8 @@
 #include "MirvVrText.h"
 #include "MirvVrBody.h"
 #include "MirvVrBomb.h"
+#include "MirvVrBarrel.h"
+#include "MirvVrShots.h"
 #include "MirvVrRadio.h"
 #include "MirvVrHold.h"
 #include "MirvVrHud.h"
@@ -175,6 +177,11 @@ struct FrameRecord {
     float aimPitch = 0.0f;
     float bodyForwardWorld = 0.0f;
     float roomForwardRadians = 0.0f;
+    // With shots from the barrel: where that ends, how far on its line what it points at is, and
+    // whether the player can see that at all.
+    bool barrel = false, barrelHidden = false;
+    XrVector3f barrelAt = {};
+    float barrelAlong = 0.0f;
 
     // The scoreboard: the whole window over the world, with nothing to press on it.
     bool scoreboard = false;
@@ -3426,6 +3433,10 @@ void PublishFrameRecord(const XrView * rendered) {
         g_RenderedViewsValid = record.renderedValid = true;
 
         AimNow(record.aimYaw, record.aimPitch);
+        record.barrel = g_Sighting.on;
+        record.barrelHidden = g_Sighting.hidden;
+        record.barrelAt = g_Sighting.at;
+        record.barrelAlong = g_Sighting.along;
         record.bodyForwardWorld = BodyForwardWorldDegrees();
         record.roomForwardRadians = RoomForwardYawRadians();
     }
@@ -4014,6 +4025,7 @@ void MirvVrXr_EngineThread_Frame() {
     if (!g_SettingsLoaded) {
         LoadSettingsOnce();
         LoadSceneOnce();
+        LoadShotsOnce();
         AfxVr_SayWhatIsMissing();
         FindSounds();
         ApplyLiveSettings();
@@ -4557,6 +4569,13 @@ void MirvVrXr_EngineThread_Frame() {
         // across the room is a feature. A THIRD of a metre while playing: there the eyes
         // belong to a body with a hitbox, and leaning out of it would let someone see round
         // a corner their character is not round.
+        // Somebody who goes down for real is as low as CS2's own crouch, so that much is no lean.
+        static double steppedAt = 0.0;
+        const double stepNow = NowSeconds();
+        const float stepped = (float)(stepNow - steppedAt);
+        steppedAt = stepNow;
+        ry += CrouchForReal(-ry, stepped > 0.0f && stepped < 0.1f ? stepped : 0.1f);
+
         float limit = (AfxVrMath::kVrModePlay == g_Mode.mode) ? 0.35f : kRoomOffsetLimitMetres;
         float distance = sqrtf(rx * rx + ry * ry + rz * rz);
         if (distance > limit) {
@@ -4587,6 +4606,8 @@ void MirvVrXr_EngineThread_Frame() {
         EngineThread_DrawHint();
         EngineThread_DrawBomb();
         EngineThread_TellHands();
+        TellTheShots();
+        LookAlongTheBarrel(base);
         // The flat picture of the world is wasted work while the headset has its own two,
         // unless a scope is being looked through or the picture is the sheet itself.
         AfxVr_SetPass0Tiny(g_Settings.boost && playing && !g_Mode.sheet && !LookingThroughScope());
@@ -4942,6 +4963,7 @@ bool BuildCrosshairQuad(ID3D11DeviceContext * pContext, XrCompositionLayerQuad &
     if (AfxVrMath::kVrModePlay != frame.mode.mode || frame.mode.pointer) return false;
     // A scope has its own, and with our menu up nothing is being aimed at.
     if (frame.scoped || frame.scoreboard || frame.menuOpen || frame.staged) return false;
+    if (frame.barrel && frame.barrelHidden) return false;
     if (XR_NULL_HANDLE == g_Swapchain[kCursorSwapchain]) return false;
     if (!g_PanelFollowValid) return false;
     if (!EnsureCursorTexture(g_pDevice, g_SwapchainFormat)) return false;
@@ -4968,9 +4990,14 @@ bool BuildCrosshairQuad(ID3D11DeviceContext * pContext, XrCompositionLayerQuad &
     quad.layerFlags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
     quad.space = g_Space;
     quad.eyeVisibility = XR_EYE_VISIBILITY_BOTH;
-    quad.pose.position.x = g_PanelFollowPos.x + direction.x * g_CrosshairDistanceMetres;
-    quad.pose.position.y = g_PanelFollowPos.y + direction.y * g_CrosshairDistanceMetres;
-    quad.pose.position.z = g_PanelFollowPos.z + direction.z * g_CrosshairDistanceMetres;
+    // From the eyes, or from the barrel itself when that is where the shot starts.
+    const XrVector3f from = frame.barrel ? frame.barrelAt : g_PanelFollowPos;
+    const float along = frame.barrel ? frame.barrelAlong : g_CrosshairDistanceMetres;
+    quad.pose.position.x = from.x + direction.x * along;
+    quad.pose.position.y = from.y + direction.y * along;
+    quad.pose.position.z = from.z + direction.z * along;
+    const float dx = quad.pose.position.x - g_PanelFollowPos.x, dy = quad.pose.position.y - g_PanelFollowPos.y, dz = quad.pose.position.z - g_PanelFollowPos.z;
+    const float away = sqrtf(dx * dx + dy * dy + dz * dz);
     AfxVrMath::YawThenPitchQuat((float)yaw, (float)pitch,
                                 quad.pose.orientation.x, quad.pose.orientation.y,
                                 quad.pose.orientation.z, quad.pose.orientation.w);
@@ -4981,7 +5008,7 @@ bool BuildCrosshairQuad(ID3D11DeviceContext * pContext, XrCompositionLayerQuad &
 
     // An angular size, so it looks the same whatever distance it is put at.
     float half = tanf(0.5f * g_CrosshairSizeDegrees * (float)(M_PI / 180.0));
-    quad.size.width = 2.0f * g_CrosshairDistanceMetres * half;
+    quad.size.width = 2.0f * away * half;
     quad.size.height = quad.size.width;
     return true;
 }
@@ -5672,9 +5699,10 @@ void MirvVrXr_RenderThread_SubmitEye(int eyeIndex, ID3D11DeviceContext * pContex
                     eye.turn[2] = pose.orientation.z; eye.turn[3] = pose.orientation.w;
                     eye.left = tanf(g_WholeFov[view].angleLeft); eye.right = tanf(g_WholeFov[view].angleRight);
                     eye.up = tanf(g_WholeFov[view].angleUp); eye.down = tanf(g_WholeFov[view].angleDown);
+                    eye.which = view;
                     MirvVrProps::Depth depth;
                     AfxVrGameDepth game = {};
-                    if (g_SubmittedFrame.scene.behind && AfxVr_GetGameDepth(game)) {
+                    if ((g_SubmittedFrame.scene.behind || g_SubmittedFrame.scene.line) && AfxVr_GetGameDepth(game)) {
                         depth.texture = game.texture;
                         for (int k = 0; k < 4; k++) depth.at[k] = game.at[k];
                         depth.from = game.from; depth.to = game.to;

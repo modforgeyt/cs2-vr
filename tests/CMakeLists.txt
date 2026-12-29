@@ -77,6 +77,17 @@ endif()
 
 add_test(NAME body COMMAND test-body)
 
+# Shots that start at the barrel: what is told to the server, and what the player sees of them.
+add_executable(test-barrel test-barrel.cpp)
+
+if(MSVC)
+    target_compile_options(test-barrel PRIVATE /W4)
+else()
+    target_compile_options(test-barrel PRIVATE -Wall -Wextra)
+endif()
+
+add_test(NAME barrel COMMAND test-barrel)
+
 # The bomb's keypad, and the line to a server's add-on.
 add_executable(test-bomb test-bomb.cpp)
 

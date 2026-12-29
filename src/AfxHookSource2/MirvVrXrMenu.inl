@@ -43,6 +43,9 @@ PFN_xrRequestDisplayRefreshRateFB g_xrRequestRate = nullptr;
 std::vector<int> g_Rates;
 int g_CurrentRate = 0;
 
+// How many pictures a second the headset shows: what it was asked, or else what it tells.
+int HeadsetRate() { return g_CurrentRate > 0 ? g_CurrentRate : g_PicturesASecond.load(); }
+
 void ReadRates() {
     g_Rates.clear();
     if (!g_xrEnumerateRates || !g_xrGetRate || XR_NULL_HANDLE == g_Session) return;

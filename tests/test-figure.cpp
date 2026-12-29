@@ -361,6 +361,38 @@ static void TestGrips() {
     }
     printf("  at most %.1f mm into what is held, and %.1f mm off it\n", (double)worst * 1000, (double)loose * 1000);
 
+    check::Case("a finger off the trigger lies along the gun, and a thumb off everything stands up");
+    for (int size = 0; size < 4; size++) for (int s = 0; s < 2; s++) for (int what : { (int)kEmptyHand, (int)kHeldRifle, (int)kHeldPistol }) for (int up = 0; up < 2; up++) {
+        Build b = Ordinary();
+        Scale(b, 0.88f + 0.11f * (float)size);
+        Frame rest[kBones], now[15], held[15];
+        Rest(b, rest);
+        const V3 none = Vec(0, 0, 0);
+        CloseHand(b, rest, s, what, none, 0, 1, 0, now, none, true, 0 != up);
+        CloseHand(b, rest, s, what, none, 0, 1, 0, held);
+        const Grip g = GripOf(what, none, 0, 1, 0, none, true, 0 != up);
+        const float palm = Long(b.joint[Finger(s, 2, 0)] - b.joint[Of(s, kHand)]), k0 = palm / kPalmLong;
+        const auto hold = [&](const V3 & p) { return Vec(s ? -p.x : p.x, p.y - 0.80f * palm, p.z + 0.30f * palm); };
+        const auto tip = [&](const Frame * f, int finger) { const Frame & q = f[3 * finger + 2]; return hold(q.at + q.turn.Do(rest[Finger(s, finger, 2)].turn.Undo(b.tip[s][finger] - rest[Finger(s, finger, 2)].at))); };
+        CHECK(tip(now, 1).y > tip(held, 1).y + 0.010f);                      // further ahead than on the trigger
+        if (!(now[5].turn.y.y > 0.80f)) printf("  hold %d, size %d, hand %d: its end looks %.2f ahead\n", what, size, s, (double)now[5].turn.y.y);
+        CHECK(now[5].turn.y.y > 0.80f);                                      // and straight
+        if (HoldsGun(what)) {
+            CHECK(!g.pulls);
+            float in = 1;
+            for (int j = 0; j < 3; j++) for (int i = 1; i <= 4; i++) {
+                const Frame & q = now[3 + j];
+                const V3 end = j < 2 ? now[4 + j].at : q.at + q.turn.Do(rest[Finger(s, 1, 2)].turn.Undo(b.tip[s][1] - rest[Finger(s, 1, 2)].at)), p = hold(Mix(q.at, end, 0.24f * (float)i));
+                for (int o = 1; o < g.solids; o++) { const float gap = Outside(g.solid[o], p) - Thick(1, j) * k0; if (gap < in) in = gap; }
+            }
+            if (!(in > -0.006f && in < 0.012f)) printf("  hold %d, size %d, hand %d: the straight finger is %.1f mm from the gun\n", what, size, s, (double)in * 1000);
+            CHECK(in > -0.006f && in < 0.012f);
+        }
+        if (kEmptyHand == what && up) CHECK(tip(now, 0).x > tip(held, 0).x + 0.03f);
+        // The other three do as before.
+        for (int k = 6; k < 15; k++) CHECK(Long(now[k].at - held[k].at) < 1e-5f);
+    }
+
     check::Case("from one hold to the next without a jump");
     {
         const Build b = Ordinary();

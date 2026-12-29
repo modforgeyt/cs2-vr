@@ -196,6 +196,9 @@ bool EngineThread_BuildFigure(const XrPosef & head, const float eyes[3], float d
         o.squeeze = GetFloatOf(g_SqueezeAction, h, v) ? v : 0.0f;
         v = 0.0f;
         o.trigger = GetFloatOf(g_TriggerAction, h, v) ? v : 0.0f;
+        if (g_Touch[h].grasp > o.squeeze) o.squeeze = g_Touch[h].grasp;
+        o.point = g_Touch[h].offTrigger;
+        o.thumbUp = g_Touch[h].thumbUp;
         if (1 == h && gun && !o.holds) {
             if (AfxVrBody::kSlotKnife == gun->slot) o.holds = kHeldKnife;
             else if (AfxVrBody::kSlotBomb == gun->slot) o.holds = kHeldBomb;

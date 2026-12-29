@@ -50,8 +50,8 @@ print("- the page, and who gets it")
 p, address, said = begin()
 ticket = address.split("#")[1]
 code, page, heads = ask(address, "/")
-check(code == 200 and "Every setting" in page and "NONCE" not in page and re.search(r'<script nonce="[0-9a-f]{32}">', page), "the page", page[:300])
-check("script-src 'nonce-" in heads.get("Content-Security-Policy", "") and heads.get("Cache-Control") == "no-store", "its rules", heads)
+check(code == 200 and "Graphics in the headset" in page and "NONCE" not in page and "/*FONTS*/" not in page and "font/woff2;base64," in page and re.search(r'<script nonce="[0-9a-f]{32}">', page), "the page", page[:300])
+check("script-src 'nonce-" in heads.get("Content-Security-Policy", "") and "font-src data:" in heads.get("Content-Security-Policy", "") and heads.get("Cache-Control") == "no-store", "its rules", heads)
 check(ask(address, "/", host="evil.example")[0] == 404 and ask(address, "/settings/cs2vr.ini")[0] == 404 and ask(address, "/..%2fcs2vr.exe")[0] == 404, "nothing else")
 check(ask(address, "/api/state", {})[0] == 403 and ask(address, "/api/state", {}, "0" * 32)[0] == 403, "no key, no answer")
 check(ask(address, "/api/open", {"ticket": "0" * 32})[0] == 403 and ask(address, "/api/open", {"ticket": ticket}, origin="https://evil.example")[0] == 403, "no other site")
@@ -59,6 +59,8 @@ check(ask(address, "/api/open", {"ticket": ticket}, kind="text/plain")[0] == 403
 code, a, _ = ask(address, "/api/open", {"ticket": ticket}); check(code == 200 and re.fullmatch(r"[0-9a-f]{32}", a["key"]), "the ticket", a); key = a["key"]
 check(ask(address, "/api/open", {"ticket": ticket})[0] == 403, "works once")
 check(ask(address, "/api/nothing", {}, key)[0] == 404, "no such press")
+
+check(isinstance(ask(address, "/api/badges", {}, key)[1], dict), "the badges of the maps, or none")
 
 print("- settings")
 v = ask(address, "/api/state", {}, key)[1]
@@ -108,16 +110,16 @@ if args.edge:
     cases = {"ready": base, "all of it": dict(base, note=long, problem=long, log=["x" * 390, "y y " * 90], speed="71 of 90 frames a second (lowest 48). The graphics card is the limit: lower the resolution."),
              "running": dict(base, state="running", last="CS2 is loading. The picture in the headset comes in a moment."),
              "linux": dict(base, system="linux", steps={"tool": "proton-cachyos, or Proton 11.0", "line": 'bash "/home/somebody/Games/a rather long folder/cs2vr/cs2vr-linux.sh" %command%'})}
-    measure = """addEventListener('load',()=>setTimeout(()=>{document.querySelectorAll('details').forEach(d=>d.open=true);const out=[];
-      const walk=document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT);
+    measure = """addEventListener('load',()=>setTimeout(()=>{const out=[];for(const tab of document.querySelectorAll('#nav button')){tab.click();const walk=document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT);
       for(let t;t=walk.nextNode();){const e=t.parentElement;if(!t.data.trim()||!e.offsetParent||e.closest('script,style,option'))continue;const r=document.createRange();r.selectNodeContents(t);
         for(const b of r.getClientRects())for(let p=e;p&&p!==document.documentElement;p=p.parentElement){if(p.scrollHeight>p.clientHeight+1&&getComputedStyle(p).overflowY==='auto')break;const q=p.getBoundingClientRect();
           if(b.right>q.right+1||b.left<q.left-1){out.push(t.data.trim().slice(0,40)+' in '+p.tagName+'.'+p.className);break}}}
-      if(document.documentElement.scrollWidth>innerWidth+1)out.push('the page is wider than the window');
+      if(document.documentElement.scrollWidth>innerWidth+1)out.push(tab.textContent+' is wider than the window')}
       const n=document.createElement('p');n.id='measured';n.textContent='MEASURED '+document.querySelectorAll('button').length+' ['+[...new Set(out)].join(' | ')+']';document.body.append(n)},1500))"""
-    html = (repo / "window/starter.html").read_text(encoding="utf-8")
+    html = (repo / "window/starter.html").read_text(encoding="utf-8").replace("/*FONTS*/", (repo / "window/fonts.css").read_text(encoding="utf-8"))
+    badge = {"de_dust2": '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 9 9"><path d="M0 0h9v9z"/></svg>'}
     for name, answer in cases.items():
-        stub = "history.replaceState=()=>{};window.fetch=async u=>({status:200,ok:true,json:async()=>u.endsWith('open')?{key:'k'}:" + json.dumps(answer) + "});" + measure
+        stub = "history.replaceState=()=>{};window.fetch=async u=>({status:200,ok:true,json:async()=>u.endsWith('open')?{key:'k'}:u.endsWith('badges')?" + json.dumps(badge) + ":" + json.dumps(answer) + "});" + measure
         at = folder / "measure.html"; at.write_text(html.replace("<script nonce", "<script>" + stub + "</script><script nonce", 1), encoding="utf-8")
         for width in (1120, 820, 560):
             done = subprocess.run([str(the_edge()), "--headless=new", "--disable-gpu", f"--user-data-dir={folder / f'edge-m-{width}-{len(name)}'}", f"--window-size={width},900", "--virtual-time-budget=6000", "--dump-dom", at.as_uri() + "#t"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=90)

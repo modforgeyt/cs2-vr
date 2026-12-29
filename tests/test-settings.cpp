@@ -88,7 +88,11 @@ static void TestMenu() {
             CHECK(kMenuRowTop + (index + 1) * RowHeight(page) <= kMenuRowsEnd);
             MenuHit plus = HitMenu(page, (kMenuWidth - kMenuMargin - 10) / (float)kMenuWidth, v);
             CHECK(plus.item == rows[i].item && plus.direction == (rows[i].adjustable ? 1 : 0));
-            if (rows[i].adjustable) {
+            if (IsSwitch(rows[i].item)) {
+                CHECK(rows[i].adjustable && rows[i].item == HitMenu(page, 0.1f, v).item && 1 == HitMenu(page, 0.1f, v).direction);
+                Settings one, two; Adjust(two, rows[i].item, 1, rates, 144);
+                CHECK(IsOn(one, rows[i].item) != IsOn(two, rows[i].item));
+            } else if (rows[i].adjustable) {
                 MenuHit minus = HitMenu(page, (kMenuWidth - kMenuMargin - 4 * kMenuButton + 10) / (float)kMenuWidth, v);
                 CHECK(minus.item == rows[i].item && -1 == minus.direction);
                 // the label itself is not a button
@@ -97,8 +101,16 @@ static void TestMenu() {
             index++;
         }
     }
-    CHECK(kPageGraphics == HitMenu(0, 0.1f, 0.12f).tab && kPageGun == HitMenu(0, 0.27f, 0.12f).tab
-        && kPageBelt == HitMenu(0, 0.45f, 0.12f).tab && kPagePlay == HitMenu(0, 0.7f, 0.12f).tab && kPageButtons == HitMenu(0, 0.9f, 0.12f).tab);
+    for (int page = 0; page < kPageCount; page++) CHECK(page == HitMenu(0, (float)(TabAt(page).x + TabAt(page).w / 2) / kMenuWidth, 0.12f).tab);
+    CHECK(TabAt(kPageCount - 1).x + TabAt(kPageCount - 1).w <= kMenuWidth - kMenuMargin);
+    for (int item = 0; item < kItemCount; item++) {
+        Settings s; const float from = Along(s, item);
+        if (from < 0) continue;
+        for (int i = 0; i < 40; i++) Adjust(s, item, 1, rates, 144);
+        CHECK(Along(s, item) > 0.999f && Along(s, item) < 1.001f && from > 0.0f && from < 1.0f);
+        for (int i = 0; i < 40; i++) Adjust(s, item, -1, rates, 144);
+        CHECK(Along(s, item) > -0.001f && Along(s, item) < 0.001f);
+    }
     CHECK(kItemClose == HitMenu(0, 0.93f, 0.04f).item && -1 == HitMenu(0, 0.5f, 0.04f).item);
     CHECK(-1 == HitMenu(0, 2.0f, 0.5f).item && -1 == HitMenu(0, 0.99f, 0.999f).item);
 

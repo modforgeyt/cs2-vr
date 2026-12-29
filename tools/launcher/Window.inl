@@ -177,6 +177,9 @@ std::string AnswerTo(StarterWindow & w, const WebRequest & r) {
     if ("GET" == r.method) {
         std::string page;
         if (!FromOurPage(r, w.port) || "/" != r.path || !ReadTextFile(JoinPath(JoinPath(w.here, "window"), "starter.html"), page)) return WebAnswer(404, "text/plain", "", "");
+        std::string fonts;
+        const size_t place = page.find("/*FONTS*/");       // without the file it is this PC's own letters
+        if (std::string::npos != place && ReadTextFile(JoinPath(JoinPath(w.here, "window"), "fonts.css"), fonts)) page.replace(place, 9, fonts);
         const std::string nonce = RandomKey();
         for (size_t at = 0; std::string::npos != (at = page.find("NONCE", at)); at += nonce.size()) page.replace(at, 5, nonce);
         return WebAnswer(200, "text/html", page, nonce);
@@ -223,6 +226,11 @@ std::string AnswerTo(StarterWindow & w, const WebRequest & r) {
         { std::lock_guard<std::mutex> lock(w.mutex); said = w.log; }
         const Cs2Now now = LookAtCs2();
         return WebAnswer(200, "application/json", "{\"text\":" + JsonText(ReportText(CS2VR_VERSION, CS2VR_CS2_BUILD, now.build, WindowsName(), AfxVrSettings::Serialize(SettingsNow(w.here)), said, now.log)) + "}", "");
+    } else if ("/api/badges" == r.path) {
+        Cs2Paths cs2;
+        std::string how, out = "{";
+        if (FindCs2("", cs2, how)) for (const auto & badge : MapBadges(cs2.csgo, [](const std::string & path) { return std::ifstream(Widen(path).c_str(), std::ios::binary); })) out += (out.size() > 1 ? "," : "") + JsonText(badge.first) + ":" + JsonText(badge.second);
+        return WebAnswer(200, "application/json", out + "}", "");
     } else if ("/api/state" != r.path && "/api/bye" != r.path && "/api/look" != r.path && "/api/save" != r.path && "/api/start" != r.path && "/api/again" != r.path) {
         return WebAnswer(404, "text/plain", "", "");
     }

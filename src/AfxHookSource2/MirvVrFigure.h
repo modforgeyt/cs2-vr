@@ -105,10 +105,10 @@ inline float Thick(int finger, int part) {
 // Where the fifteen bones of the fingers are in the hand, from the wrist and by the hand's own
 // turn. Each finger bends until it touches: a part that does stops, with all before it, and what
 // is after it bends on.
-inline void CloseHand(const Build & b, const Frame * rest, int s, int what, const V3 & half, float bow, float squeeze, float trigger, Frame out[15], const V3 & pull = Vec(0, 0, 0)) {
+inline void CloseHand(const Build & b, const Frame * rest, int s, int what, const V3 & half, float bow, float squeeze, float trigger, Frame out[15], const V3 & pull = Vec(0, 0, 0), bool point = false, bool thumbUp = false) {
     const Frame & hand = rest[Of(s, kHand)];
     const float palm = Long(b.joint[Finger(s, 2, 0)] - b.joint[Of(s, kHand)]), size = palm / kPalmLong, side = s ? -1.0f : 1.0f;
-    const Grip g = GripOf(what, half, bow, squeeze, trigger, pull);
+    const Grip g = GripOf(what, half, bow, squeeze, trigger, pull, point, thumbUp);
     // From the hand to the hold, which is where the grips are described.
     const auto toHold = [&](const V3 & p) { return Vec(p.x * side, p.y - 0.80f * palm, p.z + 0.30f * palm); };
     // How far a part of a finger is from what is nearest to it: less than nothing, and it is in it.
@@ -214,6 +214,8 @@ struct Hand {
     V3 pull = { 0, 0, 0 };       // of a gun: where its trigger is from its grip, in the hold
     float squeeze = 0.0f;        // 0 to 1, how far the three lower fingers are closed
     float trigger = 0.0f;        // and the first one
+    bool point = false;          // the first finger is off the trigger
+    bool thumbUp = false;        // and the thumb off everything
 };
 
 struct Input {
@@ -264,7 +266,7 @@ public:
     Turn3 shape[2][15];                  // how the fingers are bent, in the hand
     bool shaped[2] = {};
     Frame closed[2][15];                 // how they would be if nothing had to move
-    float closedFor[2][10] = {};
+    float closedFor[2][12] = {};
     unsigned steps = 0;                  // taken so far, for the tests
 
     void Stop() { *this = Body(); }
@@ -488,12 +490,12 @@ private:
     // The fingers close round what is held, and go from one hold to the next without a jump.
     void Fingers(const Build & b, const Frame * rest, int s, const Hand & h, bool here, float dt, Frame * f) {
         // Worked out only when something about it is new.
-        const float key[10] = { (float)(here ? h.holds : (int)kEmptyHand), h.half.x, h.half.y, h.half.z, h.bow, here ? floorf(Clamp(h.squeeze == h.squeeze ? h.squeeze : 0.0f, 0, 1) * 50.0f + 0.5f) / 50.0f : 0.0f,
-            here ? floorf(Clamp(h.trigger == h.trigger ? h.trigger : 0.0f, 0, 1) * 50.0f + 0.5f) / 50.0f : 0.0f, Long(b.tip[s][2] - b.joint[Of(s, kHand)]), h.pull.x, h.pull.y };
+        const float key[12] = { (float)(here ? h.holds : (int)kEmptyHand), h.half.x, h.half.y, h.half.z, h.bow, here ? floorf(Clamp(h.squeeze == h.squeeze ? h.squeeze : 0.0f, 0, 1) * 50.0f + 0.5f) / 50.0f : 0.0f,
+            here ? floorf(Clamp(h.trigger == h.trigger ? h.trigger : 0.0f, 0, 1) * 50.0f + 0.5f) / 50.0f : 0.0f, Long(b.tip[s][2] - b.joint[Of(s, kHand)]), h.pull.x, h.pull.y, here && h.point ? 1.0f : 0.0f, here && h.thumbUp ? 1.0f : 0.0f };
         Frame * now = closed[s];
         if (!shaped[s] || 0 != memcmp(key, closedFor[s], sizeof(key))) {
             memcpy(closedFor[s], key, sizeof(key));
-            CloseHand(b, rest, s, (int)key[0], h.half, h.bow, key[5], key[6], now, h.pull);
+            CloseHand(b, rest, s, (int)key[0], h.half, h.bow, key[5], key[6], now, h.pull, key[10] > 0, key[11] > 0);
         }
         const float go = started && shaped[s] ? 1.0f - expf(-dt * 22.0f) : 1.0f;
         shaped[s] = true;

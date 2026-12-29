@@ -195,7 +195,9 @@ inline bool Known(const V3 & v) { return v.x * v.x + v.y * v.y > 1e-6f; }
 
 // `bow` is how far a curved magazine is ahead of its middle where the hand is.
 // `pull` is where a gun's trigger is from the middle of its grip, in the hold, if that is known.
-inline Grip GripOf(int what, const V3 & half, float bow, float squeeze, float trigger, const V3 & pull = Vec(0, 0, 0)) {
+// `point` is the first finger off the trigger and `thumbUp` the thumb off everything there is on a
+// controller, when that feels it.
+inline Grip GripOf(int what, const V3 & half, float bow, float squeeze, float trigger, const V3 & pull = Vec(0, 0, 0), bool point = false, bool thumbUp = false) {
     Grip g;
     const Turn3 plain = Straight();
     // The palm itself: nothing closes further than onto it.
@@ -216,6 +218,8 @@ inline Grip GripOf(int what, const V3 & half, float bow, float squeeze, float tr
         }
         for (int k = 0; k < 3; k++) g.thumb[1][k] = Mix(g.thumb[0][k], g.thumb[1][k], s);
         g.thumbFeels = false;
+        if (point) g.Fixed(0, 0.10f, 0.14f, 0.08f);
+        if (thumbUp) g.Thumb(b0, b1, b2, Vec(0.88f, 0.42f, -0.20f), Vec(0.96f, 0.27f, 0.0f), Vec(0.98f, 0.20f, 0.05f), Vec(0.30f, -0.10f, -0.95f));
         if (kPointing == what) {
             g.Fixed(0, 0.10f, 0.14f, 0.08f);
             for (int f = 1; f < 4; f++) g.Bend(f, 1.45f, 1.75f, 0.95f);
@@ -290,9 +294,11 @@ inline Grip GripOf(int what, const V3 & half, float bow, float squeeze, float tr
         for (int f = 1; f < 4; f++) g.splay[f] = 0.02f * (float)(2 - f);
         if (pistol) g.Bend(3, 1.45f, 1.75f, 1.50f);                              // the little one only just reaches round
         const float press = Clamp(trigger, 0, 1);
-        g.pulls = true;
+        // Off the trigger it lies straight along the side of the gun, over the guard.
+        g.pulls = !point;
+        if (point) { g.open[0][0] = -0.45f; g.open[0][1] = 0.10f; g.open[0][2] = 0.04f; g.Bend(0, 0.25f, 0.22f, 0.12f); g.splay[0] = 0.10f; }
         g.trigger = to + (Known(pull) ? pull : Vec(0.038f, 0.052f, 0)) + Vec(0, -0.009f * press, -0.001f);
-        g.feels[0] = false;
+        g.feels[0] = point;
         // The thumb over the back and ahead along the other side.
         if (pistol) g.Thumb(Vec(0.42f, 0.05f, -0.91f), Vec(0.30f, 0.55f, -0.78f), Vec(0.12f, 0.92f, -0.37f), Vec(0.36f, 0.20f, -0.91f), Vec(0.24f, 0.90f, -0.36f), Vec(0.06f, 0.99f, 0.10f), Vec(0.80f, 0.0f, -0.60f));
         // Round a rifle's grip, under what is over it.

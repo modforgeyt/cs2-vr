@@ -57,6 +57,24 @@ static void TestPaths() {
         CHECK(Has(kRegistry[k].left, "aim/pose") && Has(kRegistry[k].right, "grip/pose"));
     }
 
+    check::Case("what is felt of the fingers is on that controller, and the buttons are the ones that are pressed");
+    for (const Feel & f : kFeels) {
+        int which = -1;
+        for (int k = 0; k < kKindCount; k++) if (0 == strcmp(kKinds[k].profile, f.profile)) which = k;
+        CHECK(which >= 0 && FeelOf(f.profile) == &f);
+        CHECK_STR("trigger/touch", f.trigger);
+        if (f.grasp) CHECK(Has(kRegistry[which].left, f.grasp) && Has(kRegistry[which].right, f.grasp));
+        for (int hand = 0; hand < 2; hand++) for (const char * t : f.thumb[hand]) {
+            if (!t) continue;
+            const std::string path = t, control = path.substr(0, path.find('/'));
+            CHECK(path == control + "/touch");
+            // A thumbrest is felt and does nothing else.
+            const char * list = hand ? kRegistry[which].right : kRegistry[which].left;
+            CHECK("thumbrest" == control || Has(list, control.c_str()) || Has(list, (control + "/click").c_str()));
+        }
+    }
+    CHECK(!FeelOf("htc/vive_controller"));
+
     check::Case("every controller can walk, turn, shoot, grip, press every button and open the menu");
     for (int k = 0; k < kKindCount; k++) for (int hand = 0; hand < 2; hand++) {
         const char * const * c = hand ? kKinds[k].right : kKinds[k].left;

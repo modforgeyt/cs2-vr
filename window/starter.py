@@ -18,6 +18,7 @@ import re
 import secrets
 import shutil
 import signal
+import struct
 import subprocess
 import sys
 import threading
@@ -33,6 +34,7 @@ INI = os.path.join(SETTINGS, 'cs2vr.ini')
 KEYS = {'preset': 1, 'resolution': 100, 'msaa': 4, 'shadows': 1, 'textures': 1, 'particles': 0, 'occlusion': 0, 'shaders': 0, 'gear': 1,
         'showFps': 0, 'bots': 1, 'autoReload': 0, 'mirror': 1, 'seated': 0, 'autoUpdate': 1}
 MADE_FOR = '2000955'                                # the CS2 build, as in MirvVrVersion.h
+BADGES = b'panorama/images/map_icons'
 MODES = ('casual', 'competitive', 'wingman', 'deathmatch', 'armsrace', 'practice')
 LEFT = 150                                          # seconds without the page before this ends by itself
 NO_BROWSER = 3                                      # what cs2vr-linux.sh takes for: ask in the terminal
@@ -59,6 +61,47 @@ def ini_lines():
             return [line.rstrip('\r\n') for line in f]
     except OSError:
         return []
+
+
+def map_badges(folder):
+    """The badges that CS2 has of its maps, as SVG text by map, read out of the installed game and
+    kept nowhere: as in tools/launcher/MapBadges.h, which says how the file is made."""
+    found = {}
+    stem = os.path.join(folder, 'pak01')
+    try:
+        with open(stem + '_dir.vpk', 'rb') as f:
+            magic, kind, size = struct.unpack('<3I', f.read(12))
+            if magic != 0x55aa1234 or kind not in (1, 2) or size > 64 << 20:
+                return found
+            start = 28 if kind == 2 else 12
+            f.seek(start)
+            tree = f.read(size)
+        wanted = b'\0' + BADGES + b'\0'
+        ending = tree.find(b'vsvg_c\0')
+        at = tree.find(wanted, max(ending, 0)) + len(wanted)
+        if ending < 0 or at < len(wanted):
+            return found
+        while len(found) < 80:
+            end = tree.index(b'\0', at)
+            name = tree[at:end].decode('ascii', 'replace')
+            if not name:
+                break
+            _, before, archive, offset, length, last = struct.unpack_from('<IHHIIH', tree, end + 1)
+            if last != 0xffff:
+                break
+            at = end + 19 + before
+            if not name.startswith('map_icon_') or length > 400000:
+                continue
+            path, offset = (stem + '_dir.vpk', start + size + offset) if archive == 0x7fff else ('%s_%03d.vpk' % (stem, archive), offset)
+            with open(path, 'rb') as f:
+                f.seek(offset)
+                body = tree[end + 19:at] + f.read(length)
+            words = re.search(rb'<svg[^\0]*</svg>', body, re.S)
+            if words:
+                found[name[9:]] = words.group().decode('utf-8', 'replace')
+    except (OSError, ValueError, struct.error):
+        pass
+    return found
 
 
 def settings():
@@ -246,6 +289,8 @@ class Window:
         self.leaving = name == 'bye'
         if name == 'report':
             return {'text': self.report()}
+        if name == 'badges':
+            return map_badges(os.path.join(self.game, 'game/csgo')) if self.game else {}
         with self.lock:
             free = self.state == 'idle'
         if name == 'look' and free:
@@ -290,7 +335,7 @@ class Page(BaseHTTPRequestHandler):
         for name, value in (('Content-Type', kind + '; charset=utf-8'), ('Content-Length', str(len(body))), ('Cache-Control', 'no-store'),
                             ('X-Content-Type-Options', 'nosniff'), ('Referrer-Policy', 'no-referrer'), ('Cross-Origin-Resource-Policy', 'same-origin'),
                             ('Content-Security-Policy', "default-src 'none'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
-                             + ("; script-src 'nonce-%s'; style-src 'nonce-%s'" % (nonce, nonce) if nonce else ''))):
+                             + ("; script-src 'nonce-%s'; style-src 'nonce-%s'; font-src data:; img-src data:" % (nonce, nonce) if nonce else ''))):
             self.send_header(name, value)
         self.end_headers()
         self.wfile.write(body)
@@ -305,7 +350,13 @@ class Page(BaseHTTPRequestHandler):
             return self.send(404)
         nonce = secrets.token_hex(16)
         with open(os.path.join(HERE, 'window', 'starter.html'), encoding='utf-8') as f:
-            self.send(200, 'text/html', f.read().replace('NONCE', nonce).encode(), nonce)
+            page = f.read()
+        try:
+            with open(os.path.join(HERE, 'window', 'fonts.css'), encoding='utf-8') as f:
+                page = page.replace('/*FONTS*/', f.read())
+        except OSError:
+            pass                                    # then it is this PC's own letters
+        self.send(200, 'text/html', page.replace('NONCE', nonce).encode(), nonce)
 
     def do_POST(self):
         w = self.window
@@ -331,7 +382,7 @@ class Page(BaseHTTPRequestHandler):
         if not hmac.compare_digest(self.headers.get('X-Key', '').encode(), w.key.encode()):
             return self.send(403)
         w.contact = time.monotonic()
-        if name not in ('state', 'look', 'save', 'start', 'again', 'report', 'bye'):
+        if name not in ('state', 'look', 'save', 'start', 'again', 'report', 'badges', 'bye'):
             return self.send(404)
         self.answer(w.press(name, body))
 

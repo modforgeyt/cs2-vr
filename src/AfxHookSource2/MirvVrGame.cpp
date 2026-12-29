@@ -309,48 +309,63 @@ bool AfxVr_ThrowRounds(const AfxVrGameFacts & facts, int rounds) {
     return true;
 }
 
+// Where a value is in CS2's own classes, by its name. What is not there any more after an update
+// of CS2 is remembered, for one line in the log.
+static std::string g_NotThere;
+static bool Look(ptrdiff_t * out, const char * type, const char * name) {
+    if (getOffset(out, "client.dll", type, name)) return true;
+    if (!g_NotThere.empty()) g_NotThere += ", ";
+    g_NotThere += std::string(type) + "." + name;
+    return false;
+}
+
 void AfxVr_ReadGameOffsets() {
     ptrdiff_t node = 0;
-    g_Offsets.haveNode = getOffset(&node, "client.dll", "C_BaseEntity", "m_pGameSceneNode")
-        && getOffset(&g_Offsets.nodeAngles, "client.dll", "CGameSceneNode", "m_angAbsRotation");
+    g_Offsets.haveNode = Look(&node, "C_BaseEntity", "m_pGameSceneNode")
+        && Look(&g_Offsets.nodeAngles, "CGameSceneNode", "m_angAbsRotation");
     g_Offsets.node = node;
     ptrdiff_t state = 0, modelName = 0;
-    g_Offsets.haveModel = 0 != node && getOffset(&state, "client.dll", "CSkeletonInstance", "m_modelState") && getOffset(&modelName, "client.dll", "CModelState", "m_ModelName");
+    g_Offsets.haveModel = 0 != node && Look(&state, "CSkeletonInstance", "m_modelState") && Look(&modelName, "CModelState", "m_ModelName");
     g_Offsets.model = state + modelName;
     ptrdiff_t mask = 0;
-    g_Offsets.haveShown = g_Offsets.haveModel && getOffset(&mask, "client.dll", "CModelState", "m_MeshGroupMask");
+    g_Offsets.haveShown = g_Offsets.haveModel && Look(&mask, "CModelState", "m_MeshGroupMask");
     g_Offsets.shown = state + mask;
-    g_Offsets.haveArmour = getOffset(&g_Offsets.armour, "client.dll", "C_CSPlayerPawn", "m_ArmorValue");
-    g_Offsets.haveMoney = getOffset(&g_Offsets.moneyServices, "client.dll", "CCSPlayerController", "m_pInGameMoneyServices")
-        && getOffset(&g_Offsets.money, "client.dll", "CCSPlayerController_InGameMoneyServices", "m_iAccount");
-    g_Offsets.haveLives = getOffset(&g_Offsets.lives, "client.dll", "CCSPlayerController", "m_bPawnIsAlive");
-    g_Offsets.haveConnected = getOffset(&g_Offsets.connected, "client.dll", "CBasePlayerController", "m_iConnected");
-    g_Offsets.haveFlags = getOffset(&g_Offsets.flags, "client.dll", "C_BaseEntity", "m_fFlags");
-    g_Offsets.haveArms = getOffset(&g_Offsets.arms, "client.dll", "C_CSPlayerPawn", "m_hHudModelArms");
-    g_Offsets.haveBombSite = getOffset(&g_Offsets.bombSite,   "client.dll", "C_CSPlayerPawn", "m_bInBombZone");
-    g_Offsets.haveOwner    = getOffset(&g_Offsets.owner,      "client.dll", "C_BaseEntity", "m_hOwnerEntity");
-    g_Offsets.haveClan     = getOffset(&g_Offsets.clan,       "client.dll", "CCSPlayerController", "m_szClan");
-    g_Offsets.haveScoped   = getOffset(&g_Offsets.scoped,     "client.dll", "C_CSPlayerPawn", "m_bIsScoped");
-    g_Offsets.haveDefusing = getOffset(&g_Offsets.defusing,   "client.dll", "C_CSPlayerPawn", "m_bIsDefusing");
-    g_Offsets.haveShots    = getOffset(&g_Offsets.shotsFired, "client.dll", "C_CSPlayerPawn", "m_iShotsFired");
-    g_Offsets.haveClip     = getOffset(&g_Offsets.clip,       "client.dll", "C_BasePlayerWeapon", "m_iClip1");
-    g_Offsets.haveReserve  = getOffset(&g_Offsets.reserve,    "client.dll", "C_BasePlayerWeapon", "m_pReserveAmmo");
-    g_Offsets.haveReloading = getOffset(&g_Offsets.reloading, "client.dll", "C_CSWeaponBase", "m_bInReload");
+    g_Offsets.haveArmour = Look(&g_Offsets.armour, "C_CSPlayerPawn", "m_ArmorValue");
+    g_Offsets.haveMoney = Look(&g_Offsets.moneyServices, "CCSPlayerController", "m_pInGameMoneyServices")
+        && Look(&g_Offsets.money, "CCSPlayerController_InGameMoneyServices", "m_iAccount");
+    g_Offsets.haveLives = Look(&g_Offsets.lives, "CCSPlayerController", "m_bPawnIsAlive");
+    g_Offsets.haveConnected = Look(&g_Offsets.connected, "CBasePlayerController", "m_iConnected");
+    g_Offsets.haveFlags = Look(&g_Offsets.flags, "C_BaseEntity", "m_fFlags");
+    g_Offsets.haveArms = Look(&g_Offsets.arms, "C_CSPlayerPawn", "m_hHudModelArms");
+    g_Offsets.haveBombSite = Look(&g_Offsets.bombSite,   "C_CSPlayerPawn", "m_bInBombZone");
+    g_Offsets.haveOwner    = Look(&g_Offsets.owner,      "C_BaseEntity", "m_hOwnerEntity");
+    g_Offsets.haveClan     = Look(&g_Offsets.clan,       "CCSPlayerController", "m_szClan");
+    g_Offsets.haveScoped   = Look(&g_Offsets.scoped,     "C_CSPlayerPawn", "m_bIsScoped");
+    g_Offsets.haveDefusing = Look(&g_Offsets.defusing,   "C_CSPlayerPawn", "m_bIsDefusing");
+    g_Offsets.haveShots    = Look(&g_Offsets.shotsFired, "C_CSPlayerPawn", "m_iShotsFired");
+    g_Offsets.haveClip     = Look(&g_Offsets.clip,       "C_BasePlayerWeapon", "m_iClip1");
+    g_Offsets.haveReserve  = Look(&g_Offsets.reserve,    "C_BasePlayerWeapon", "m_pReserveAmmo");
+    g_Offsets.haveReloading = Look(&g_Offsets.reloading, "C_CSWeaponBase", "m_bInReload");
 
     ptrdiff_t manager = 0, item = 0, index = 0;
-    g_Offsets.haveItem = getOffset(&manager, "client.dll", "C_EconEntity", "m_AttributeManager")
-        && getOffset(&item, "client.dll", "C_AttributeContainer", "m_Item")
-        && getOffset(&index, "client.dll", "C_EconItemView", "m_iItemDefinitionIndex");
+    g_Offsets.haveItem = Look(&manager, "C_EconEntity", "m_AttributeManager")
+        && Look(&item, "C_AttributeContainer", "m_Item")
+        && Look(&index, "C_EconItemView", "m_iItemDefinitionIndex");
     g_Offsets.item = manager + item + index;
 
-    g_Offsets.haveWhose = getOffset(&g_Offsets.steam, "client.dll", "CBasePlayerController", "m_steamID")
-        && getOffset(&g_Offsets.whose, "client.dll", "C_CSGO_TeamPreviewCharacterPosition", "m_xuid");
-    g_Offsets.haveOrdinal = getOffset(&g_Offsets.ordinal, "client.dll", "C_CSGO_TeamPreviewCharacterPosition", "m_nOrdinal");
-    g_Offsets.haveComingOn = getOffset(&g_Offsets.rules, "client.dll", "C_CSGameRulesProxy", "m_pGameRules")
-        && getOffset(&g_Offsets.comingOn, "client.dll", "C_CSGameRules", "m_bTeamIntroPeriod");
+    g_Offsets.haveWhose = Look(&g_Offsets.steam, "CBasePlayerController", "m_steamID")
+        && Look(&g_Offsets.whose, "C_CSGO_TeamPreviewCharacterPosition", "m_xuid");
+    g_Offsets.haveOrdinal = Look(&g_Offsets.ordinal, "C_CSGO_TeamPreviewCharacterPosition", "m_nOrdinal");
+    g_Offsets.haveComingOn = Look(&g_Offsets.rules, "C_CSGameRulesProxy", "m_pGameRules")
+        && Look(&g_Offsets.comingOn, "C_CSGameRules", "m_bTeamIntroPeriod");
 
-    g_Offsets.haveCarried = getOffset(&g_Offsets.services, "client.dll", "C_BasePlayerPawn", "m_pWeaponServices")
-        && getOffset(&g_Offsets.carried, "client.dll", "CPlayer_WeaponServices", "m_hMyWeapons");
+    g_Offsets.haveCarried = Look(&g_Offsets.services, "C_BasePlayerPawn", "m_pWeaponServices")
+        && Look(&g_Offsets.carried, "CPlayer_WeaponServices", "m_hMyWeapons");
+}
+
+void AfxVr_SayWhatIsMissing() {
+    if (g_NotThere.empty()) advancedfx::Message("AFXVR: this CS2 has everything the mod looks for.\n");
+    else advancedfx::Warning("AFXVR: this CS2 has no %s. What needs that is left out until the mod's next version.\n", g_NotThere.c_str());
 }
 
 void AfxVr_ReadGameFacts(AfxVrGameFacts & facts) {

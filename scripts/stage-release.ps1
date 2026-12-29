@@ -107,7 +107,7 @@ $sh = [System.IO.File]::ReadAllText((Need (Join-Path $repo 'cs2vr-linux.sh') 'cs
 
 # The starter's window: one page for both systems, and what shows it on Linux.
 New-Item -ItemType Directory -Force (Join-Path $stage 'window') | Out-Null
-foreach ($f in 'starter.html', 'starter.py') {
+foreach ($f in 'starter.html', 'starter.py', 'fonts.css') {
     $text = [System.IO.File]::ReadAllText((Need (Join-Path $repo "window\$f") "window\$f")).Replace("`r`n", "`n")
     [System.IO.File]::WriteAllText((Join-Path $stage "window\$f"), $text, (New-Object System.Text.UTF8Encoding($false)))
 }

@@ -42,6 +42,7 @@
 #include "LauncherLogic.h"
 #include "UpdateLogic.h"
 #include "WindowLogic.h"
+#include "MapBadges.h"
 #include "../../src/AfxHookSource2/MirvVrSettings.h"
 
 #ifndef CS2VR_VERSION

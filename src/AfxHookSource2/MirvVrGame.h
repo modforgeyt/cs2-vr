@@ -59,6 +59,8 @@ struct AfxVrGameFacts {
 
 // Called once by SchemaSystem.cpp while the game's own list of field positions is there.
 void AfxVr_ReadGameOffsets();
+// And which of it was not there, once the console can be written to.
+void AfxVr_SayWhatIsMissing();
 
 void AfxVr_ReadGameFacts(AfxVrGameFacts & facts);
 void AfxVr_ReadPlayers(std::vector<AfxVrHud::Player> & players);

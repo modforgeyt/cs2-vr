@@ -67,7 +67,10 @@ struct Glass {
     }
 };
 
-const wchar_t * const kHudFace = L"Bahnschrift";
+// Numbers and words of the display in CS2's manner. Names are the players' own and may have any
+// letters in them, so those are Windows' to write.
+#define kHudFace Letters().wide
+const wchar_t * const kNameFace = L"Segoe UI";
 
 // CS2's own icons, out of the installed game. For the one thread that draws.
 MirvVrIcons::Set & Icons() { static MirvVrIcons::Set * all = new MirvVrIcons::Set; return *all; }
@@ -146,7 +149,7 @@ void DrawTeams(const AfxVrHud::State & s, Glass & g) {
                 std::string name = p.name;
                 if (i == rows - 1 && (int)shown[t].size() > rows) name = "and " + std::to_string((int)shown[t].size() - rows + 1) + " more";
                 const int in = p.alive ? 32 : 44;
-                c.Text(name, x + in, 83 + step * i, 286 - in, 46, 32, DT_LEFT, p.alive ? (p.me ? RGB(255, 255, 255) : Ref(Mixed(k, kWhite, 0.25f))) : RGB(142, 148, 156), p.me, kHudFace);
+                c.Text(name, x + in, 83 + step * i, 286 - in, 46, 32, DT_LEFT, p.alive ? (p.me ? RGB(255, 255, 255) : Ref(Mixed(k, kWhite, 0.25f))) : RGB(142, 148, 156), p.me, kNameFace);
             }
         }
     });
@@ -223,12 +226,20 @@ bool DrawMeasure(const MenuState & s, Picture & out) {
     using namespace AfxVrSettings;
     using namespace AfxVrMeasure;
     Glass g(kMenuWidth, kMenuHeight);
-    const Colour sheet = { 20 / 255.0f, 28 / 255.0f, 39 / 255.0f }, body = { 0.36f, 0.43f, 0.51f }, arm = { 0.56f, 0.65f, 0.74f };
-    const Colour want = { 0.51f, 0.85f, 1.0f }, good = { 0.45f, 0.85f, 0.50f }, button = { 0.157f, 0.204f, 0.267f };
-    for (int y = 0; y < g.h; y++) for (int x = 0; x < g.w; x++) g.Dot(x, y, sheet, 1.0f);
-
+    const Colour body = { 0.33f, 0.40f, 0.47f }, arm = { 0.60f, 0.68f, 0.75f };
+    const Colour want = { 0.65f, 0.86f, 0.97f }, good = { 0.45f, 0.75f, 0.38f };
     const int say = s.measure.say;
     const bool seated = s.settings.seated, done = kDone == say, right = kPull == say || kStill == say || done;
+    const Faces & face = Letters();
+    {
+        Canvas c(kMenuWidth, kMenuHeight);
+        if (!c.bits) return false;
+        Head(c, "BODY CALIBRATION", true, kItemClose == s.hover.item);
+        Foot(c, done ? "Do it again on the Body page, whenever you like." : "Not now: press the menu button, or point at the X. It stays on the Body page.", kSoft);
+        GdiFlush();
+        for (size_t i = 0; i < g.px.size(); i += 4) { for (int k = 0; k < 3; k++) g.px[i + k] = c.bits[i + 2 - k] / 255.0f; g.px[i + 3] = 1.0f; }
+    }
+
     const float mid = 512, top = 330, shoulder = top + 118;
     // Somebody standing, from the front, a little in front of the floor they stand on.
     const float hip = shoulder + 190, foot = seated ? hip + 150 : hip + 235;
@@ -261,21 +272,16 @@ bool DrawMeasure(const MenuState & s, Picture & out) {
     g.Box(mid - 324, line - 2, mid + 324, line + 2, 2, right ? good : want, 0.8f);
     for (int side = -1; side <= 1; side += 2) g.Box(mid + side * 324 - 2, line - 14, mid + side * 324 + 2, line + 14, 2, right ? good : want, 0.8f);
     // How long there is to hold still.
-    g.Box(212, 906, 812, 922, 8, kInset, 1.0f);
-    if (s.measure.held > 0.02f) g.Box(212, 906, 212 + 600 * s.measure.held, 922, 8, good, 1.0f);
-    const float x0 = (float)(kMenuWidth - kMenuMargin - kMenuClose);
-    const Colour over = { 58 / 255.0f, 88 / 255.0f, 116 / 255.0f };
-    g.Box(x0, 10, x0 + kMenuClose, 74, 1.0f, kItemClose == s.hover.item ? over : button, 1.0f);
+    const Colour white = { 1, 1, 1 };
+    g.Box(212.0f, 896.0f, 812.0f, 906.0f, 0.0f, white, 0.20f);
+    if (s.measure.held > 0.02f) g.Box(212.0f, 896.0f, 212.0f + 600.0f * s.measure.held, 906.0f, 0.0f, good, 1.0f);
 
     g.Words([&](Canvas & k) {
-        k.Text("BODY CALIBRATION", kMenuMargin, 12, 700, 70, 44, DT_LEFT, kPlain, true, kHudFace);
-        k.Text("X", (int)x0, 10, kMenuClose, 64, 40, DT_CENTER, kText, true, kHudFace);
-        k.Text(done ? Outcome(s.measure.eyes, s.measure.reach) : Words(say, seated), 0, 124, kMenuWidth, 64, 42, DT_CENTER, right ? RGB(150, 230, 160) : kChosen, true, kHudFace);
-        k.Text(done ? "Your belt, body and arms are set to that. Do it again on the Body page." : seated ? "Sit up straight first, facing ahead." : "Stand up straight first, facing ahead.",
-            0, 192, kMenuWidth, 44, 30, DT_CENTER, kPlain, false, kHudFace);
-        k.Text(done ? "" : "Not now: press the menu button, or point at X. It stays on the Body page.", 0, 944, kMenuWidth, 44, 28, DT_CENTER, kQuiet, false, kHudFace);
+        k.Text(Capitals(done ? Outcome(s.measure.eyes, s.measure.reach) : Words(say, seated)), 0, 104, kMenuWidth, 76, 52, DT_CENTER, right ? RGB(150, 214, 128) : kPale, false, face.caps);
+        k.Text(done ? "Your belt, body and arms are set to that." : seated ? "Sit up straight first, facing ahead." : "Stand up straight first, facing ahead.",
+            0, 178, kMenuWidth, 44, 28, DT_CENTER, kInk, false, face.plain);
     });
     g.Take(out);
-    for (size_t i = 3; i < out.rgba.size(); i += 4) out.rgba[i] = 255;
+    for (unsigned char & v : out.rgba) v = (unsigned char)(v * kSheetAlpha / 255);
     return true;
 }

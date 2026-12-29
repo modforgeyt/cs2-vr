@@ -143,7 +143,7 @@ inline bool FromOurPage(const WebRequest & r, int port) {
 
 inline std::string WebAnswer(int code, const std::string & kind, const std::string & body, const std::string & nonce) {
     std::string rules = "default-src 'none'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
-    if (!nonce.empty()) rules += "; script-src 'nonce-" + nonce + "'; style-src 'nonce-" + nonce + "'";
+    if (!nonce.empty()) rules += "; script-src 'nonce-" + nonce + "'; style-src 'nonce-" + nonce + "'; font-src data:; img-src data:";
     return "HTTP/1.0 " + std::string(200 == code ? "200 OK" : 403 == code ? "403 Forbidden" : "404 Not Found") + "\r\nContent-Type: " + kind
         + "; charset=utf-8\r\nContent-Length: " + std::to_string(body.size()) + "\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n"
           "Referrer-Policy: no-referrer\r\nCross-Origin-Resource-Policy: same-origin\r\nContent-Security-Policy: " + rules + "\r\nConnection: close\r\n\r\n" + body;

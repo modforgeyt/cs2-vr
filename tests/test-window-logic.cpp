@@ -4,6 +4,7 @@
 #include <map>
 #include "check.h"
 #include "../tools/launcher/WindowLogic.h"
+#include "../tools/launcher/MapBadges.h"
 #include "../src/AfxHookSource2/MirvVrVersion.h"
 
 using namespace Cs2VrLauncher;
@@ -101,7 +102,35 @@ static void TestPage() {
         CHECK(std::string::npos != page.find(row));
     }
     for (const std::string & key : PageSettings()) CHECK(std::string::npos != page.find("['" + key + "'") || "preset" == key || "bots" == key);
-    CHECK(std::string::npos == page.find("src=") && std::string::npos == page.find("http://") && std::string::npos == page.find("https://") && std::string::npos == page.find("innerHTML"));
+    CHECK(std::string::npos == page.find("src=") && std::string::npos == page.find("http://") && std::string::npos == page.find("https://") && std::string::npos != page.find("/*FONTS*/") && std::string::npos == page.find("innerHTML"));
+}
+
+// A small pak01 as CS2's are: the list with one file in it, the others in pak01_000.vpk.
+static void TestBadges() {
+    check::Case("the badges of the maps out of the installed game, and nothing out of a broken one");
+    const auto number = [](uint32_t v, int bytes) { std::string s; for (int i = 0; i < bytes; i++) s += (char)(v >> (8 * i)); return s; };
+    const std::string svg1 = "<svg viewBox=\"0 0 8 8\"><path d=\"M0 0h8v8z\"/></svg>", svg2 = "<svg>two</svg>", body = std::string("\1\0junk", 6) + svg1 + std::string("\0\0", 2);
+    std::string data = "other" + body + svg2;
+    const auto file = [&](const std::string & name, const std::string & early, int archive, uint32_t at, uint32_t size) {
+        return name + '\0' + number(0, 4) + number((uint32_t)early.size(), 2) + number((uint32_t)archive, 2) + number(at, 4) + number(size, 4) + number(0xffff, 2) + early;
+    };
+    const std::string z(1, '\0');
+    const std::string tree = "txt" + z + " " + z + file("readme", "hi", 0x7fff, 0, 0) + z + z
+        + "vsvg_c" + z + "panorama/images/hud" + z + file("map_icon_no", "", 0, 5, 9) + z
+        + "panorama/images/map_icons" + z + file("map_icon_de_dust2", "", 0, 5, (uint32_t)body.size()) + file("map_icon_cs_office", svg2.substr(0, 4), 0, 5 + (uint32_t)body.size() + 4, (uint32_t)svg2.size() - 4)
+        + file("map_icon_de_gone", "", 7, 0, 9) + file("map_icon_de_far", "", 0, 9999999, 9) + file("map_icon_de_huge", "", 0, 0, 0x7fffffff) + file("de_nuke", "", 0, 5, 40) + z + z + z;
+    const auto put = [](const char * name, const std::string & s) { std::ofstream(name, std::ios::binary).write(s.data(), (std::streamsize)s.size()); };
+    const auto open = [](const std::string & path) { return std::ifstream(path.c_str(), std::ios::binary); };
+    const std::string whole = number(0x55aa1234, 4) + number(2, 4) + number((uint32_t)tree.size(), 4) + std::string(16, '\0') + tree;
+    put("pak01_000.vpk", data); put("pak01_dir.vpk", whole);
+    const auto found = MapBadges(".", open);
+    CHECK(2 == found.size() && found.count("de_dust2") && svg1 == found.at("de_dust2") && found.count("cs_office") && svg2 == found.at("cs_office"));
+    // Cut off anywhere, or with one byte wrong, it is still read without a fall.
+    for (size_t n = 0; n < whole.size(); n += 3) { put("pak01_dir.vpk", whole.substr(0, n)); CHECK(MapBadges(".", open).size() <= 2); }
+    srand(3);
+    for (int n = 0; n < 400; n++) { std::string bad = whole; bad[12 + (size_t)rand() % (bad.size() - 12)] = (char)rand(); put("pak01_dir.vpk", bad); CHECK(MapBadges(".", open).size() <= 5); }
+    remove("pak01_dir.vpk"); remove("pak01_000.vpk");
+    CHECK(MapBadges(".", open).empty());
 }
 
 static void TestReport() {
@@ -144,5 +173,5 @@ static void TestNoBots() {
     CHECK(!HasWord("cs2.exe -insecure +map de_dust2", "-dedicated") && !HasWord("cs2.exe -dedicatedx", "-dedicated"));
 }
 
-static void RunTests() { TestJson(); TestHttp(); TestPresses(); TestPage(); TestReport(); TestNoBots(); }
+static void RunTests() { TestJson(); TestHttp(); TestPresses(); TestPage(); TestBadges(); TestReport(); TestNoBots(); }
 CHECK_MAIN()

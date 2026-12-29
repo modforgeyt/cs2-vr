@@ -50,6 +50,9 @@ struct Canvas {
     Canvas(const Canvas &) = delete;
     Canvas & operator=(const Canvas &) = delete;
 
+    // CS2's capitals stand a little apart.
+    static int Spaced(const wchar_t * face, int size) { return 0 == wcscmp(face, L"Vrmenu Caps") || 0 == wcscmp(face, L"Vrmenu Wide") ? (size + 20) / 40 : 0; }
+
     void Fill(int x, int y, int w, int h, COLORREF colour) {
         RECT r = { x, y, x + w, y + h };
         HBRUSH brush = CreateSolidBrush(colour);
@@ -57,11 +60,12 @@ struct Canvas {
     }
 
     void Text(const std::string & text, int x, int y, int w, int h, int size, UINT align, COLORREF colour, bool bold = false, const wchar_t * face = L"Segoe UI") {
-        HFONT font = CreateFontW(-size, 0, 0, 0, bold ? FW_BOLD : FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
+        HFONT font = CreateFontW(-size, 0, 0, 0, bold && 0 != wcsncmp(face, L"Vrmenu", 6) ? FW_BOLD : FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
             OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, DEFAULT_PITCH | FF_SWISS, face);
         if (!font) return;
         HGDIOBJ old = SelectObject(dc, font);
         SetTextColor(dc, colour);
+        SetTextCharacterExtra(dc, Spaced(face, size));
         wchar_t wide[256] = L"";
         MultiByteToWideChar(CP_UTF8, 0, text.c_str(), -1, wide, 255);
         RECT r = { x, y, x + w, y + h };
@@ -71,12 +75,13 @@ struct Canvas {
     }
 
     int Wide(const std::string & text, int size, bool bold = false, const wchar_t * face = L"Segoe UI") {
-        HFONT font = CreateFontW(-size, 0, 0, 0, bold ? FW_BOLD : FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
+        HFONT font = CreateFontW(-size, 0, 0, 0, bold && 0 != wcsncmp(face, L"Vrmenu", 6) ? FW_BOLD : FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
             OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, DEFAULT_PITCH | FF_SWISS, face);
         if (!font) return 0;
         HGDIOBJ old = SelectObject(dc, font);
         wchar_t wide[256] = L"";
         MultiByteToWideChar(CP_UTF8, 0, text.c_str(), -1, wide, 255);
+        SetTextCharacterExtra(dc, Spaced(face, size));
         SIZE extent = {};
         GetTextExtentPoint32W(dc, wide, (int)wcslen(wide), &extent);
         SelectObject(dc, old);
@@ -99,91 +104,7 @@ struct Canvas {
     }
 };
 
-const COLORREF kBack = RGB(24, 28, 34), kRow = RGB(36, 42, 51), kHot = RGB(66, 92, 130);
-const COLORREF kText = RGB(236, 239, 243), kQuiet = RGB(160, 170, 182), kAccent = RGB(240, 176, 60);
-// The VR menu, in the manner of CS2's own settings: dark blue, thin lines, light blue for
-// what is chosen. CS2's typeface is in a sealed file, and Bahnschrift is Windows' nearest.
-const COLORREF kSheet = RGB(20, 28, 39), kLine = RGB(48, 58, 72), kButton = RGB(40, 52, 68), kOver = RGB(58, 88, 116);
-const COLORREF kChosen = RGB(130, 216, 255), kPlain = RGB(204, 204, 204);
-
 } // namespace
-
-bool DrawMeasure(const MenuState & s, Picture & out);
-
-bool DrawMenu(const MenuState & s, Picture & out) {
-    using namespace AfxVrSettings;
-    if (s.measuring) return DrawMeasure(s, out);
-    Canvas c(kMenuWidth, kMenuHeight);
-    if (!c.bits) return false;
-    const wchar_t * const face = L"Bahnschrift";
-
-    c.Fill(0, 0, kMenuWidth, kMenuHeight, kSheet);
-    c.Text("VR SETTINGS", kMenuMargin, 12, 600, 70, 44, DT_LEFT, kPlain, true, face);
-    c.Fill(kMenuWidth - kMenuMargin - kMenuClose, 10, kMenuClose, 64, kItemClose == s.hover.item ? kOver : kButton);
-    c.Text("X", kMenuWidth - kMenuMargin - kMenuClose, 10, kMenuClose, 64, 40, DT_CENTER, kText, true, face);
-
-    const int inner = kMenuWidth - 2 * kMenuMargin;
-    c.Fill(kMenuMargin, kMenuTabTop + kMenuTabHeight - 2, inner, 2, kLine);
-    for (int p = 0; p < kPageCount; p++) {
-        int x = kMenuMargin + inner * p / kPageCount, next = kMenuMargin + inner * (p + 1) / kPageCount;
-        if (p == s.hover.tab && p != s.page) c.Fill(x, kMenuTabTop, next - x, kMenuTabHeight - 2, kButton);
-        if (p == s.page) c.Fill(x, kMenuTabTop + kMenuTabHeight - 6, next - x, 6, kChosen);
-        std::string title = PageName(p);
-        for (size_t i = 0; i < title.size(); i++) if (title[i] >= 'a' && title[i] <= 'z') title[i] -= 32;
-        c.Text(title, x, kMenuTabTop, next - x, kMenuTabHeight - 6, 27, DT_CENTER, p == s.page ? kChosen : kPlain, true, face);
-    }
-
-    int index = 0;
-    const int right = kMenuWidth - kMenuMargin;
-    const std::vector<MenuRow> & rows = MenuRows();
-    for (size_t i = 0; i < rows.size(); i++) {
-        const MenuRow & row = rows[i];
-        if (row.page != s.page) continue;
-        const int y = kMenuRowTop + RowHeight(s.page) * index++;
-        const int h = RowHeight(s.page) - 6;
-        const bool hot = s.hover.item == row.item;
-        if (!row.adjustable) {
-            c.Fill(kMenuMargin, y, inner, h, hot ? kOver : kButton);
-            c.Text(row.label, kMenuMargin, y, inner, h, 34, DT_CENTER, hot ? kText : kPlain, false, face);
-            continue;
-        }
-        c.Fill(kMenuMargin, y + h + 2, inner, 1, kLine);
-        c.Text(row.label, kMenuMargin + 16, y, right - 4 * kMenuButton - kMenuMargin - 24, h, 34, DT_LEFT, kPlain, false, face);
-        c.Fill(right - 4 * kMenuButton, y, kMenuButton, h, hot && s.hover.direction < 0 ? kOver : kButton);
-        c.Text("-", right - 4 * kMenuButton, y, kMenuButton, h, 44, DT_CENTER, kText, true, face);
-        c.Text(ValueText(s.settings, row.item, s.currentRate), right - 3 * kMenuButton, y, 2 * kMenuButton, h, 30, DT_CENTER, kChosen, false, face);
-        c.Fill(right - kMenuButton, y, kMenuButton, h, hot && s.hover.direction > 0 ? kOver : kButton);
-        c.Text("+", right - kMenuButton, y, kMenuButton, h, 44, DT_CENTER, kText, true, face);
-    }
-
-    if (kPageButtons == s.page) {
-        // What every button does, from the list that the test checks.
-        using namespace AfxVrControls;
-        int count = 0;
-        const Binding * all = Bindings(count);
-        for (int hand = 0; hand < 2; hand++) {
-            const int x = kMenuMargin + hand * (inner / 2 + 8), w = inner / 2 - 8;
-            c.Text(hand ? "RIGHT HAND" : "LEFT HAND", x, kMenuRowTop - 2, w, 40, 28, DT_LEFT, kChosen, true, face);
-            c.Fill(x, kMenuRowTop + 38, w, 2, kLine);
-            int row = 0;
-            for (int i = 0; i < count; i++) {
-                if (all[i].hand != hand || (AfxVrControls::kMenu == all[i].input && !s.menuButton)) continue;
-                // With the belt off a few do something else.
-                if (all[i].when == (unsigned)(s.settings.belt ? kBeltOff : kPlaying)) continue;
-                const int y = kMenuRowTop + 46 + 62 * row++;
-                std::string name = InputName(hand, all[i].input, s.index);
-                if (UseName(all[i].use)[0]) name += std::string(", ") + UseName(all[i].use);
-                c.Text(name, x, y, w, 28, 22, DT_LEFT, kQuiet, false, face);
-                c.Text(all[i].does, x, y + 24, w, 34, 27, DT_LEFT, kPlain, false, face);
-            }
-        }
-    }
-
-    if (s.needsRestart) c.Text("Some changes start with the next launch.", kMenuMargin, 912, inner, 44, 30, DT_LEFT, kChosen, false, face);
-    c.Text(s.status, kMenuMargin, 960, inner, 48, 28, DT_LEFT, kQuiet, false, face);
-    c.Take(out, 255);
-    return true;
-}
 
 namespace {
 
@@ -414,47 +335,142 @@ bool DrawNote(Picture & out) {
 // Neither may keep a frame waiting when it is first wanted, so they are made ahead of that.
 void Prepare() { static bool once = false; if (!once) { once = true; std::thread([] { Board(); Note(); }).detach(); } }
 
+namespace {
+#include "MirvVrTextLook.inl"
+}
+
+bool DrawMeasure(const MenuState & s, Picture & out);
+
+bool DrawMenu(const MenuState & s, Picture & out) {
+    using namespace AfxVrSettings;
+    if (s.measuring) return DrawMeasure(s, out);
+    Canvas c(kMenuWidth, kMenuHeight);
+    if (!c.bits) return false;
+    const Faces & face = Letters();
+    Head(c, "VR SETTINGS", true, kItemClose == s.hover.item);
+    Over(c, 0, kMenuTabTop, kMenuWidth, kMenuTabHeight, RGB(10, 18, 24), 0.80f);
+    for (int p = 0; p < kPageCount; p++) {
+        const Tab t = TabAt(p);
+        if (p == s.page) c.Fill(t.x, kMenuTabTop + 11, t.w, kMenuTabHeight - 22, kBlue);
+        else if (p == s.hover.tab) Over(c, t.x, kMenuTabTop + 11, t.w, kMenuTabHeight - 22, kPure, 0.12f);
+        c.Text(Capitals(PageName(p)), t.x, kMenuTabTop, t.w, kMenuTabHeight, 27, DT_CENTER, p == s.page ? kPale : p == s.hover.tab ? kPure : RGB(217, 222, 226), false, face.wide);
+    }
+
+    int index = 0;
+    const int right = kMenuWidth - kMenuMargin, inner = kMenuWidth - 2 * kMenuMargin;
+    const std::vector<MenuRow> & rows = MenuRows();
+    for (size_t i = 0; i < rows.size(); i++) {
+        const MenuRow & row = rows[i];
+        if (row.page != s.page) continue;
+        const int h = RowHeight(s.page), y = kMenuRowTop + h * index++, middle = y + h / 2;
+        const bool hot = s.hover.item == row.item;
+        const int size = h < 50 ? 27 : 30, value = h < 50 ? 32 : 36;
+        if (!row.adjustable) {
+            Over(c, kMenuMargin, y + 4, inner, h - 8, kPure, hot ? 0.24f : 0.11f);
+            c.Text(Capitals(row.label), kMenuMargin, y, inner, h, value, DT_CENTER, hot ? kPure : kInk, false, face.caps);
+            continue;
+        }
+        if (hot) { Over(c, kMenuMargin, y, inner / 2, h, kPure, 0.0f, 0.10f); Over(c, kMenuMargin + inner / 2, y, inner - inner / 2, h, kPure, 0.10f, 0.10f); }
+        Line(c, kMenuMargin, y + h - 1, inner);
+        c.Text(row.label, kMenuMargin + 8, y, right - 4 * kMenuButton - kMenuMargin - 16, h, size, DT_LEFT, hot ? kPure : kInk, false, hot ? face.strong : face.plain);
+        if (IsSwitch(row.item)) { TickBox(c, right - kMenuButton / 2 - 17, middle - 17, 34, IsOn(s.settings, row.item), hot); continue; }
+        // An arrow at each side of the value, and a bar under a number that has two ends.
+        for (int way = -1; way <= 1; way += 2) {
+            const int x = way < 0 ? right - 4 * kMenuButton : right - kMenuButton;
+            const bool now = hot && s.hover.direction == way;
+            if (now) Over(c, x, y + 3, kMenuButton, h - 6, kBlue, 0.95f);
+            Arrow(c, x + kMenuButton / 2, middle, way, 11, now ? kPure : RGB(217, 222, 226));
+        }
+        const float along = Along(s.settings, row.item);
+        const int x = right - 3 * kMenuButton, w = 2 * kMenuButton, up = along < 0 ? 0 : 7;
+        std::string says = Capitals(ValueText(s.settings, row.item, s.currentRate));
+        int fit = value;
+        while (fit > 22 && c.Wide(says, fit, false, face.caps) > w - 4) fit--;
+        c.Text(says, x, y - up, w, h, fit, DT_CENTER, kPure, false, face.caps);
+        if (along >= 0) {
+            const int from = x + 16, wide = w - 32, at = from + (int)((float)wide * std::min(along, 1.0f)), low = y + h - 15;
+            Over(c, from, low, wide, 5, kPure, 0.25f);
+            Over(c, from, low, at - from, 5, kPure, 0.80f);
+            c.Fill(at - 7, low - 3, 14, 11, kPure);
+        }
+    }
+
+    if (kPageButtons == s.page) {
+        // What every button does, from the list that the test checks.
+        using namespace AfxVrControls;
+        int count = 0;
+        const Binding * all = Bindings(count);
+        for (int hand = 0; hand < 2; hand++) {
+            const int x = kMenuMargin + hand * (inner / 2 + 14), w = inner / 2 - 14;
+            c.Text(hand ? "RIGHT HAND" : "LEFT HAND", x, kMenuRowTop - 8, w, 48, 36, DT_LEFT, kPale, false, face.caps);
+            int row = 0;
+            for (int i = 0; i < count; i++) {
+                if (all[i].hand != hand || (AfxVrControls::kMenu == all[i].input && !s.menuButton)) continue;
+                // With the belt off a few do something else.
+                if (all[i].when == (unsigned)(s.settings.belt ? kBeltOff : kPlaying)) continue;
+                const int y = kMenuRowTop + 42 + 63 * row++;
+                std::string name = InputName(hand, all[i].input, s.index);
+                if (UseName(all[i].use)[0]) name += std::string(", ") + UseName(all[i].use);
+                Line(c, x, y, w);
+                c.Text(Capitals(name), x, y + 5, w, 22, 20, DT_LEFT, kHead, false, face.wide);
+                c.Text(all[i].does, x, y + 26, w, 34, 26, DT_LEFT, kInk, false, face.plain);
+            }
+        }
+    }
+    if (s.needsRestart) Foot(c, "Some changes start with the next launch.", kWarn);
+    else Foot(c, s.status, kSoft);
+    c.Take(out, kSheetAlpha);
+    return true;
+}
+
 #include "MirvVrTextHud.inl"
 
 bool DrawSign(const SignState & s, Picture & out) {
     using namespace AfxVrStage;
     Canvas c(kSignWidth, kSignHeight);
     if (!c.bits) return false;
-    const wchar_t * const face = L"Bahnschrift";
+    const Faces & face = Letters();
     // CS2's own two colors, and the same two a good deal darker.
-    const COLORREF light[2] = { RGB(234, 209, 138), RGB(181, 212, 238) }, back[2] = { RGB(74, 62, 32), RGB(38, 58, 82) }, over[2] = { RGB(150, 118, 44), RGB(66, 112, 160) };
-    c.Fill(0, 0, kSignWidth, kSignHeight, kSheet);
+    const COLORREF light[2] = { RGB(226, 184, 95), RGB(143, 185, 234) }, back[2] = { RGB(66, 52, 24), RGB(28, 48, 74) }, over[2] = { RGB(120, 92, 36), RGB(50, 88, 134) };
+    Ground(c);
+    Over(c, 0, 0, kSignWidth, 84, kBar, 0.96f);
     const char * const says[] = { "Point at one of them and pull the trigger", "One moment...", "Still here? That side may be full" };
-    c.Text("PICK YOUR SIDE", 40, 16, 420, 76, 44, DT_LEFT, kPlain, true, face);
-    c.Text(says[s.says], 440, 18, kSignWidth - 480, 76, 28, DT_RIGHT, SignState::kRefused == s.says ? kAccent : kQuiet, false, face);
+    c.Text("PICK YOUR SIDE", 40, 0, 420, 84, 50, DT_LEFT, kPure, false, face.caps);
+    c.Text(says[s.says], 400, 0, kSignWidth - 440, 84, 27, DT_RIGHT, SignState::kRefused == s.says ? kWarn : kSoft, false, face.plain);
     for (int i = 0; i < 4; i++) {
         const Box b = SignBox(i, s.ctOnTheLeft);
         const bool hot = b.is == s.over;
         if (i > 1) {
-            c.Fill(b.x, b.y, b.w, b.h, hot ? kOver : kButton);
-            c.Text(kAuto == b.is ? "Let CS2 pick" : "Just watch", b.x, b.y, b.w, b.h, 34, DT_CENTER, hot ? kText : kPlain, false, face);
+            Over(c, b.x, b.y, b.w, b.h, kPure, hot ? 0.24f : 0.11f);
+            c.Text(kAuto == b.is ? "LET CS2 PICK" : "JUST WATCH", b.x, b.y, b.w, b.h, 38, DT_CENTER, hot ? kPure : kInk, false, face.caps);
             continue;
         }
         const int side = kCt == b.is;
-        c.Fill(b.x, b.y, b.w, b.h, hot ? over[side] : back[side]);
-        c.Fill(b.x, b.y + b.h - 6, b.w, 6, light[side]);
-        c.Text(side ? "COUNTER-TERRORISTS" : "TERRORISTS", b.x, b.y + 12, b.w, 60, 35, DT_CENTER, hot ? kText : light[side], true, face);
+        Over(c, b.x, b.y, b.w, b.h, hot ? over[side] : back[side], 0.92f);
+        c.Fill(b.x, b.y + b.h - 5, b.w, 5, light[side]);
+        if (hot) Edge(c, b.x, b.y, b.w, b.h, light[side], 1.0f, 3);
+        c.Text(side ? "COUNTER-TERRORISTS" : "TERRORISTS", b.x, b.y + 10, b.w, 66, 46, DT_CENTER, hot ? kPure : light[side], false, face.caps);
         const int n = s.count[side];
-        c.Text(0 == n ? std::string("nobody yet") : 1 == n ? std::string("1 player") : std::to_string(n) + " players", b.x, b.y + 72, b.w, 40, 28, DT_CENTER, hot ? kText : kPlain, false, face);
+        c.Text(0 == n ? std::string("nobody yet") : 1 == n ? std::string("1 player") : std::to_string(n) + " players", b.x, b.y + 74, b.w, 40, 27, DT_CENTER, hot ? kPure : kInk, false, face.plain);
     }
-    c.Take(out, 235);
+    c.Take(out, kSheetAlpha);
     return true;
 }
 
 bool DrawLine(const std::string & text, int width, int height, Picture & out) {
     Canvas c(width, height);
     if (!c.bits) return false;
-    c.Fill(0, 0, width, height, RGB(12, 14, 18));
+    // As CS2 puts up its own messages: dark, with a light line at both ends.
+    const wchar_t * const face = Letters().strong;
+    c.Fill(0, 0, width, height, RGB(9, 15, 20));
+    const int edge = std::max(2, width / 260);
     // Smaller where it would not fit: a line without its end says nothing.
     int size = height * 6 / 10;
-    while (size > height * 3 / 10 && c.Wide(text, size) > width - 24) size--;
-    c.Text(text, 0, 0, width, height, size, DT_CENTER, kText);
-    c.Take(out, 200);
+    while (size > height * 3 / 10 && c.Wide(text, size, false, face) > width - 24 - 2 * edge) size--;
+    c.Text(text, 0, 0, width, height, size, DT_CENTER, kInk, false, face);
+    c.Fill(0, 0, edge, height, kTick);
+    c.Fill(width - edge, 0, edge, height, kTick);
+    c.Take(out, 214);
     return true;
 }
 

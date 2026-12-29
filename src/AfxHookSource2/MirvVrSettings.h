@@ -414,7 +414,7 @@ enum Item {
     kItemMirror, kItemVrGun, kItemAutoReload, kItemBots, kItemMeasure, kItemSeated, kItemTeamScenes, kItemHud, kItemHudSize, kItemWristMap, kItemClose, kItemCount
 };
 
-enum Page { kPageGraphics, kPageGun, kPageBelt, kPageBody, kPagePlay, kPageButtons, kPageCount };
+enum Page { kPageGraphics, kPageGun, kPageBelt, kPageBody, kPagePlay, kPageDisplay, kPageButtons, kPageCount };
 
 struct MenuRow {
     int item;
@@ -464,24 +464,25 @@ inline const std::vector<MenuRow> & MenuRows() {
         { kItemOwnArms,     kPageBody, "Arms on the gun",       true },
         { kItemBodyBehind,  kPageBody, "Walls and guns hide it", true },
         { kItemGameModels,  kPageBody, "Body and weapon models", true },
-        { kItemWristMap,    kPageBody, "Minimap",               true },
 
         { kItemBots,        kPagePlay, "Bots in my match",      true },
         { kItemSnapTurn,    kPagePlay, "Turning",               true },
-        { kItemHud,         kPagePlay, "Display in a match",    true },
-        { kItemHudSize,     kPagePlay, "Display smaller / bigger", true },
-        { kItemHudSpread,   kPagePlay, "Display in / out",      true },
-        { kItemMirror,      kPagePlay, "PC screen shows",       true },
         { kItemRadio,       kPagePlay, "Walkie-talkie",         true },
         { kItemVrTag,       kPagePlay, "VR by my name",         true },
         { kItemShowHands,   kPagePlay, "Show my hands to others", true },
-        { kItemMenuRoom,    kPagePlay, "Main menu",             true },
-        { kItemTeamScenes,  kPagePlay, "Picking a side, side switch", true },
         { kItemRecenter,    kPagePlay, "Recenter",              false },
         { kItemCs2Settings, kPagePlay, "CS2's own menu",        false },
         { kItemJoin,        kPagePlay, "Join my server",        false },
         { kItemLeave,       kPagePlay, "Leave this match",      false },
         { kItemReset,       kPagePlay, "Reset all VR settings", false },
+
+        { kItemHud,         kPageDisplay, "Display in a match", true },
+        { kItemHudSize,     kPageDisplay, "Display smaller / bigger", true },
+        { kItemHudSpread,   kPageDisplay, "Display in / out",   true },
+        { kItemWristMap,    kPageDisplay, "Minimap",            true },
+        { kItemMirror,      kPageDisplay, "PC screen shows",    true },
+        { kItemMenuRoom,    kPageDisplay, "Main menu",          true },
+        { kItemTeamScenes,  kPageDisplay, "Picking a side, side switch", true },
     };
     return rows;
 }
@@ -492,8 +493,45 @@ inline const char * PageName(int page) {
     case kPageGun:      return "Gun";
     case kPageBelt:     return "Reload";
     case kPageBody:     return "Body";
+    case kPageDisplay:  return "Display";
     case kPageButtons:  return "Buttons";
     default:            return "Play";
+    }
+}
+
+// A row that is only on or off has a box with a tick, and is pressed anywhere.
+inline bool IsSwitch(int item) {
+    switch (item) {
+    case kItemShowFps: case kItemBoost: case kItemCrosshair: case kItemVibration: case kItemAutoReload: case kItemHints:
+    case kItemBodyBehind: case kItemBody: case kItemBots: case kItemVrTag: case kItemShowHands: return true;
+    default: return false;
+    }
+}
+inline bool IsOn(const Settings & s, int item) {
+    switch (item) {
+    case kItemShowFps:    return s.showFps;
+    case kItemBoost:      return s.boost;
+    case kItemCrosshair:  return s.crosshair;
+    case kItemVibration:  return s.vibration;
+    case kItemAutoReload: return s.autoReload;
+    case kItemHints:      return s.hints;
+    case kItemBodyBehind: return s.bodyBehind;
+    case kItemBody:       return s.body;
+    case kItemBots:       return s.bots;
+    case kItemVrTag:      return s.vrTag;
+    case kItemShowHands:  return s.showHands;
+    default:              return false;
+    }
+}
+// How far along a number is between its least and its most, for the bar under it; less than 0 for
+// what is no such number.
+inline float Along(const Settings & s, int item) {
+    switch (item) {
+    case kItemResolution: return (float)(s.resolution - 50) / 100.0f;
+    case kItemHudSize:    return (float)(s.hudSize - 60) / 90.0f;
+    case kItemHudSpread:  return s.hudSpread - 0.5f;
+    case kItemBeltDown:   return (float)(90 - s.beltDown) / 50.0f;
+    default:              return -1.0f;
     }
 }
 
@@ -648,12 +686,23 @@ inline std::string ValueText(const Settings & s, int item, int currentRate) {
 // presses are one description.
 const int kMenuWidth = 1024;
 const int kMenuHeight = 1024;
-const int kMenuTabTop = 90, kMenuTabHeight = 72;
-const int kMenuRowTop = 180, kMenuRowsEnd = 906;
+const int kMenuBar = 84;          // the bar at the top, with the name and the X
+const int kMenuTabTop = 84, kMenuTabHeight = 68;
+const int kMenuRowTop = 170, kMenuRowsEnd = 914;
+const int kMenuFoot = 934;        // the bar at the bottom begins here
 const int kMenuButton = 96;       // width of a - or + button
 const int kMenuMargin = 40;
 
 const int kMenuClose = 72;        // the button in the corner that puts the menu away
+
+// The tabs are as wide as their words.
+struct Tab { int x, w; };
+inline Tab TabAt(int page) {
+    static const int wide[kPageCount] = { 170, 98, 144, 114, 108, 150, 160 };
+    Tab t = { kMenuMargin, 0 };
+    for (int p = 0; p <= page && p < kPageCount; p++) { t.x += t.w; t.w = wide[p]; }
+    return t;
+}
 
 // A page with few rows has tall ones.
 inline int RowHeight(int page) {
@@ -680,8 +729,7 @@ inline MenuHit HitMenu(int page, float u, float v) {
         return hit;
     }
     if (y >= kMenuTabTop && y < kMenuTabTop + kMenuTabHeight) {
-        const int inner = kMenuWidth - 2 * kMenuMargin;
-        if (x >= kMenuMargin && x < kMenuMargin + inner) hit.tab = ClampInt((x - kMenuMargin) * kPageCount / inner, 0, kPageCount - 1);
+        for (int p = 0; p < kPageCount; p++) if (x >= TabAt(p).x && x < TabAt(p).x + TabAt(p).w) hit.tab = p;
         return hit;
     }
     if (y < kMenuRowTop) return hit;
@@ -694,6 +742,8 @@ inline MenuHit HitMenu(int page, float u, float v) {
         const int right = kMenuWidth - kMenuMargin;
         if (!rows[i].adjustable) {
             if (x >= kMenuMargin && x < right) hit.item = rows[i].item;
+        } else if (IsSwitch(rows[i].item)) {
+            if (x >= kMenuMargin && x < right) { hit.item = rows[i].item; hit.direction = 1; }
         } else if (x >= right - kMenuButton && x < right) {
             hit.item = rows[i].item; hit.direction = 1;
         } else if (x >= right - 4 * kMenuButton && x < right - 3 * kMenuButton) {

@@ -29,4 +29,12 @@ inline int QuadBeforeWorld(const XrCompositionLayerBaseHeader ** layers, int cou
     return count + 1;
 }
 
+// How many of the display's panels fit when a headset takes `most` layers and there are `all` with
+// `panels` of them. The world, the menu and the pointer stay; 0 is a headset that did not say.
+inline int PanelsThatFit(int panels, int all, int most) {
+    if (most <= 0 || all <= most) return panels;
+    const int left = panels - (all - most);
+    return left > 0 ? left : 0;
+}
+
 } // namespace AfxVrLayers

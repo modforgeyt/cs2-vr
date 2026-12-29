@@ -41,6 +41,7 @@
 #include <openxr/openxr.h>
 #include <openxr/openxr_platform.h>
 #include "MirvVrLayers.h"
+#include "MirvVrSpeed.h"
 
 // The game's D3D11 device, owned by RenderSystemDX11Hooks.cpp. The session is created on
 // it, so an eye can be submitted with a plain CopyResource.
@@ -483,6 +484,8 @@ StageTimer g_StageWaitFrame, g_StageLocate, g_StageCopy, g_StageEndFrame;
 StageTimer g_StageCpu;
 StageTimer g_StageGpu;
 float g_LastCpuMs = 0.0f, g_LastGpuMs = 0.0f;
+std::atomic<int> g_PicturesASecond{ 0 };      // the headset's, by what it says between two of them
+int g_MostLayers = 0;                         // that it takes in one frame, 0 until it has said
 
 double SecondsSince(const LARGE_INTEGER & start) {
     if (0 == g_PerfFrequency.QuadPart) QueryPerformanceFrequency(&g_PerfFrequency);
@@ -1836,8 +1839,9 @@ bool HaveExtension(const char * name) {
     return std::find(g_Extensions.begin(), g_Extensions.end(), name) != g_Extensions.end();
 }
 
-// Everything that a kind of controller has, given to the action that is made for it.
-bool SuggestKind(const AfxVrControls::Kind & kind) {
+// Everything that a kind of controller has, given to the action that is made for it. `feel` adds
+// what it feels of the fingers.
+bool SuggestKind(const AfxVrControls::Kind & kind, const AfxVrControls::Feel * feel) {
     if (kind.extension && !HaveExtension(kind.extension)) return false;
     std::vector<XrActionSuggestedBinding> bindings;
     for (int hand = 0; hand < 2; hand++) {
@@ -1857,6 +1861,10 @@ bool SuggestKind(const AfxVrControls::Kind & kind) {
         bindings.push_back({ g_AimAction, Path((user + "/input/aim/pose").c_str()) });
         bindings.push_back({ g_GripAction, Path((user + "/input/grip/pose").c_str()) });
         bindings.push_back({ g_BuzzAction, Path((user + "/output/haptic").c_str()) });
+        if (!feel) continue;
+        bindings.push_back({ g_TriggerTouchAction, Path((user + "/input/" + feel->trigger).c_str()) });
+        for (const char * thumb : feel->thumb[hand]) if (thumb) bindings.push_back({ g_ThumbTouchAction, Path((user + "/input/" + thumb).c_str()) });
+        if (feel->grasp) bindings.push_back({ g_GraspAction, Path((user + "/input/" + feel->grasp).c_str()) });
     }
     return SuggestBindings((std::string("/interaction_profiles/") + kind.profile).c_str(), bindings);
 }
@@ -1894,6 +1902,9 @@ bool CreateActions() {
     g_PadPressAction = MakeActionForBoth(XR_ACTION_TYPE_FLOAT_INPUT, "padpress", "Trackpad press");
     g_GripAction     = MakeActionForBoth(XR_ACTION_TYPE_POSE_INPUT, "hand", "Hand");
     g_BuzzAction     = MakeActionForBoth(XR_ACTION_TYPE_VIBRATION_OUTPUT, "buzz", "Vibration");
+    g_TriggerTouchAction = MakeActionForBoth(XR_ACTION_TYPE_BOOLEAN_INPUT, "ontrigger", "Finger on the trigger");
+    g_ThumbTouchAction   = MakeActionForBoth(XR_ACTION_TYPE_BOOLEAN_INPUT, "thumbdown", "Thumb on a button");
+    g_GraspAction        = MakeActionForBoth(XR_ACTION_TYPE_FLOAT_INPUT, "grasp", "Closed hand");
     {
         XrActionCreateInfo info = { XR_TYPE_ACTION_CREATE_INFO };
         info.actionType = XR_ACTION_TYPE_POSE_INPUT;
@@ -1915,7 +1926,12 @@ bool CreateActions() {
 
     // One of them is enough: a runtime need not know every controller there is.
     bool any = false;
-    for (int k = 0; k < AfxVrControls::kKindCount; k++) any = SuggestKind(AfxVrControls::kKinds[k]) || any;
+    for (int k = 0; k < AfxVrControls::kKindCount; k++) {
+        const AfxVrControls::Kind & kind = AfxVrControls::kKinds[k];
+        const AfxVrControls::Feel * feel = AfxVrControls::FeelOf(kind.profile);
+        // A runtime refuses all of it for one path that it does not know: then without the fingers.
+        any = (feel && SuggestKind(kind, feel)) || SuggestKind(kind, nullptr) || any;
+    }
     return any;
 }
 
@@ -1965,38 +1981,22 @@ void PrintControls() {
                                             : "widen the view",
         g_SlowMotion ? "slow" : "normal");
 
+    // Out of the same list as the page in the VR menu, so that the two can not differ.
+    advancedfx::Message("\nPLAYING a map%s\n", playing ? "   <- live" : "");
+    int count = 0;
+    const AfxVrControls::Binding * all = AfxVrControls::Bindings(count);
+    for (int i = 0; i < count; i++) {
+        const AfxVrControls::Binding & b = all[i];
+        if (0 == i || all[i - 1].hand != b.hand) advancedfx::Message("  %s hand\n", b.hand ? "right" : "left");
+        const char * use = AfxVrControls::UseName(b.use);
+        std::string what = AfxVrControls::InputName(b.hand, b.input, g_IndexInHand);
+        if (*use) what += std::string(", ") + use;
+        advancedfx::Message("    %-20s %s%s\n", what.c_str(), b.does, AfxVrControls::kBeltOff == b.when ? "  (belt off)" : "");
+    }
+    advancedfx::Message("  slow walk is %s; aiming is with %s.\n", g_HeldKey[kHeldWalk] ? "on" : "off",
+        (kAimHand == g_AimMethod) ? "the right controller" : (kAimStick == g_AimMethod) ? "the right stick" : "nothing (mirv_vr_aim hand)");
+
     advancedfx::Message(
-        "\n"
-        "PLAYING a map%s\n"
-        "  left hand\n"
-        "    stick            walk, the way you look\n"
-        "    stick click      slow walk on / off  (currently %s)\n"
-        "    trigger          use: defuse, open, pick a gun off the floor\n"
-        "    index finger     press the keys of the bomb's keypad\n"
-        "    grip             at the left hip: take a magazine or the lighter. at the slide\n"
-        "                     or a grenade's pin: pull it.\n"
-        "                     at the radio on your chest: hold it to talk; the trigger is its button.\n"
-        "                     at the front of the gun: hold it with both hands; the trigger crouches.\n"
-        "                     anywhere else: crouch  (held)\n"
-        "    A (X)            who is alive, on and off.  held: the scoreboard\n"
-        "    B (Y)            buy menu\n"
-        "    trackpad         the VR menu.  held: Escape\n"
-        "                     no trackpad: the menu button, or hold the stick down\n"
-        "  right hand\n"
-        "    stick            left and right turn\n"
-        "    stick click      magazine out.  held: drop the weapon\n"
-        "    trigger          fire, throw, plant. A knife can be swung or thrust instead\n"
-        "    grip             at the belt: take that weapon\n"
-        "    A                jump\n"
-        "    B                the other fire: scope, silencer, burst, stab, short throw\n"
-        "    trackpad         look the weapon over (inspect).  no trackpad: push the stick up\n"
-        "  With the belt turned off in the VR menu: stick up and down and the right\n"
-        "  trackpad change weapon (hold it to inspect). With the hand reload off: the stick click reloads.\n"
-        "  Vive wands: walk with a thumb on the left pad; press it left for who is alive, right to\n"
-        "  buy, in the middle for slow walk. Press the right pad left and right to turn, up to jump,\n"
-        "  down for the other fire, in the middle for the magazine. Right menu button: inspect.\n"
-        "  Windows MR: the left pad pressed up is A and down is B; so is the right one, else inspect.\n"
-        "  aim               %s\n"
         "\n"
         "ON A SCREEN OR A MENU\n"
         "    point and pull the trigger; the stick scrolls. While a team is being picked,\n"
@@ -2004,12 +2004,7 @@ void PrintControls() {
         "\n"
         "What the triggers do while watching is mirv_vr_triggers: players, seek or fov.\n"
         "Aiming is mirv_vr_aim hand|stick|off; vr.cfg asks for hand.\n"
-        "Speeds and feel: mirv_vr_speed, mirv_vr_turn, mirv_vr_stick, mirv_vr_seek.\n",
-        playing ? "   <- live" : "",
-        g_HeldKey[kHeldWalk] ? "walking" : "running",
-        (kAimHand  == g_AimMethod) ? "the right controller"
-      : (kAimStick == g_AimMethod) ? "the right stick"
-                                   : "OFF -- nothing moves the mouse (mirv_vr_aim hand)");
+        "Speeds and feel: mirv_vr_speed, mirv_vr_turn, mirv_vr_stick, mirv_vr_seek.\n");
 }
 
 bool AttachActions() {
@@ -3283,18 +3278,23 @@ void LocateViews(XrTime displayTime) {
 
 // SteamVR was closed, or fell over. A session does not come back from that and neither does
 // the connection it was made on, so both are thrown away; then "r" in the launcher's window,
-// or F9, makes new ones. Until now it said "already created" for ever.
+// or F9, makes new ones, and so does EngineThread_ComeBack once SteamVR runs again.
 ULONGLONG g_GoneAt = 0;
+DWORD g_SteamVrWas = 0;        // the SteamVR that the last session was with
+bool g_ComeBack = false;
 
 void BackToTheMonitor();
+bool RunsInWine();
 
 void HeadsetIsGone(const char * why) {
     if (g_GoneAt) return;
     g_GoneAt = GetTickCount64();
     g_SessionRunning = false;
     BackToTheMonitor();
-    advancedfx::Warning("AFXVR: the headset is gone: %s. CS2 goes on, on the monitor. Start SteamVR again, then\n"
-                        "AFXVR: press r in the cs2vr window (or F9 in the game).\n", why);
+    g_ComeBack = g_RuntimeIsSteamVr && 0 != g_SteamVrWas && !RunsInWine();
+    advancedfx::Warning("AFXVR: the headset is gone: %s. CS2 goes on, on the monitor.\n", why);
+    if (g_ComeBack) advancedfx::Message("AFXVR: start SteamVR again and the picture comes back by itself.\n");
+    else advancedfx::Message("AFXVR: start SteamVR again, then press r in the cs2vr window (or F9 in the game).\n");
 }
 
 // The low-latency half of the split: wait for the runtime's pacing and locate the head at
@@ -3322,6 +3322,7 @@ void EngineThread_WaitAndLocate() {
     }
     g_StageWaitFrame.Add(1000.0 * SecondsSince(waitStart));
     g_FrameWaited = true;
+    if (g_FrameState.predictedDisplayPeriod > 1000000) g_PicturesASecond = (int)(1e9 / (double)g_FrameState.predictedDisplayPeriod + 0.5);
 
     // The hands and the eyes at one instant, and then the buttons: a stick or a hand read at
     // the top of the frame acts on the frame it was read for.
@@ -3484,26 +3485,25 @@ void KeepWindowSize() {
     SetWindowPos(window, NULL, 1, 1, wanted[0], wanted[1], SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_ASYNCWINDOWPOS);
 }
 
-bool SteamVrIsRunning() {
+// The number of SteamVR's own program, 0 when it is not running. In Proton SteamVR is a Linux
+// program and is not in this list.
+DWORD SteamVrId() {
     HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
-    if (INVALID_HANDLE_VALUE == snapshot) return false;
+    if (INVALID_HANDLE_VALUE == snapshot) return 0;
 
-    bool found = false;
+    DWORD found = 0;
     PROCESSENTRY32W entry = {};
     entry.dwSize = sizeof(entry);
     if (Process32FirstW(snapshot, &entry)) {
         do {
-            if (0 == _wcsicmp(entry.szExeFile, L"vrserver.exe")
-             || 0 == _wcsicmp(entry.szExeFile, L"vrcompositor.exe")) {
-                found = true;
-                break;
-            }
+            if (0 == _wcsicmp(entry.szExeFile, L"vrserver.exe")) { found = entry.th32ProcessID; break; }
         } while (Process32NextW(snapshot, &entry));
     }
 
     CloseHandle(snapshot);
     return found;
 }
+bool SteamVrIsRunning() { return 0 != SteamVrId(); }
 
 const char * SessionStateName(XrSessionState s) {
     switch (s) {
@@ -3613,10 +3613,13 @@ int g_AutoStartFrames = 0;
 //
 // So: keep trying, slowly and for a bounded time. Half a minute is longer than it takes to
 // pick a headset up, and the log says one line per attempt rather than sixty a second.
+//
+// And then more slowly for ten minutes: a headset that charges, or a Quest whose link is still to
+// be made, comes later than that.
 int g_AutoStartAttempts = 0;
 ULONGLONG g_AutoStartLastAttempt = 0;
-const int kAutoStartMaxAttempts = 15;
-const ULONGLONG kAutoStartRetryMs = 2000;
+const int kAutoStartQuick = 15, kAutoStartMaxAttempts = kAutoStartQuick + 40;
+const ULONGLONG kAutoStartRetryMs = 2000, kAutoStartSlowMs = 15000;
 
 // About four seconds at a menu's frame rate. Long enough for the D3D11 device and the swap
 // chain to exist - SessionStart refuses without a device and would waste its one attempt -
@@ -3666,7 +3669,7 @@ void EngineThread_AutoStart() {
 
     // Slowly, so a failure reports once every two seconds rather than sixty times a second.
     ULONGLONG now = GetTickCount64();
-    if (0 != g_AutoStartLastAttempt && now - g_AutoStartLastAttempt < kAutoStartRetryMs) return;
+    if (0 != g_AutoStartLastAttempt && now - g_AutoStartLastAttempt < (g_AutoStartAttempts < kAutoStartQuick ? kAutoStartRetryMs : kAutoStartSlowMs)) return;
     g_AutoStartLastAttempt = now;
     g_AutoStartAttempts++;
 
@@ -3687,20 +3690,46 @@ void EngineThread_AutoStart() {
         return;
     }
 
-    if (g_AutoStartAttempts < kAutoStartMaxAttempts) {
+    if (g_AutoStartAttempts < kAutoStartQuick) {
         advancedfx::Warning(
-            "AFXVR: autostart: not yet (attempt %i of %i). If the headset is not awake, put it\n"
-            "AFXVR: on now - this keeps trying for about %i more seconds.\n",
-            g_AutoStartAttempts, kAutoStartMaxAttempts,
-            (int)((kAutoStartMaxAttempts - g_AutoStartAttempts) * kAutoStartRetryMs / 1000));
+            "AFXVR: autostart: not yet (attempt %i). If the headset is not awake, put it on now.\n", g_AutoStartAttempts);
         return;
     }
+    if (kAutoStartQuick == g_AutoStartAttempts) {
+        advancedfx::Warning(
+            "AFXVR: autostart: no headset yet. This keeps trying every %i seconds for ten minutes;\n"
+            "AFXVR: r in the cs2vr window, or F9, tries at once.\n", (int)(kAutoStartSlowMs / 1000));
+    }
+    if (g_AutoStartAttempts < kAutoStartMaxAttempts) return;
 
     g_AutoStartDone = true;
     advancedfx::Warning(
         "AFXVR: autostart: gave up after %i attempts. The headset was never available.\n"
         "AFXVR: F9 tries again, and so does mirv_vr_xr start - which a launcher can send down\n"
         "AFXVR: the pipe without anybody reaching the keyboard.\n", g_AutoStartAttempts);
+}
+
+// SteamVR went away while the headset was in use, and has been started again: a program with
+// another number. Then the picture comes back by itself. Somebody who only closed CS2 from the
+// SteamVR menu has the same SteamVR still running, and is left alone.
+void EngineThread_ComeBack() {
+    static ULONGLONG next = 0, seen = 0;
+    if (!g_ComeBack || g_GoneAt) { seen = 0; return; }
+    if (XR_NULL_HANDLE != g_Session) { g_ComeBack = false; return; }
+    const ULONGLONG now = GetTickCount64();
+    if (now < next) return;
+    next = now + 3000;
+    const DWORD id = SteamVrId();
+    if (0 == id || id == g_SteamVrWas) { seen = 0; return; }
+    // It needs a moment before there is a headset in it.
+    if (0 == seen) { seen = now; return; }
+    if (now - seen < 6000) return;
+    g_ComeBack = false;
+    advancedfx::Message("AFXVR: SteamVR is back, and so is the picture in the headset.\n");
+    g_AutoStart = 1;
+    g_AutoStartDone = false;
+    g_AutoStartAttempts = 0;
+    g_AutoStartLastAttempt = 0;
 }
 } // namespace
 
@@ -3825,6 +3854,7 @@ bool MirvVrXr_Start() {
             systemProps.graphicsProperties.maxSwapchainImageWidth,
             systemProps.graphicsProperties.maxSwapchainImageHeight,
             systemProps.graphicsProperties.maxLayerCount);
+        g_MostLayers = (int)systemProps.graphicsProperties.maxLayerCount;
     }
 
     uint32_t viewCount = 0;
@@ -3916,6 +3946,7 @@ bool MirvVrXr_SessionStart() {
     }
 
     advancedfx::Message("AFXVR: session created; waiting for the runtime to make it ready.\n");
+    g_SteamVrWas = g_RuntimeIsSteamVr ? SteamVrId() : 0;
 
     return true;
 }
@@ -3980,6 +4011,7 @@ void MirvVrXr_EngineThread_Frame() {
     if (!g_SettingsLoaded) {
         LoadSettingsOnce();
         LoadSceneOnce();
+        AfxVr_SayWhatIsMissing();
         ApplyLiveSettings();
         char match[8] = "";
         DWORD n = GetEnvironmentVariableA("AFXVR_MATCH", match, sizeof(match));
@@ -3999,6 +4031,7 @@ void MirvVrXr_EngineThread_Frame() {
         MirvVrXr_Stop();
     }
     MirvVrXrInternal::EngineThread_Pipe();
+    EngineThread_ComeBack();
     EngineThread_AutoStart();
 
     TalkOrNot();
@@ -5069,6 +5102,18 @@ static void KeepTimings() {
         advancedfx::Message("AFXVR:   game %.2f ms (worst %.2f)  graphics card, both eyes %.2f ms (worst %.2f)\n",
             g_StageCpu.Mean(), g_StageCpu.worstMs, g_StageGpu.Mean(), g_StageGpu.worstMs);
     }
+    // Once a minute while playing, whatever is being logged: it is what a report has to say about
+    // the speed, and the window shows its first half (LastSpeed in WindowLogic.h reads it).
+    static AfxVrSpeed::Minute minute;
+    if (AfxVrMath::kVrModePlay != g_SubmittedFrame.mode.mode || XR_SESSION_STATE_FOCUSED != g_State) minute.Pause();
+    else if (minute.Add(g_SubmitFps, g_LastCpuMs, g_LastGpuMs)) {
+        const int rate = HeadsetRate();
+        char of[24] = "";
+        if (rate) sprintf_s(of, " of %d", rate);
+        advancedfx::Message("AFXVR: speed: %.0f%s frames a second (lowest %.0f). %s | game %.1f ms, card %.1f ms, %s, %d%%, %dx\n",
+            minute.fps, of, minute.lowest, AfxVrSpeed::Advice(minute.fps, (float)rate, minute.gameMs, minute.cardMs),
+            minute.gameMs, minute.cardMs, AfxVrSettings::PresetName(g_Settings.preset), g_Settings.resolution, g_Settings.msaa);
+    }
     g_StageCpu.Reset();
     g_StageGpu.Reset();
 }
@@ -5797,6 +5842,9 @@ void MirvVrXr_RenderThread_SubmitEye(int eyeIndex, ID3D11DeviceContext * pContex
 
         XrCompositionLayerQuad own[kMostOwnQuads];
         const int ownCount = haveWorld ? BuildOwnQuads(pContext, g_SubmittedFrame, own) : 0;
+
+        // A headset takes so many layers and refuses the whole frame when there is one more.
+        quadCount = AfxVrLayers::PanelsThatFit(quadCount, 1 + quadCount + (haveCursor ? 1 : 0) + (haveCrosshair ? 1 : 0) + ownCount + (RunsInWine() ? 1 : 0), g_MostLayers);
 
         if (haveWorld) layers[layerCount++] = (XrCompositionLayerBaseHeader*)&layer;
         // Only with a world layer under them: a frame of nothing but HUD quads is a frame

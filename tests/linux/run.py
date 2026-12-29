@@ -6,7 +6,7 @@ one, a stub that writes down what it was given.
     run.py [--starter cs2vr.exe --stand-ins <folder> --wine /usr/lib/wine/wine64]
 
 Without the three only the script is tested, and that needs nothing but bash."""
-import argparse, http.client, json, os, pty, re, select, shlex, shutil, signal, stat, subprocess, sys, tempfile, time
+import argparse, http.client, json, os, pty, re, select, shlex, shutil, signal, stat, subprocess, sys, tempfile, time, struct
 from pathlib import Path
 
 repo = Path(__file__).resolve().parents[2]
@@ -244,7 +244,7 @@ for ready in (True, False):
     check(t.until("window http://127.0.0.1:") and t.until("\n", 1), "opens", t.text); t.read(1)
     address = re.search(r"window (\S+)", t.text).group(1); ticket = address.split("#")[1]
     if ready:
-        code, page = ask(address, "/"); check(code == 200 and "Every setting" in page and "NONCE" not in page, "the page")
+        code, page = ask(address, "/"); check(code == 200 and "Graphics in the headset" in page and "NONCE" not in page, "the page")
         check(ask(address, "/", host="evil.example")[0] == 404 and ask(address, "/../cs2vr-linux.sh")[0] == 404, "nothing else")
         check(ask(address, "/api/state", {})[0] == 403 and ask(address, "/api/open", {"ticket": "0" * 32})[0] == 403, "no key, no answer")
         check(ask(address, "/api/open", {"ticket": ticket}, origin="https://evil.example")[0] == 403 and ask(address, "/api/open", {"ticket": ticket}, kind="text/plain")[0] == 403, "no other site")
@@ -271,6 +271,12 @@ for ready in (True, False):
             if v["state"] == "idle": break
             time.sleep(0.1)
         check(v["state"] == "idle" and ("CS2 crashed (0xc0000005)" in v["problem"] if real else not v["problem"]), "ends with the game, and says when that crashed", v)
+        svg = b"<svg>dust</svg>"; one = lambda name, at, size: name + b"\0" + struct.pack("<IHHIIH", 0, 0, 0, at, size, 0xffff)
+        tree = b"vsvg_c\0panorama/images/map_icons\0" + one(b"map_icon_de_dust2", 3, len(svg) + 4) + one(b"map_icon_de_far", 999, 9) + b"\0\0\0"
+        (w.game / "game/csgo/pak01_000.vpk").write_bytes(b"abc\1\2" + svg + b"\0\0"); (w.game / "game/csgo/pak01_dir.vpk").write_bytes(struct.pack("<7I", 0x55aa1234, 2, len(tree), 0, 0, 0, 0) + tree)
+        found = ask(address, "/api/badges", {}, key)[1]; check(found == {"de_dust2": svg.decode()}, "the badges of the maps", found)
+        (w.game / "game/csgo/pak01_dir.vpk").write_bytes(struct.pack("<7I", 0x55aa1234, 2, len(tree), 0, 0, 0, 0) + tree[:50]); check(ask(address, "/api/badges", {}, key)[1] == {}, "none out of half a file")
+        for f in ("pak01_000.vpk", "pak01_dir.vpk"): (w.game / "game/csgo" / f).unlink()
         text = ask(address, "/api/report", {}, key)[1]["text"]
         check("This CS2 is build 2000999" in text and "resolution=80" in text and "The last start:" in text and "192.168" not in text and "10.0.0.5" not in text and "pass.w_1" not in text, "a report without addresses", text)
         check(ask(address, "/api/report", {})[0] == 403, "and only for the page")

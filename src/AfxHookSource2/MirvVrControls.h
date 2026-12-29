@@ -10,6 +10,7 @@
 // No game, no headset, no OpenXR: names and numbers only. Tested in tests/test-controls.cpp.
 
 #include <math.h>
+#include <string.h>
 #include "MirvVrPlay.h"
 
 namespace AfxVrControls {
@@ -55,6 +56,25 @@ const Kind kKinds[] = {
     { "bytedance/pico4_controller", "XR_BD_controller_interaction", AFXVR_TOUCH_LIKE("squeeze/value", nullptr) },
 };
 const int kKindCount = (int)(sizeof(kKinds) / sizeof(kKinds[0]));
+
+// What a controller feels of the fingers on it, for how the hand looks and for nothing else. The
+// two kinds that nearly everybody has; the others stay at what their buttons say.
+struct Feel {
+    const char * profile;
+    const char * trigger;                    // the first finger on the trigger
+    const char * thumb[2][5];                // the thumb on anything there is for it
+    const char * grasp;                      // how far the other three are closed, or nullptr
+};
+const Feel kFeels[] = {
+    { "valve/index_controller", "trigger/touch",
+        { { "thumbstick/touch", "trackpad/touch", "a/touch", "b/touch", nullptr }, { "thumbstick/touch", "trackpad/touch", "a/touch", "b/touch", nullptr } }, "squeeze/value" },
+    { "oculus/touch_controller", "trigger/touch",
+        { { "thumbstick/touch", "x/touch", "y/touch", "thumbrest/touch", nullptr }, { "thumbstick/touch", "a/touch", "b/touch", "thumbrest/touch", nullptr } }, nullptr },
+};
+inline const Feel * FeelOf(const char * profile) {
+    for (const Feel & f : kFeels) if (0 == strcmp(f.profile, profile)) return &f;
+    return nullptr;
+}
 #undef AFXVR_TOUCH_LIKE
 #undef AFXVR_WINDOWS_MR
 

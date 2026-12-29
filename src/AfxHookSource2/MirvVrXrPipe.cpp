@@ -103,7 +103,7 @@ DWORD WINAPI PipeThread(LPVOID) {
 
     while (WAIT_TIMEOUT == WaitForSingleObject(g_PipeStop, 0)) {
         HANDLE pipe = CreateNamedPipeW(kPipeName,
-            PIPE_ACCESS_INBOUND | FILE_FLAG_OVERLAPPED,
+            PIPE_ACCESS_INBOUND | FILE_FLAG_OVERLAPPED | FILE_FLAG_FIRST_PIPE_INSTANCE,
             PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
             1, 0, (DWORD)(kPipeMaxLine * 8), 0, &sa);
         if (INVALID_HANDLE_VALUE == pipe) {

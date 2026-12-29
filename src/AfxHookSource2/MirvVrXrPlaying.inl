@@ -38,6 +38,8 @@ struct Strike {
 struct BombAim { bool on = false; int frames = 0; float yaw = 0.0f, pitch = 0.0f; } g_BombAim;
 // The Dual Berettas. CS2 has one aim: for the length of a shot it is the left hand's.
 AfxVrPair::Turns g_PairTurns;
+AfxVrPair::Rounds g_PairRounds;              // what each has left
+AfxVrPair::Hip g_PairHip[2];                 // and each hand on its way down to its magazines
 void PlaySound_(AfxVrSounds::Sound sound);
 struct LeftAim { float yaw = 0.0f, pitch = 0.0f; bool shot = false; } g_LeftAim;
 double NowSeconds();
@@ -357,12 +359,16 @@ void FireThePair(bool & fire) {
         if (!pull[hand] || was[hand] || (0 == hand && !own) || (g_Facts.reloadingKnown && g_Facts.reloading)) continue;
         int waiting[2];
         g_PairTurns.OnTheirWay(waiting);
-        const int gun = own ? hand : g_PairRounds.Next(waiting);
-        if (own && g_PairRounds.Empty(gun)) {
+        int gun = own ? hand : g_PairRounds.Next(waiting);
+        if (!own && g_PairRounds.Filling(gun) && !g_PairRounds.Filling(1 - gun) && g_PairRounds.In(1 - gun) > waiting[1 - gun]) gun = 1 - gun;
+        if (g_PairRounds.BothEmpty() && g_PairRounds.Empty(gun)) ReloadThePair(3);      // as CS2 does by itself
+        else if (g_PairRounds.Filling(gun)) Buzz(hand, 0.25f, 12.0f);
+        else if (own && g_PairRounds.Empty(gun)) {
             Buzz(hand, 0.25f, 12.0f);
             PlaySound_(AfxVrSounds::kDry);
             char text[64];
-            sprintf_s(text, "%s gun empty, %i in the other", 0 == gun ? "Left" : "Right", g_PairRounds.In(1 - gun));
+            if (g_Settings.handReload && (0 != g_Facts.reserve || g_EndlessAmmo)) sprintf_s(text, "%s gun empty: reach to your %s hip", 0 == gun ? "Left" : "Right", 0 == gun ? "left" : "right");
+            else sprintf_s(text, "%s gun empty, %i in the other", 0 == gun ? "Left" : "Right", g_PairRounds.In(1 - gun));
             SayOnce(text);
         } else g_PairTurns.Want(gun, aims);
     }
@@ -497,7 +503,8 @@ void FeelTheGame() {
         }
     }
     was = g_Facts;
-    if (IsDual(GunInHand())) g_PairRounds.See(g_Facts.weaponId, g_Facts.clip, g_PairTurns.Gun());
+    if (IsDual(GunInHand())) g_PairRounds.See(NowSeconds(), g_Facts.weaponId, g_Facts.clip, g_Facts.reloadingKnown && g_Facts.reloading, g_PairTurns.Gun());
+    else g_PairRounds.PutAway();
 }
 
 // Everything held down is held by a button that is down, and every way out of playing goes

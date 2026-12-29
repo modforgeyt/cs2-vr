@@ -248,7 +248,11 @@ Every gun can be held in one hand. What differs is how still it is.
 - The Zeus counts as a pistol.
 - **Dual Berettas:** one in each hand. The right trigger fires the right one and the left trigger the left one,
   each to where it points. Each has its own half of the 30 rounds. One that is empty stays open and only clicks, while the
-  other goes on with what it has. A click of the right stick reloads both. To use something while you hold them, press B.
+  other goes on with what it has. To use something while you hold them, press B.
+  *Reload:* reach down to your hips with both hands, and both are reloaded; no button. The right hand at the right hip
+  reloads only the right gun, the left hand at the left hip only the left one. A click of the right stick reloads both as well.
+  It takes CS2's own time, and neither gun fires while CS2 reloads. CS2 has one magazine for the pair, so one gun alone costs as
+  much as both; the other one right after it is free, as long as it has not fired in between.
   *One trigger, like normal CS2:* VR menu, Gun page, Dual Berettas. The right trigger then fires left and right in turn, and
   the left trigger is use again. Others in the match see CS2's own movement, which goes left, right, left.
 - If the left controller is off, no gun drifts, and the right trigger has the rounds of both Berettas.
@@ -262,6 +266,8 @@ CS2's recoil is untouched, in one hand or two. Two hands take nothing off it.
 2. Reach into the pouch on your left hip and squeeze to take a fresh one.
 3. Bring it to the gun. The place glows, and it goes in by itself.
 4. Squeeze the glowing handle, slide, bolt or pump and pull it back. Now the gun fires.
+
+The Dual Berettas are reloaded by reaching down to your hips: see One hand or two.
 
 Shotguns that take shells skip step 1: bring a shell to the gun, then pump. The revolver takes
 a loader, and the machine guns take a box.

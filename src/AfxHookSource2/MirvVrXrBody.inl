@@ -173,6 +173,32 @@ void ThrowOut(const AfxVrBody::Gun * gun) {
     f.speed[0] = v.x; f.speed[1] = v.y + 0.7f; f.speed[2] = v.z;
 }
 
+// Reloads the Dual Berettas: 1 the left one, 2 the right one, 3 both.
+void ReloadThePair(int guns) {
+    if (g_AutoReload.busy) return;
+    const AfxVrPair::Reload what = g_PairRounds.Ask(NowSeconds(), guns, 0 != g_Facts.reserve || g_EndlessAmmo);
+    if (AfxVrPair::kPressReload == what) QueueKeyTap('R');
+    if (AfxVrPair::kNoneLeft == what) SayOnce("No ammo left for it");
+    if (AfxVrPair::kFull != what) for (int hand = 0; hand < 2; hand++) if (guns >> hand & 1) Buzz(hand, AfxVrPair::kNoneLeft == what ? 0.3f : 0.7f, 45.0f);
+    if (AfxVrPair::kFull != what) advancedfx::Message("AFXVR: Dual Berettas, %s: %s. %i left, %i right, CS2 counts %i, %i magazines\n", 1 == guns ? "the left one" : 2 == guns ? "the right one" : "both",
+        AfxVrPair::kNoneLeft == what ? "no ammo" : AfxVrPair::kPressReload == what ? "CS2 reloads" : "reloading", g_PairRounds.In(0), g_PairRounds.In(1), g_Facts.clip, g_Facts.reserve);
+}
+
+// Each hand of the pair at its own hip: the right one where the pistol hangs, the left one where the
+// magazines are. Reaching down is all of it, no button.
+void ReloadAtTheHips() {
+    const double now = NowSeconds();
+    static bool was = false;
+    if (!IsDual(GunInHand())) { was = false; return; }
+    if (!was) { g_PairHip[0].Reset(); g_PairHip[1].Reset(); was = true; }
+    for (int hand = 0; hand < 2; hand++) {
+        if (!g_HandValid[hand] || (0 == hand && LeftHandGone())) continue;
+        const float * at = &g_HandPose[hand].position.x;
+        if (g_PairHip[hand].Step(now, AfxVrBody::Distance(at, hand ? g_Spots.slot[AfxVrBody::kSlotPistol] : g_Spots.pouch)) && g_Settings.handReload) ReloadThePair(1 << hand);
+    }
+    for (int hand = 0; hand < 2; hand++) if (g_PairRounds.Filled() >> hand & 1) Buzz(hand, 1.0f, 40.0f);
+}
+
 // Presses CS2's own reload for a gun that is empty, and keeps the hands' steps out of the way
 // until it is loaded.
 void ReloadByItself() {
@@ -184,7 +210,8 @@ void ReloadByItself() {
         a = AutoReload();
         return;
     }
-    const bool empty = g_Facts.clip - g_Reload.Held() <= 0;
+    const bool pair = IsDual(gun) && g_PairRounds.Known();
+    const bool empty = pair ? g_PairRounds.BothEmpty() : g_Facts.clip - g_Reload.Held() <= 0;
     if (!a.busy) {
         // A hand that has begun does it itself.
         const bool begun = g_Reload.inHand || g_Reload.gripping || AfxVrBody::kUncocked == g_Reload.StepNow();
@@ -197,7 +224,7 @@ void ReloadByItself() {
         return;
     }
     if (!a.asked && now - a.since > 0.15) { a.asked = true; if (!g_Facts.reloading) QueueKeyTap('R'); }
-    const bool done = a.asked && g_Facts.clip > 0 && !g_Facts.reloading && now - a.since > 0.4;
+    const bool done = a.asked && (pair ? !g_PairRounds.BothEmpty() : g_Facts.clip > 0) && !g_Facts.reloading && now - a.since > 0.4;
     if (!done && now - a.since < 9.0) return;
     a = AutoReload();
     a.since = now + (done ? 0.0 : 2.0);
@@ -293,9 +320,14 @@ void HandsOnBody(float dt, bool eject) {
     if (g_HandValid[1] && g_BeltFilled) {
         const float at[3] = { g_HandPose[1].position.x, g_HandPose[1].position.y, g_HandPose[1].position.z };
         slot = SlotAt(at, g_Spots, g_BeltFilled, g_HandAtSlot, g_Settings.radio);
+        // A hand that reaches down to reload takes nothing that hangs beside the pistol's place.
+        if (IsDual(held) && kSlotNone != slot && Distance(at, g_Spots.slot[kSlotPistol]) < Distance(at, g_Spots.slot[slot])) slot = kSlotNone;
     }
     int putBackTo = kSlotNone;
-    if (g_HandValid[1] && g_AimValid[1] && held && BeltWorks() && kSlotNone == slot) {
+    // The hip where the pair is reloaded is also where it hangs. It is put away there when it is full,
+    // or nothing is left for it, and not by the reach that has just reloaded it.
+    const bool reloads = IsDual(held) && g_Settings.handReload && (!g_PairHip[1].Away() || g_PairRounds.Filling(1) || (g_PairRounds.In(1) < AfxVrPair::kEach && 0 != g_Facts.reserve));
+    if (g_HandValid[1] && g_AimValid[1] && held && BeltWorks() && kSlotNone == slot && !reloads) {
         const float at[3] = { g_HandPose[1].position.x, g_HandPose[1].position.y, g_HandPose[1].position.z };
         float down, side, over;
         XrQuatToSourceAngles(g_AimPose[1].orientation, down, side, over);
@@ -370,7 +402,9 @@ void HandsOnBody(float dt, bool eject) {
         const bool gone = g_Settings.handReload && LeftHandGone() && GunInHand() && kFeedNone != GunInHand()->feed;
         if (gone && !toldGone) SayOnce("No left controller: click the right stick to reload", 4.0);
         toldGone = gone;
-        if (eject && !g_AutoReload.busy) QueueKeyTap('R');
+        if (eject && IsDual(GunInHand())) ReloadThePair(3);
+        else if (eject && !g_AutoReload.busy) QueueKeyTap('R');
+        ReloadAtTheHips();
         g_ShotNow = false;
         return;
     }
@@ -683,8 +717,9 @@ void EngineThread_BuildBody(const XrPosef & head, float dt) {
         worn.girth = g_Figure.girth;
         for (int i = 0; i < kSlotCount; i++) if (0 != (g_BeltFilled & (1u << i))) worn.item[i] = g_BeltItem[i];
         int left = 0;
-        if (byHand) {
-            left = g_Reload.Left(g_Facts.reserve, gun);
+        const bool pair = IsDual(gun);
+        if (byHand || pair) {
+            left = pair ? (g_EndlessAmmo ? -1 : g_Facts.reserve) : g_Reload.Left(g_Facts.reserve, gun);
             worn.feed = FeedOf(gun);
             worn.gun = gun->index;
             worn.places = AmmoFor(gun).spare;
@@ -725,7 +760,7 @@ void EngineThread_BuildBody(const XrPosef & head, float dt) {
             if (radio) item->lit = g_HandAtRadio && MirvVrGear::kAtRadio == o.slot ? 1.0f : 0.0f;
             else if (o.slot >= 0) item->lit = o.slot == g_HandAtSlot || (MirvVrGear::kAtPouch == o.slot && ammoLit) ? 1.0f : 0.0f;
         }
-        if (byHand) {
+        if (byHand || pair) {
             const Thing t = { { g_Spots.pouch[0], g_Spots.pouch[1], g_Spots.pouch[2] }, Yawed(g_Body.yaw + 88.0f), 0.95f * shown };
             AddSign(t, gun, left, head);
         }
@@ -741,8 +776,8 @@ void EngineThread_BuildBody(const XrPosef & head, float dt) {
     const bool drawn = VrGun() && gun && g_HandValid[1] && g_AimValid[1];
     if (drawn && gun->slot <= kSlotZeus && kSlotKnife != gun->slot) {
         MoveTheSlide(gun, step, byHand, dt);
-        AddGun(1, byHand && kEmpty == step, g_SlideBack);
-        if (IsDual(gun) && g_HandValid[0] && g_AimValid[0] && !LeftHandGone()) AddGun(0, false, g_LeftSlideBack);
+        AddGun(1, (byHand && kEmpty == step) || (IsDual(gun) && g_PairRounds.Filling(1)), g_SlideBack);
+        if (IsDual(gun) && g_HandValid[0] && g_AimValid[0] && !LeftHandGone()) AddGun(0, g_PairRounds.Filling(0), g_LeftSlideBack);
     } else {
         g_SlideBack = 0.0f;
         if (drawn) AddHeld();

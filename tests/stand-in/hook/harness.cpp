@@ -841,6 +841,16 @@ static void PairRun(){
   strcpy(facts.weapon,"weapon_knife");facts.item=42;facts.weaponId=3042;const int had=facts.clip;facts.clip=-1;Step(20);strcpy(facts.weapon,"weapon_elite");facts.item=2;facts.weaponId=3002;facts.clip=had;Step(20);Begin();Pull(true,false);EXPECT(g_pairShots==0,"the left one has something after a change of weapons");
   asked=0;keyAt=keys.size();val[R "thumbstick/click"]=1;Step(2);val[R "thumbstick/click"]=0;DWORD t=GetTickCount();while(facts.clip<30&&GetTickCount()-t<40000)Fire(1);Fire(20);EXPECT(asked==1&&facts.clip==30,"not reloaded: %d, asked %d",facts.clip,asked);
   Begin();Pull(true,true,2);EXPECT(g_pairShots==4&&Told("in the left hand")==2&&facts.clip==26,"both at once: %d shots, %d of the left",g_pairShots,Told("in the left hand"));
+  // reloaded at the hips: the right one, the left one after it out of the same magazine, and both
+  {printf("== a pair, at the hips\n");const float eyes[3]={0,1.6f,0};float hip[2][3];B::ToRoom(B::PouchPlace(.62f),eyes,0,hip[0]);B::ToRoom(B::SlotPlace(B::kSlotPistol,.62f),eyes,0,hip[1]);const Pose up[2]={hand[0],hand[1]};
+   const auto Down=[&](int h){hand[h].pitch=-70;Put(h,hip[h]);};const auto Up=[&](int h){hand[h]=up[h];};const auto Filled=[&](int want){DWORD t=GetTickCount();while(facts.clip<want&&GetTickCount()-t<40000)Fire(1);Fire(8);};const auto Stay=[&](int ms){DWORD t=GetTickCount();while(GetTickCount()-t<(DWORD)ms)Fire(1);Fire(8);};
+   Begin();Pull(true,true,3);EXPECT(facts.clip==20,"%d in it",facts.clip);/* 10 and 10 */
+   int had=facts.reserve;asked=0;keyAt=keys.size();g_sent.clear();Down(1);Stay(500);EXPECT(asked==1&&facts.reloading,"the right hip reloads nothing: %d",asked);val[R "squeeze/force"]=1;Step(3);val[R "squeeze/force"]=0;Step(3);EXPECT(g_sent.empty(),"put away while it is reloaded: %s",g_sent.empty()?"":g_sent[0].c_str());
+   Filled(30);EXPECT(facts.clip==30&&facts.reserve==had-1,"%d in it, %d left",facts.clip,facts.reserve);Stay(1500);EXPECT(asked==1,"an arm that hangs there reloads again");Up(1);Fire(20);
+   Begin();Pull(true,false,1);EXPECT(g_pairShots==1&&Told("in the left hand")==1,"left does not fire");
+   Down(0);Stay(600);Up(0);Stay(4000);EXPECT(asked==2,"what was fired in between is made up for: %d",asked);Filled(30);
+   facts.reserve=3;Fire(3);Begin();Pull(true,true,1);had=facts.reserve;asked=0;Down(0);Down(1);Stay(500);Filled(30);EXPECT(asked==1&&facts.reserve==had-1,"both: asked %d times, %d left",asked,facts.reserve);Up(0);Up(1);Fire(20);
+   asked=0;Down(0);Down(1);Stay(500);EXPECT(asked==0,"a full pair is reloaded");Up(0);Up(1);Fire(20);facts.reserve=3;}
   printf("== a pair, one trigger for both\n");const auto Slow=[](int ms){Wait(ms*4);};PressRow(AfxVrSettings::kItemOnePull,Slow);val[L "trackpad/force"]=1;Wait(240);val[L "trackpad/force"]=0;Wait(300);EXPECT(!ByW(1024),"menu stays");EXPECT(Ini().find("onePull=1")!=std::string::npos,"not kept");hand[1]={0,0,.2f,1.35f,-.35f};Frames(80);
   Begin();Pull(false,true,4);EXPECT(g_pairShots==4&&Told("in the left hand")==2,"%d shots, %d of the left",g_pairShots,Told("in the left hand"));for(int i=0;i<4;i++)EXPECT(Went(i,i%2?at:at+25),"shot %d went to %.1f",i,g_pairAt[i]);
   keys.clear();val[L "trigger/value"]=1;Fire(4);EXPECT(KeyDown('E')&&g_pairShots==4,"the left trigger is not use");val[L "trigger/value"]=0;Fire(4);EXPECT(!KeyDown('E'),"use stays down");

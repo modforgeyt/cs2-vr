@@ -13,9 +13,8 @@ float g_SlideBack = 0.0f;                    // how far back its slide is seen, 
 float g_LeftSlideBack = 0.0f;                // and that of the left one of a pair
 
 bool IsDual(const AfxVrBody::Gun * gun) { return gun && 2 == gun->index; }
-AfxVrPair::Rounds g_PairRounds;              // what each of the Dual Berettas has left
-// CS2 opens both while it reloads them, and each stays open once it is empty.
-bool PairOpen(int gun) { return (g_Facts.reloadingKnown && g_Facts.reloading) || (g_PairRounds.Known() && 0 == g_PairRounds.In(gun)); }
+// A gun is open while it is reloaded, as CS2 shows it, and stays open once it is empty.
+bool PairOpen(int gun) { return g_PairRounds.Filling(gun) || (g_PairRounds.Known() && 0 == g_PairRounds.In(gun)); }
 
 // Whether CS2's own gun can be left out, going by whether it lately was: see OwnArms.
 bool g_GunGiven = false;

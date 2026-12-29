@@ -554,6 +554,8 @@ static void Menu(int ms){DWORD t=GetTickCount();while(GetTickCount()-t<(DWORD)ms
 static bool InRoom(){return last.size()&&last[0].kind==0&&Sheets()==1;}
 static std::string Ini(){char b[4000]="";FILE*f=fopen("set\\cs2vr.ini","r");if(f){b[fread(b,1,3999,f)]=0;fclose(f);}return b;}
 static void EyesAt(const char*what,float x,float y,float z,float yaw){float at[3];for(int k=0;k<3;k++)at[k]=(applied[1][k]+applied[2][k])/2;float d=AfxVrMath::NormalizeDegrees((applied[1][4]+AfxVrMath::NormalizeDegrees(applied[2][4]-applied[1][4])/2)-yaw);printf("%s: eyes %.1f %.1f %.1f, %.1f off\n",what,at[0],at[1],at[2],d);EXPECT(fabsf(at[0]-x)<1&&fabsf(at[1]-y)<1&&fabsf(at[2]-z)<1&&fabsf(d)<1,"%s: eyes %.1f %.1f %.1f yaw off by %.1f",what,at[0],at[1],at[2],d);}
+// Opens the VR menu, goes to the page of a row and presses it. The menu stays open.
+static void PressRow(int item,void(*Menu)(int)){int on=AfxVrSettings::kPagePlay;for(auto&r:AfxVrSettings::MenuRows())if(r.item==item)on=r.page;val[L "trackpad/force"]=1;Menu(60);val[L "trackpad/force"]=0;Menu(100);EXPECT(ByW(1024),"no VR menu");for(int go=0;go<2;go++)for(int page=0,hit=0;page<AfxVrSettings::kPageCount&&!hit;page++)for(float v=.02f;v<1&&!hit;v+=.02f)for(float u=.05f;u<1&&!hit;u+=.1f){auto h=AfxVrSettings::HitMenu(page,u,v);if(go?(page==on&&h.item==item):(h.tab==on)){hit=1;const Lay*m=ByW(1024);if(!m)break;float x=(u-.5f)*m->w,yy=(.5f-v)*m->h,d[3];AfxVrMath::QuatRotate(m->pose.orientation.x,m->pose.orientation.y,m->pose.orientation.z,m->pose.orientation.w,x,yy,0,d[0],d[1],d[2]);float tx=m->pose.position.x+d[0]-hand[1].x,ty=m->pose.position.y+d[1]-hand[1].y,tz=m->pose.position.z+d[2]-hand[1].z;hand[1].yaw=atan2f(-tx,-tz)*180/M_PI;hand[1].pitch=atan2f(ty,hypotf(tx,tz))*180/M_PI;Menu(60);val[R "trigger/value"]=1;Menu(60);val[R "trigger/value"]=0;Menu(60);}}}
 static void SceneRun(bool crashed,bool never){
   head={0,0,0,1.6f,0};g_level="";facts.valid=false;cursorShowing=true;leftDown=leftUp=0;keys.clear();
   if(crashed){Menu(9000);EXPECT(Sent("map ")==0,"loads what the last start died of");EXPECT(Ini().find("menuRoom=0")!=std::string::npos,"not switched off");EXPECT(GetFileAttributesA("set\\menu-room")==INVALID_FILE_ATTRIBUTES,"note left");EXPECT(Sheets()==1&&last[0].kind==1,"CS2's menu is not on its screen");return;}
@@ -576,7 +578,7 @@ static void SceneRun(bool crashed,bool never){
   // the server changes its map, and that takes a while: its player stays with it
   g_sent.clear();g_did=0;g_level="";cursorShowing=true;Menu(9000);EXPECT(Sent("map ")==0,"lost between two maps");g_level="de_nuke";cursorShowing=false;Menu(1000);
   // leaving it leads back, to the place that was kept
-  auto Press=[&](int item){int on=AfxVrSettings::kPagePlay;for(auto&r:AfxVrSettings::MenuRows())if(r.item==item)on=r.page;val[L "trackpad/force"]=1;Menu(60);val[L "trackpad/force"]=0;Menu(100);EXPECT(ByW(1024),"no VR menu");for(int go=0;go<2;go++)for(int page=0,hit=0;page<AfxVrSettings::kPageCount&&!hit;page++)for(float v=.02f;v<1&&!hit;v+=.02f)for(float u=.05f;u<1&&!hit;u+=.1f){auto h=AfxVrSettings::HitMenu(page,u,v);if(go?(page==on&&h.item==item):(h.tab==on)){hit=1;const Lay*m=ByW(1024);if(!m)break;float x=(u-.5f)*m->w,yy=(.5f-v)*m->h,d[3];AfxVrMath::QuatRotate(m->pose.orientation.x,m->pose.orientation.y,m->pose.orientation.z,m->pose.orientation.w,x,yy,0,d[0],d[1],d[2]);float tx=m->pose.position.x+d[0]-hand[1].x,ty=m->pose.position.y+d[1]-hand[1].y,tz=m->pose.position.z+d[2]-hand[1].z;hand[1].yaw=atan2f(-tx,-tz)*180/M_PI;hand[1].pitch=atan2f(ty,hypotf(tx,tz))*180/M_PI;Menu(60);val[R "trigger/value"]=1;Menu(60);val[R "trigger/value"]=0;Menu(60);}}};
+  auto Press=[&](int item){PressRow(item,Menu);};
   g_sent.clear();g_did=0;Press(AfxVrSettings::kItemLeave);EXPECT(Sent("disconnect")==1,"does not leave");Menu(11500);EXPECT(Sent("map de_mirage_vanity")==1&&InRoom(),"does not come out in the room");EyesAt("back",500,y,84,60);
   // and leaving the room leads to the menu on its screen, which can be stepped out of again
   g_sent.clear();g_did=0;Press(AfxVrSettings::kItemLeave);Menu(8000);EXPECT(Sent("disconnect")==1&&Sent("map ")==0&&Sheets()==1&&last[0].kind==1,"room does not let go");Press(AfxVrSettings::kItemCs2Settings);Menu(11500);EXPECT(Sent("map ")==1&&InRoom(),"no way back in");
@@ -825,6 +827,25 @@ static void WatchArm(float x,float y,float z,float lean){
   else if(Y>=Z)g_leftTurn={(g.y.x+g.x.y)/(4*Y),Y,(g.z.y+g.y.z)/(4*Y),(g.z.x-g.x.z)/(4*Y)};
   else g_leftTurn={(g.z.x+g.x.z)/(4*Z),(g.z.y+g.y.z)/(4*Z),Z,(g.x.y-g.y.x)/(4*Z)};
   g_wrung=true;hand[0]={0,0,x,y,z};}
+// The Dual Berettas: CS2 has one count, one aim and one button, and fires a moment after that goes down.
+static int g_pairSeen,g_pairShots;static float g_pairAt[40];
+static void Fire(int n){for(int i=0;i<n;i++){Step(1);if(leftUp>=leftDown)facts.shotsFired=0;if(leftDown>g_pairSeen){g_pairSeen=leftDown;if(facts.clip>0&&!facts.reloading){if(g_pairShots<40)g_pairAt[g_pairShots]=camYaw;g_pairShots++;facts.clip--;facts.shotsFired=1;}}}}
+static void PairRun(){
+  printf("== a pair, a gun and a trigger for each\n");g_server=true;head={0,0,0,1.6f,0};hand[1]={0,0,.2f,1.35f,-.35f};hand[0]={25,0,-.2f,1.35f,-.35f};strcpy(facts.weapon,"weapon_elite");facts.item=2;facts.weaponId=3002;facts.clip=6;magSize=30;facts.reserve=3;facts.reloadingKnown=true;Carry({2,42});Step(10);Built();Frames(80);
+  auto Pull=[&](bool l,bool r,int n=1){for(int i=0;i<n;i++){if(l)val[L "trigger/value"]=1;if(r)val[R "trigger/value"]=1;Fire(4);val[L "trigger/value"]=val[R "trigger/value"]=0;DWORD t=GetTickCount();while(GetTickCount()-t<450)Fire(1);Fire(12);}};
+  auto Begin=[&](){leftDown=leftUp=0;g_pairSeen=g_pairShots=0;g_log.clear();};auto Went=[&](int i,float w){return Diff(g_pairAt[i],w)<2;};const float at=camYaw;
+  Begin();Pull(true,false,3);EXPECT(g_pairShots==3&&facts.clip==3&&Told("in the left hand")==3,"left: %d shots, %d in it, %d told",g_pairShots,facts.clip,Told("in the left hand"));for(int i=0;i<3;i++)EXPECT(Went(i,at+25),"left shot %d went to %.1f",i,g_pairAt[i]);
+  Begin();val[L "trigger/value"]=1;Step(3);EXPECT(ByW(640),"no word that it is empty");val[L "trigger/value"]=0;Step(3);Pull(true,false,2);EXPECT(g_pairShots==0&&leftDown==0&&facts.clip==3,"an empty left one fires: %d",g_pairShots);
+  Begin();Pull(false,true,2);EXPECT(g_pairShots==2&&facts.clip==1&&Told("in the left hand")==0,"right: %d shots, %d in it",g_pairShots,facts.clip);for(int i=0;i<2;i++)EXPECT(Went(i,at),"right shot %d went to %.1f",i,g_pairAt[i]);
+  // put away, drawn again: the last one is still in the right gun
+  strcpy(facts.weapon,"weapon_knife");facts.item=42;facts.weaponId=3042;const int had=facts.clip;facts.clip=-1;Step(20);strcpy(facts.weapon,"weapon_elite");facts.item=2;facts.weaponId=3002;facts.clip=had;Step(20);Begin();Pull(true,false);EXPECT(g_pairShots==0,"the left one has something after a change of weapons");
+  asked=0;keyAt=keys.size();val[R "thumbstick/click"]=1;Step(2);val[R "thumbstick/click"]=0;DWORD t=GetTickCount();while(facts.clip<30&&GetTickCount()-t<40000)Fire(1);Fire(20);EXPECT(asked==1&&facts.clip==30,"not reloaded: %d, asked %d",facts.clip,asked);
+  Begin();Pull(true,true,2);EXPECT(g_pairShots==4&&Told("in the left hand")==2&&facts.clip==26,"both at once: %d shots, %d of the left",g_pairShots,Told("in the left hand"));
+  printf("== a pair, one trigger for both\n");const auto Slow=[](int ms){Wait(ms*4);};PressRow(AfxVrSettings::kItemOnePull,Slow);val[L "trackpad/force"]=1;Wait(240);val[L "trackpad/force"]=0;Wait(300);EXPECT(!ByW(1024),"menu stays");EXPECT(Ini().find("onePull=1")!=std::string::npos,"not kept");hand[1]={0,0,.2f,1.35f,-.35f};Frames(80);
+  Begin();Pull(false,true,4);EXPECT(g_pairShots==4&&Told("in the left hand")==2,"%d shots, %d of the left",g_pairShots,Told("in the left hand"));for(int i=0;i<4;i++)EXPECT(Went(i,i%2?at:at+25),"shot %d went to %.1f",i,g_pairAt[i]);
+  keys.clear();val[L "trigger/value"]=1;Fire(4);EXPECT(KeyDown('E')&&g_pairShots==4,"the left trigger is not use");val[L "trigger/value"]=0;Fire(4);EXPECT(!KeyDown('E'),"use stays down");
+  // no left hand: every round goes where the right one points, to the last
+  printf("== a pair, no left controller\n");g_leftOff=true;For(2600);facts.clip=3;Fire(10);Begin();Pull(false,true,3);EXPECT(g_pairShots==3&&facts.clip==0,"%d shots, %d left",g_pairShots,facts.clip);for(int i=0;i<3;i++)EXPECT(Went(i,at),"shot %d went to %.1f",i,g_pairAt[i]);g_leftOff=false;}
 static void NewRun(){
   printf("== a pair\n");hand[1]={0,0,.2f,1.35f,-.35f};hand[0]={25,0,-.2f,1.35f,-.35f};strcpy(facts.weapon,"weapon_elite");facts.item=2;facts.weaponId=2002;facts.clip=30;magSize=30;facts.reserve=3;facts.reloadingKnown=true;Carry({2,42});Step(10);Built();Frames(80);
   auto Shoot=[&](const char*k,float want,const char*what){keys.clear();leftDown=leftUp=0;const float was=camYaw;val[k]=1;float at=999;int down=0;for(int i=0;i<40;i++){Step(1);if(leftDown>down){down=leftDown;at=camYaw;}Sleep(8);if(i==15)val[k]=0;}EXPECT(leftDown==1&&leftUp==1,"%s: %d shots, %d ups",what,leftDown,leftUp);EXPECT(Diff(at,was+want)<1.5f,"%s went to %.1f, want %.1f",what,at,was+want);EXPECT(!KeyDown('E'),"%s uses",what);Frames(60);EXPECT(Diff(camYaw,was)<1,"the aim did not come back, %.1f from %.1f",camYaw,was);};
@@ -892,6 +913,7 @@ int main(int argc,char**argv){bool hands=argc>1;if(argc>1&&!strncmp(argv[1],"wit
   if(argc>1&&!strcmp(argv[1],"radio")){Wait(800);RadioRun();printf("DONE fails=%d\n",g_fail);return g_fail?1:0;}
   if(argc>1&&!strncmp(argv[1],"with-",5)){With();printf("DONE fails=%d\n",g_fail);return g_fail?1:0;}
   if(const char*e=getenv("HGUN"))g_only=atoi(e);
+  if(argc>1&&!strcmp(argv[1],"pair")){Wait(800);PairRun();printf("DONE fails=%d\n",g_fail);return g_fail?1:0;}
   if(argc>1&&!strcmp(argv[1],"new")){Wait(800);NewRun();printf("DONE fails=%d\n",g_fail);return g_fail?1:0;}
   if(argc>1&&!strcmp(argv[1],"mirror")){Wait(800);MirrorRun();printf("DONE fails=%d\n",g_fail);return g_fail?1:0;}
   if(argc>1&&!strcmp(argv[1],"skin")){Wait(800);SkinRun();printf("DONE fails=%d\n",g_fail);return g_fail?1:0;}

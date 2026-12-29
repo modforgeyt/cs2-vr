@@ -36,15 +36,11 @@ struct Strike {
 } g_Strike;
 // A lying bomb about to be picked up: the game's use key takes what the game is aiming at.
 struct BombAim { bool on = false; int frames = 0; float yaw = 0.0f, pitch = 0.0f; } g_BombAim;
-// The second of the Dual Berettas. CS2 has one aim: for the length of a shot it is the left hand's.
-struct LeftGun {
-    bool pending = false;      // on its way to where the left hand points
-    int frames = 0;
-    double asked = 0.0, downUntil = 0.0, until = 0.0, next = 0.0;
-    float yaw = 0.0f, pitch = 0.0f;
-} g_Left;
+// The Dual Berettas. CS2 has one aim: for the length of a shot it is the left hand's.
+AfxVrPair::Turns g_PairTurns;
+void PlaySound_(AfxVrSounds::Sound sound);
+struct LeftAim { float yaw = 0.0f, pitch = 0.0f; bool shot = false; } g_LeftAim;
 double NowSeconds();
-bool LeftFired() { return g_Left.downUntil > 0.0 && NowSeconds() < g_Left.downUntil + 0.25; }
 unsigned g_HeldWeapon = 0;                    // what was in the hand when a fire button went down
 
 double NowSeconds() {
@@ -132,7 +128,7 @@ void StopHandAim() {
     g_Release = Release();
     g_Swing.Reset();
     g_Strike = Strike();
-    g_Left = LeftGun();
+    g_PairTurns.Reset();
     g_ServoYaw.Cancel();
     g_ServoPitch.Cancel();
 }
@@ -158,7 +154,7 @@ void AimWithHand(float dt, int & sentX, int & sentY) {
     const double now = NowSeconds();
     if (g_Release.pending || now < g_Release.until) { yaw = g_Release.yaw; pitch = g_Release.pitch; }
     else if (g_Strike.pending || now < g_Strike.until) { yaw = g_Strike.yaw; pitch = g_Strike.pitch; }
-    else if (g_Left.pending || now < g_Left.until) { yaw = g_Left.yaw; pitch = g_Left.pitch; }
+    else if (g_PairTurns.AimsLeft()) { yaw = g_LeftAim.yaw; pitch = g_LeftAim.pitch; }
     else if (g_BombAim.on) { yaw = g_BombAim.yaw; pitch = g_BombAim.pitch; }
 
     float base[3];
@@ -339,32 +335,45 @@ void SwingTheKnife(bool & fire, bool & alt) {
     else if (fire || alt) g_KnifePace.Attacked(now, alt);
 }
 
-// The left trigger fires the left one of a pair: the aim goes there, then the button, and back.
-void FireTheLeftGun(bool & fire) {
-    const double now = NowSeconds();
-    static bool was = false;
-    const bool both = IsDual(GunInHand()) && !g_AutoReload.busy && g_AimValid[0] && g_HandValid[0] && !LeftHandGone();
-    const bool down = both && GetPressed(g_SeekBackAction);
-    if (!both) { g_Left = LeftGun(); was = GetPressed(g_SeekBackAction); return; }
-    if (down && !was && !g_Left.pending && now >= g_Left.next) {
-        float yaw, pitch;
-        if (g_SteadyLive && HandAimWorld(yaw, pitch, 0)) { g_Left.pending = true; g_Left.frames = 0; g_Left.asked = now; g_Left.yaw = yaw; g_Left.pitch = pitch; }
+// Whether the left one of a pair can fire where its own hand points. Without a left hand the right
+// trigger has the rounds of both.
+bool LeftGunAims() {
+    return kAimHand == g_AimMethod && g_SteadyLive && g_AimValid[0] && g_HandValid[0] && !LeftHandGone();
+}
+
+// The pair: a trigger for each gun, or the right one for both in turn. A gun with nothing left only
+// clicks, and its slide stays open, while the other one goes on with what it has.
+void FireThePair(bool & fire) {
+    using namespace AfxVrPair;
+    static bool was[2] = { false, false };
+    const bool pull[2] = { GetPressed(g_SeekBackAction), fire };
+    const bool shot = g_LeftAim.shot;
+    g_LeftAim.shot = false;
+    if (!IsDual(GunInHand()) || g_AutoReload.busy) { g_PairTurns.Reset(); was[0] = pull[0]; was[1] = pull[1]; return; }
+
+    g_PairTurns.Begin(NowSeconds());
+    const bool aims = LeftGunAims(), own = aims && !g_Settings.onePull;
+    for (int hand = 0; hand < 2; hand++) {
+        if (!pull[hand] || was[hand] || (0 == hand && !own) || (g_Facts.reloadingKnown && g_Facts.reloading)) continue;
+        int waiting[2];
+        g_PairTurns.OnTheirWay(waiting);
+        const int gun = own ? hand : g_PairRounds.Next(waiting);
+        if (own && g_PairRounds.Empty(gun)) {
+            Buzz(hand, 0.25f, 12.0f);
+            PlaySound_(AfxVrSounds::kDry);
+            char text[64];
+            sprintf_s(text, "%s gun empty, %i in the other", 0 == gun ? "Left" : "Right", g_PairRounds.In(1 - gun));
+            SayOnce(text);
+        } else g_PairTurns.Want(gun, aims);
     }
-    was = down;
-    if (g_Left.pending) {
-        g_Left.frames++;
-        HandAimWorld(g_Left.yaw, g_Left.pitch, 0);
-        // The button has to have been up, or CS2 takes this for the same shot.
-        if (!g_FireHeld && ((AimArrived(g_Left.yaw, g_Left.pitch) && g_Left.frames >= 3) || g_Left.frames >= g_SteadyYaw.lag + 6)) {
-            g_Left.pending = false;
-            g_Left.downUntil = now + 0.045;
-            g_Left.until = now + 0.075;
-            g_Left.next = now + 0.10;
-        } else if (now - g_Left.asked > 0.5) g_Left = LeftGun();
-        fire = false;                         // the right one waits its turn
-    }
-    if (now < g_Left.downUntil) fire = true;
-    else if (now < g_Left.until) fire = false;
+    was[0] = pull[0];
+    was[1] = pull[1];
+
+    float yaw, pitch;
+    const bool left = aims && HandAimWorld(yaw, pitch, 0);
+    if (left) { g_LeftAim.yaw = yaw; g_LeftAim.pitch = pitch; }
+    else if (g_PairTurns.AimsLeft()) g_PairTurns.Reset();
+    fire = g_PairTurns.Step(NowSeconds(), left && AimArrived(yaw, pitch), AimArrived(g_HandYaw, g_HandPitch), g_SteadyYaw.lag + 6, shot);
 }
 
 // Trigger and B: fire, the other fire, and - with a grenade in the hand - the throw.
@@ -376,7 +385,7 @@ void FireButtons() {
     const double now = NowSeconds();
     const bool grenade = g_Facts.valid && AfxVrPlay::IsGrenade(g_Facts.weapon);
     SwingTheKnife(fire, alt);
-    FireTheLeftGun(fire);
+    FireThePair(fire);
 
     // A grenade in hand waits for its pin or its flame. One whose button is down already is
     // left alone: letting go of it is the throw. A button still down from another weapon
@@ -446,14 +455,14 @@ void FireButtons() {
 // One line a shot in console.log, so that a first evening with it can be looked at
 // afterwards: how far the game's aim was from the hand, and how far the camera was from
 // what the reckoning said, which while firing is the gun's kick.
-void LogShot() {
-    static int left = 600;
-    if (left <= 0) return;
-    left--;
+void LogShot(bool left) {
+    static int most = 600;
+    if (most <= 0) return;
+    most--;
     float base[3];
     AfxVr_GetBaseAngles(base);
-    advancedfx::Message("AFXVR: shot %s%s, %i left, aim off the hand %.2f/%.2f, kick %.2f/%.2f, %i frame(s) late\n",
-        g_Facts.weapon, g_Facts.scoped ? " scoped" : "", g_Facts.clip,
+    advancedfx::Message("AFXVR: shot %s%s%s, %i left, aim off the hand %.2f/%.2f, kick %.2f/%.2f, %i frame(s) late\n",
+        g_Facts.weapon, left ? " in the left hand" : "", g_Facts.scoped ? " scoped" : "", g_Facts.clip,
         AfxVrMath::NormalizeDegrees((float)g_SteadyYaw.aim - g_HandYaw), (float)g_SteadyPitch.aim - g_HandPitch,
         AfxVrMath::NormalizeDegrees(base[1] - (float)g_SteadyYaw.aim), base[0] - (float)g_SteadyPitch.aim, g_SteadyYaw.lag);
 }
@@ -470,7 +479,13 @@ void FeelTheGame() {
             const bool counted = g_Facts.shotsFired > was.shotsFired;
             if (counted) countedAt = at;
             const bool shot = counted || (at > g_ClipQuietUntil && at - countedAt > 0.25 && g_Facts.clip >= 0 && was.clip >= 0 && g_Facts.clip == was.clip - 1 && 0 == strcmp(g_Facts.weapon, was.weapon));
-            if (shot) { g_ShotNow = g_HoldShot = true; (LeftFired() ? g_LeftShotAt : g_ShotAt) = NowSeconds(); LogShot(); g_LastKickAt = NowSeconds(); Buzz(LeftFired() ? 0 : 1, 0.8f, 35.0f); }
+            if (shot) {
+                const bool left = IsDual(GunInHand()) && AfxVrPair::kLeft == g_PairTurns.Gun();
+                g_ShotNow = g_HoldShot = g_LeftAim.shot = true;
+                (left ? g_LeftShotAt : g_ShotAt) = g_LastKickAt = at;
+                LogShot(left);
+                Buzz(left && LeftGunAims() ? 0 : 1, 0.8f, 35.0f);
+            }
             if (g_Facts.health < was.health) {
                 float hurt = 0.3f + (float)(was.health - g_Facts.health) / 60.0f;
                 if (hurt > 1.0f) hurt = 1.0f;
@@ -482,6 +497,7 @@ void FeelTheGame() {
         }
     }
     was = g_Facts;
+    if (IsDual(GunInHand())) g_PairRounds.See(g_Facts.weaponId, g_Facts.clip, g_PairTurns.Gun());
 }
 
 // Everything held down is held by a button that is down, and every way out of playing goes
@@ -550,7 +566,7 @@ void PlayingInput(float dt) {
     if (!GetPressed(g_SeekBackAction) && !GetPressed(g_SeekForwardAction) && !GetPressed(g_SlowMoAction)) g_HandsFree = true;
     BombWithHands(sqrtf(walkX * walkX + walkY * walkY) > 0.5f);
     // The left trigger; with a gun in each hand that one fires, and B does it.
-    const bool pair = IsDual(GunInHand()) && kAimHand == g_AimMethod;
+    const bool pair = IsDual(GunInHand()) && kAimHand == g_AimMethod && !g_Settings.onePull;
     SetHeldKey(kHeldUse,    NowSeconds() < g_BombUseUntil
         || (g_HandsFree && GetPressed(pair ? g_SlowMoAction : g_SeekBackAction) && !g_Radio.held && !g_LeftAtBomb && !g_Bomb.HoldsBackUse(g_BombSeen)));
     SetHeldKey(kHeldJump,   GetPressed(g_PauseAction));      // right A

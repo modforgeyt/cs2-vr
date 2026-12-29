@@ -43,6 +43,7 @@
 #include "MirvVrLayers.h"
 #include "MirvVrSpeed.h"
 #include "MirvVrSounds.h"
+#include "MirvVrPair.h"
 #include "MirvVrModels.h"
 
 // The game's D3D11 device, owned by RenderSystemDX11Hooks.cpp. The session is created on

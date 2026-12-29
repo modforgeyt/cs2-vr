@@ -742,7 +742,7 @@ void EngineThread_BuildBody(const XrPosef & head, float dt) {
     if (drawn && gun->slot <= kSlotZeus && kSlotKnife != gun->slot) {
         MoveTheSlide(gun, step, byHand, dt);
         AddGun(1, byHand && kEmpty == step, g_SlideBack);
-        if (IsDual(gun) && g_HandValid[0] && g_AimValid[0] && !LeftHandGone()) AddGun(0, false, 0.0f);
+        if (IsDual(gun) && g_HandValid[0] && g_AimValid[0] && !LeftHandGone()) AddGun(0, false, g_LeftSlideBack);
     } else {
         g_SlideBack = 0.0f;
         if (drawn) AddHeld();

@@ -32,6 +32,7 @@ static void RunTests() {
     const std::vector<std::string> all = { "sounds/ui/armsrace_level_up.vsnd_c", "sounds/ui/buttonclick.vsnd_c", "sounds/ui/buttonrollover.vsnd_c", "sounds/ui/menu_back.vsnd_c" };
     CHECK("sounds/ui/buttonrollover.vsnd_c" == Best(kOver, all) && "sounds/ui/buttonclick.vsnd_c" == Best(kPress, all) && "sounds/ui/menu_back.vsnd_c" == Best(kClose, all) && Best(kOpen, all).empty());
     CHECK("sounds/ui/new/big_button_press_9.vsnd_c" == Best(kPress, { "sounds/ui/a.vsnd_c", "sounds/ui/new/big_button_press_9.vsnd_c" }) && Best(kOver, {}).empty());
+    CHECK("sounds/weapons/clipempty_pistol.vsnd_c" == Best(kDry, { "sounds/ui/clipempty.vsnd_c", "sounds/weapons/clipempty_rifle.vsnd_c", "sounds/weapons/clipempty_pistol.vsnd_c" }) && Best(kDry, all).empty());
     CHECK("play \\sounds\\ui\\buttonclick" == Command("sounds/ui/buttonclick.vsnd_c"));
     CHECK(Command("").empty() && Command(".vsnd_c").empty() && Command("sounds/ui/a;quit.vsnd_c").empty() && Command("sounds/ui/a b.vsnd_c").empty() && Command("sounds/ui/a\".vsnd_c").empty() && Command("sounds/ui/a.wav").empty());
 }

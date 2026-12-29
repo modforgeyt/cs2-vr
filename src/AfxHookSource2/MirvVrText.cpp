@@ -408,6 +408,7 @@ bool DrawMenu(const MenuState & s, Picture & out) {
                 if (all[i].hand != hand || (AfxVrControls::kMenu == all[i].input && !s.menuButton)) continue;
                 // With the belt off a few do something else.
                 if (all[i].when == (unsigned)(s.settings.belt ? kBeltOff : kPlaying)) continue;
+                if (kPair == all[i].when && s.settings.onePull) continue;
                 const int y = kMenuRowTop + 42 + 63 * row++;
                 std::string name = InputName(hand, all[i].input, s.index);
                 if (UseName(all[i].use)[0]) name += std::string(", ") + UseName(all[i].use);

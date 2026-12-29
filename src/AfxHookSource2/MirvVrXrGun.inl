@@ -10,8 +10,12 @@
 MirvVrGear::GunPlaces g_Places;              // of the weapon in the hand; see UpdateTheGun
 bool g_PlacesKnown = false;
 float g_SlideBack = 0.0f;                    // how far back its slide is seen, metres
+float g_LeftSlideBack = 0.0f;                // and that of the left one of a pair
 
 bool IsDual(const AfxVrBody::Gun * gun) { return gun && 2 == gun->index; }
+AfxVrPair::Rounds g_PairRounds;              // what each of the Dual Berettas has left
+// CS2 opens both while it reloads them, and each stays open once it is empty.
+bool PairOpen(int gun) { return (g_Facts.reloadingKnown && g_Facts.reloading) || (g_PairRounds.Known() && 0 == g_PairRounds.In(gun)); }
 
 // Whether CS2's own gun can be left out, going by whether it lately was: see OwnArms.
 bool g_GunGiven = false;
@@ -117,17 +121,28 @@ float SlideTravel(const AfxVrBody::Gun * gun) {
 }
 bool SlideCycles(const AfxVrBody::Gun * gun) { return gun->length < 0.30f ? 64 != gun->index && 30 != gun->index : 7 == gun->index || 13 == gun->index || 39 == gun->index || 25 == gun->index; }
 
+void SlideTo(float & back, float want, float dt) {
+    if (want >= back) back = want;
+    else back += (want - back) * (1.0f - expf(-dt * 45.0f));
+    if (back < 0.0005f && 0.0f == want) back = 0.0f;
+}
+
 void MoveTheSlide(const AfxVrBody::Gun * gun, int step, bool byHand, float dt) {
     float want = 0.0f;
     const float travel = SlideTravel(gun);
+    if (IsDual(gun)) {
+        SlideTo(g_LeftSlideBack, PairOpen(AfxVrPair::kLeft) ? travel * 0.9f : 0.0f, dt);
+        SlideTo(g_SlideBack, PairOpen(AfxVrPair::kRight) ? travel * 0.9f : 0.0f, dt);
+        return;
+    }
+    g_LeftSlideBack = 0.0f;
     if (byHand && g_Reload.gripping) want = g_Reload.gripBack;
     else if (byHand && g_Reload.riding) want = g_Reload.rideBack;
     // An empty pistol stays open until it has been loaded and let go.
     else if (gun->length < 0.30f && SlideCycles(gun) && AfxVrBody::kReady != step && (0 == g_Facts.clip || AfxVrBody::kUncocked == step)) want = travel * 0.9f;
     want = want < 0.0f ? 0.0f : want > travel ? travel : want;
-    if (want >= g_SlideBack || (byHand && g_Reload.gripping)) g_SlideBack = want;
-    else g_SlideBack += (want - g_SlideBack) * (1.0f - expf(-dt * 45.0f));
-    if (g_SlideBack < 0.0005f && 0.0f == want) g_SlideBack = 0.0f;
+    if (byHand && g_Reload.gripping) g_SlideBack = want;
+    SlideTo(g_SlideBack, want, dt);
 }
 
 // One gun, its grip in a hand.

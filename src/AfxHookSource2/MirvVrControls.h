@@ -151,7 +151,8 @@ inline float SqueezeRelease(bool index) { return index ? 0.15f : 0.35f; }
 // How a control is used. A tap counts when it is let go, a hold once it has lasted.
 enum Use { kPress, kTap, kHold, kUp, kDown, kSides, kAll };
 // When. Nothing may do two things at once in one of these.
-enum When { kAnyGun = 1, kPair = 2, kThrow = 4, kBlade = 8, kC4 = 16, kBeltOff = 32, kPlaying = 31 };
+// The Dual Berettas are a pair with a trigger each, or, by the setting, with one for both.
+enum When { kAnyGun = 1, kPair = 2, kThrow = 4, kBlade = 8, kC4 = 16, kBeltOff = 32, kPairOne = 64, kPlaying = 31 | 64 };
 
 struct Binding {
     int hand;                    // 0 the left
@@ -165,7 +166,7 @@ inline const Binding * Bindings(int & count) {
     static const Binding all[] = {
         { 0, kStick,      kAll,   kPlaying | kBeltOff, "Walk" },
         { 0, kStickClick, kPress, kPlaying | kBeltOff, "Slow walk on and off" },
-        { 0, kTrigger,    kPress, kAnyGun | kThrow | kBlade | kC4, "Use: defuse, open, pick up" },
+        { 0, kTrigger,    kPress, kAnyGun | kPairOne | kThrow | kBlade | kC4, "Use: defuse, open, pick up" },
         { 0, kTrigger,    kPress, kPair, "Dual Berettas: fire the left one" },
         { 0, kSqueeze,    kPress, kPlaying | kBeltOff, "Grab: ammo, slide, gun, pin, radio" },
         { 0, kLower,      kTap,   kPlaying | kBeltOff, "Who is alive, on and off" },

@@ -143,6 +143,17 @@ endif()
 
 add_test(NAME layers COMMAND test-layers)
 
+# The Dual Berettas: two guns on one count, one aim and one button.
+add_executable(test-pair test-pair.cpp)
+
+if(MSVC)
+    target_compile_options(test-pair PRIVATE /W4)
+else()
+    target_compile_options(test-pair PRIVATE -Wall -Wextra)
+endif()
+
+add_test(NAME pair COMMAND test-pair)
+
 # What is said about the speed, and the sounds of the menus.
 add_executable(test-speed test-speed.cpp)
 

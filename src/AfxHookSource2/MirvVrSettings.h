@@ -53,6 +53,7 @@ struct Settings {
     float hudSpread = 1.0f;
 
     bool vrHud = true;          // the display is the mod's own; off: CS2's, cut up
+    bool onePull = false;       // the Dual Berettas: the right trigger fires them in turn, as in normal CS2; off: a trigger each
     bool wristMap = true;       // with the map on the left arm; off: at the top left
     int hudSize = 100;          // per cent
     bool vrGun = true;          // the gun is drawn in the hand; off: CS2's own is moved there, with its skin
@@ -179,8 +180,8 @@ inline std::string Serialize(const Settings & s) {
         s.belt ? 1 : 0, s.handReload ? 1 : 0, s.boltEveryShot ? 1 : 0, s.beltDown, s.hints ? 1 : 0, s.vrTag ? 1 : 0,
         s.grenadeByHand ? 1 : 0, s.knifeSwing, s.bombByHand ? 1 : 0, s.showHands ? 1 : 0, s.menuRoom ? 1 : 0, s.gear, s.gameModels ? 1 : 0, s.body ? 1 : 0, s.ownArms ? 1 : 0, s.bodyBehind ? 1 : 0, s.radio ? 1 : 0, s.sway, s.rackWaste ? 1 : 0, s.autoUpdate ? 1 : 0);
     out += text;
-    snprintf(text, sizeof(text), "mirror=%d\nvrGun=%d\nautoReload=%d\nbots=%d\neyes=%d\nreach=%d\nseated=%d\nvrHud=%d\nhudSize=%d\nmeasureAsked=%d\nteamScenes=%d\nwristMap=%d\n",
-        s.mirror ? 1 : 0, s.vrGun ? 1 : 0, s.autoReload ? 1 : 0, s.bots ? 1 : 0, s.eyes, s.reach, s.seated ? 1 : 0, s.vrHud ? 1 : 0, s.hudSize, s.measureAsked ? 1 : 0, s.teamScenes ? 1 : 0, s.wristMap ? 1 : 0);
+    snprintf(text, sizeof(text), "mirror=%d\nvrGun=%d\nautoReload=%d\nbots=%d\neyes=%d\nreach=%d\nseated=%d\nvrHud=%d\nhudSize=%d\nmeasureAsked=%d\nteamScenes=%d\nwristMap=%d\nonePull=%d\n",
+        s.mirror ? 1 : 0, s.vrGun ? 1 : 0, s.autoReload ? 1 : 0, s.bots ? 1 : 0, s.eyes, s.reach, s.seated ? 1 : 0, s.vrHud ? 1 : 0, s.hudSize, s.measureAsked ? 1 : 0, s.teamScenes ? 1 : 0, s.wristMap ? 1 : 0, s.onePull ? 1 : 0);
     out += text;
     if (!s.menuSpot.empty()) out += "menuSpot=" + s.menuSpot + "\n";
     if (!s.server.empty()) out += "server=" + s.server + "\n";
@@ -256,6 +257,7 @@ inline Settings Parse(const std::string & text) {
         else if ("menuRoom" == key) s.menuRoom = 0 != n;
         else if ("teamScenes" == key) s.teamScenes = 0 != n;
         else if ("wristMap" == key) s.wristMap = 0 != n;
+        else if ("onePull" == key) s.onePull = 0 != n;
         else if ("menuSpot" == key) s.menuSpot = value.substr(0, 120);
         else if ("server" == key) s.server = value.substr(0, 260);
     }
@@ -411,7 +413,7 @@ enum Item {
     kItemGrenades, kItemKnife, kItemBomb, kItemShowHands, kItemMenuRoom,
     kItemGear, kItemGameModels,
     kItemBody, kItemOwnArms, kItemBodyBehind, kItemRadio, kItemSway, kItemWaste,
-    kItemMirror, kItemVrGun, kItemAutoReload, kItemBots, kItemMeasure, kItemSeated, kItemTeamScenes, kItemHud, kItemHudSize, kItemWristMap, kItemClose, kItemCount
+    kItemMirror, kItemVrGun, kItemAutoReload, kItemBots, kItemMeasure, kItemSeated, kItemTeamScenes, kItemHud, kItemHudSize, kItemWristMap, kItemOnePull, kItemClose, kItemCount
 };
 
 enum Page { kPageGraphics, kPageGun, kPageBelt, kPageBody, kPagePlay, kPageDisplay, kPageButtons, kPageCount };
@@ -444,6 +446,7 @@ inline const std::vector<MenuRow> & MenuRows() {
         { kItemGunUp,       kPageGun, "Hands lower / higher",   true },
         { kItemAimTilt,     kPageGun, "Aim lower / higher",     true },
         { kItemSway,        kPageGun, "Gun in one hand",        true },
+        { kItemOnePull,     kPageGun, "Dual Berettas",          true },
         { kItemCrosshair,   kPageGun, "Crosshair",              true },
         { kItemVibration,   kPageGun, "Vibration",              true },
 
@@ -614,6 +617,7 @@ inline void Adjust(Settings & s, int item, int direction, const std::vector<int>
     case kItemMenuRoom:   s.menuRoom = !s.menuRoom; break;
     case kItemTeamScenes: s.teamScenes = !s.teamScenes; break;
     case kItemWristMap:   s.wristMap = !s.wristMap; break;
+    case kItemOnePull:    s.onePull = !s.onePull; break;
     default: break;
     }
     Clamp(s);
@@ -678,6 +682,7 @@ inline std::string ValueText(const Settings & s, int item, int currentRate) {
     case kItemMenuRoom:   return s.menuRoom ? "Stand in it" : "Screen";
     case kItemTeamScenes: return s.teamScenes ? "Stand in it" : "Screen";
     case kItemWristMap:   return s.wristMap ? "On my wrist" : "In a corner";
+    case kItemOnePull:    return s.onePull ? "One trigger" : "Two triggers";
     default: return std::string();
     }
 }

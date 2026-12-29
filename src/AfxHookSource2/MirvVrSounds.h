@@ -1,6 +1,6 @@
 #pragma once
 
-// The small sounds of the menus: CS2's own, played by CS2 itself with its "play" command. The mod
+// The small sounds of the menus, and the click of an empty gun: CS2's own, played by CS2 itself with its "play" command. The mod
 // only looks which of them the installed game has, by name; it carries none and copies none. A game
 // that has none of these names is silent, and nothing else changes.
 //
@@ -12,18 +12,24 @@
 
 namespace AfxVrSounds {
 
-enum Sound { kOver, kPress, kOpen, kClose, kSoundCount };
+enum Sound { kOver, kPress, kOpen, kClose, kDry, kSoundCount };
 
-const char * const kFolder = "sounds/ui";
+const char * const kFolder = "sounds/ui", * const kGuns = "sounds/weapons";
 
 // The best of `names`, which are like "sounds/ui/buttonclick.vsnd_c", or an empty one. First the
 // ones that are known, then anything whose name says that it is for a button.
 inline std::string Best(Sound sound, const std::vector<std::string> & names) {
+    if (kDry == sound) {
+        for (const char * word : { "clipempty_pistol", "clipempty", "dryfire" }) for (const std::string & name : names)
+            if (0 == name.compare(0, strlen(kGuns), kGuns) && std::string::npos != name.find(word)) return name;
+        return std::string();
+    }
     static const char * const known[kSoundCount][7] = {
         { "panorama/generic_button_rollover_01", "csgo_ui_button_rollover_large", "buttonrollover", "menu_focus", nullptr },
         { "panorama/generic_button_press_01", "csgo_ui_button_click", "buttonclick", "menu_accept", "buttonclickrelease", nullptr },
         { "panorama/submenu_slidein_01", "panorama/sidemenu_slidein_01", "menu_accept", "buttonclickrelease", nullptr },
         { "panorama/submenu_slideout_01", "panorama/sidemenu_slideout_01", "menu_back", "buttonclickrelease", nullptr },
+        { nullptr },
     };
     const std::string before = std::string(kFolder) + "/", after = ".vsnd_c";
     for (int k = 0; known[sound][k]; k++) for (const std::string & name : names) if (name == before + known[sound][k] + after) return name;

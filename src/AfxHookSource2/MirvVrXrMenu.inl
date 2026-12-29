@@ -124,7 +124,7 @@ void FindSounds() {
     if (folder.empty()) return;
     std::thread([folder] {
         MirvVrModels::Package package;
-        if (package.Open(folder + "/pak01_dir.vpk", { AfxVrSounds::kFolder })) {
+        if (package.Open(folder + "/pak01_dir.vpk", { AfxVrSounds::kFolder, AfxVrSounds::kGuns })) {
             const std::vector<std::string> names = package.Names();
             for (int i = 0; i < AfxVrSounds::kSoundCount; i++) g_SoundCommand[i] = AfxVrSounds::Command(AfxVrSounds::Best((AfxVrSounds::Sound)i, names));
         }

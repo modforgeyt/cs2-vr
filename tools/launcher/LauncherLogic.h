@@ -594,7 +594,7 @@ inline std::vector<Problem> Preflight(const Machine & m, const std::string & run
     }
     if (steamVrRuntime && !m.steamVrRunning) {
         p.push_back({ false, "SteamVR is not running yet. Start it and put the headset on; the game keeps"
-                             " looking for the headset for about half a minute." });
+                             " looking for the headset for ten minutes." });
     }
     if (runtimeManifest.empty()) {
         p.push_back({ false, "No VR runtime was found. Install SteamVR from Steam and start it once."

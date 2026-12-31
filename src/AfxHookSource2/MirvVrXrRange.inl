@@ -211,6 +211,10 @@ void BuildRange(const XrPosef & head, float dt) {
     // The door behind the player, and who comes through it.
     const Bird & bird = g_Range.bird;
     put(MirvVrGear::kRangeDoor, kDoorHinge, 0, kBackWall - 0.022f, QuatAxisAngle(0.0f, 1.0f, 0.0f, 1.75f * bird.door));
+    MirvVrGear::GunPlaces none;
+    static bool asked = false;
+    // Made ahead of time, or the door opens for nobody the first time.
+    if (!asked) { asked = true; for (int thing = MirvVrGear::kBirdBody; thing <= MirvVrGear::kBirdLeg; thing++) MirvVrProps::PlacesOf(thing - MirvVrGear::kWeapon, none); }
     if (bird.out) {
         const XrQuaternionf looks = QuatAxisAngle(0.0f, 1.0f, 0.0f, bird.yaw);
         const float step = sinf(bird.walked * 15.0f), walks = bird.up > 0.0f ? 0.0f : 1.0f - bird.fan;

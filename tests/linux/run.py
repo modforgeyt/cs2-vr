@@ -121,6 +121,7 @@ subprocess.Popen(["sh", "-c", line], env=env, stdin=subprocess.DEVNULL, start_ne
     def wait_for(self, name, seconds=60, where=None):
         f = (where or self.out) / name; until = time.time() + seconds
         while time.time() < until and not f.exists(): time.sleep(0.1)
+        time.sleep(0.3)            # there, and written
         return f.exists()
     def close(self):
         self.end_game(); time.sleep(0.3)

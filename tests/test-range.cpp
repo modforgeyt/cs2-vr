@@ -214,5 +214,63 @@ static void TestWords() {
     s.state = kRunning; s.left = 4; CHECK("Shoot the lit one, 4 left" == NextInWords(s));
 }
 
-static void RunTests() { TestRoom(); TestHits(); TestRound(); TestPlace(); TestWhen(); TestWords(); }
+static void TestBird() {
+    check::Case("knock, knock, knock");
+    Range r;
+    r.Reset(5);
+    const float gun[3] = { 0.2f, 1.3f, 0.0f };
+    const auto at = [&](float x, float y, float z, double now) {
+        float way[3] = { x - gun[0], y - gun[1], z - gun[2] };
+        const float l = sqrtf(way[0] * way[0] + way[1] * way[1] + way[2] * way[2]);
+        for (float & w : way) w /= l;
+        Range::Sound sound;
+        r.Shoot(gun, way, now, sound);
+        return sound;
+    };
+    at(-2.2f, 1.2f, kBackWall, 1); CHECK("Knock" == LastInWords(r.score));
+    at(-2.2f, 1.2f, kBackWall, 9); CHECK("Knock" == LastInWords(r.score));               // the first is long ago
+    at(-2.0f, 1.0f, kBackWall, 10); CHECK("Knock knock" == LastInWords(r.score) && !r.bird.out);
+    CHECK(Range::kGobble == at(-2.4f, 0.5f, kBackWall, 11)); CHECK("Who's there?" == LastInWords(r.score) && r.bird.out);
+    CHECK(0 == r.score.hits && 0 == r.score.misses && 0 == r.nextMark);
+    // The wall beside the door is a wall.
+    at(1.5f, 1.2f, kBackWall, 12); CHECK(1 == r.score.misses && 1 == r.nextMark);
+
+    check::Case("and round it goes");
+    bool stood = false, passed = false;
+    float nearest = 9, seconds = 0;
+    const float dt = 1.0f / 90.0f;
+    float bx = r.bird.x, bz = r.bird.z;
+    for (; r.bird.out && seconds < 90; seconds += dt) {
+        r.Step(dt, 12 + seconds);
+        const Bird & b = r.bird;
+        if (!b.out) break;
+        // Never closer to the player than arm's length and a step, through the wall only by its door, never a leap.
+        if (b.z < kBackWall) nearest = std::min(nearest, sqrtf(b.x * b.x + b.z * b.z));
+        CHECK(fabsf(b.x) < kHalfWide - 0.4f);
+        CHECK(b.z < kBackWall - 0.3f || (b.x > kDoorHinge + 0.3f && b.x < kDoorHinge + kDoorWide - 0.3f && (b.door > 0.55f || b.z > kBackWall)));
+        CHECK(sqrtf((b.x - bx) * (b.x - bx) + (b.z - bz) * (b.z - bz)) < 0.02f);
+        bx = b.x; bz = b.z;
+        if (b.fan > 0.95f) { stood = true; CHECK(fabsf(sinf(b.yaw - atan2f(b.x, b.z))) < 0.2f && cosf(b.yaw - atan2f(b.x, b.z)) > 0); }
+        if (b.z < 0 && !passed) {
+            // Shot at, it hops and nothing else happens.
+            passed = true;
+            const int hits = r.score.hits, misses = r.score.misses, marks = r.nextMark;
+            CHECK(Range::kGobble == at(b.x, 0.44f, b.z, 12 + seconds)); CHECK("Gobble gobble" == LastInWords(r.score));
+            CHECK(hits == r.score.hits && misses == r.score.misses && marks == r.nextMark);
+            r.Step(dt, 12 + seconds); CHECK(r.bird.up > 0.0f && r.bird.out);
+        }
+    }
+    CHECK(stood && passed && nearest > 1.5f && seconds > 20 && seconds < 60 && 0.0f == r.bird.up);
+    for (int i = 0; i < 900; i++) r.Step(dt, 100 + i * dt);
+    CHECK(0.0f == r.bird.door);
+
+    check::Case("not while the clock runs");
+    r.Reset(5);
+    at(kTargets[kStartPlate].x, kHang - kDrop, DepthOf(kStartPlate), 200);
+    CHECK(kCounting == r.score.state);
+    for (int i = 0; i < 4; i++) at(-2.2f, 1.2f, kBackWall, 201 + i * 0.1);
+    CHECK(!r.bird.out && 4 == r.score.misses);
+}
+
+static void RunTests() { TestRoom(); TestHits(); TestRound(); TestPlace(); TestWhen(); TestWords(); TestBird(); }
 CHECK_MAIN()

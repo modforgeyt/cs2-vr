@@ -1,9 +1,11 @@
 # CS2 in VR
 
+**This is a joke version. The one to use is 1.7.0, under Releases.** It plays the same.
+
 Play Counter-Strike 2 in PC VR, against bots or on a private server. For Windows 10 and 11, and for
 Linux that runs Steam and SteamVR.
 
-**Version 1.1.0 has run in a real CS2 on a Quest 3. This one, 1.7.0, has not yet.** It has what came out of
+**Version 1.1.0 has run in a real CS2 on a Quest 3. This one, 1.7.1, has not yet.** It has what came out of
 that first run, and more. It builds and passes its tests against a stand-in for the game; how it feels in a headset
 is what your test is for. See What has been tried, below. On Linux read `LINUX.md` first: starting is a
 little different there.
@@ -65,7 +67,7 @@ connected Index, and it changes nothing about which VR program your PC normally 
 
 This is for Windows. For Linux see `LINUX.md`.
 
-1. Close CS2. Download `cs2vr-1.7.0.zip` and unzip all of it into a folder of its own, somewhere you can write to, like Documents.
+1. Close CS2. Download `cs2vr-1.7.1.zip` and unzip all of it into a folder of its own, somewhere you can write to, like Documents.
 2. Run `cs2vr.exe`. Its window opens: pick a mode and a map, switch bots on or off, and press Start in VR.
 3. Connect the headset, before that or after: Quest Link, Steam Link, Virtual Desktop, or SteamVR for an Index. Switch both controllers on.
 4. Put the headset on once the window says that it found it.

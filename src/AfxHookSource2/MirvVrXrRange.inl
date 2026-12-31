@@ -123,6 +123,7 @@ void HearTheRange(AfxVrRange::Range::Sound sound) {
     case AfxVrRange::Range::kTick: PlaySound_(AfxVrSounds::kPress); break;
     case AfxVrRange::Range::kGo:   PlaySound_(AfxVrSounds::kOpen); Buzz(0, 0.6f, 60.0f); Buzz(1, 0.6f, 60.0f); break;
     case AfxVrRange::Range::kEnd_: PlaySound_(AfxVrSounds::kSteel); PlaySound_(AfxVrSounds::kOpen); Buzz(0, 0.8f, 90.0f); break;
+    case AfxVrRange::Range::kGobble: PlaySound_(AfxVrSounds::kBird); break;
     default: break;
     }
 }
@@ -165,6 +166,8 @@ void BuildRange(const XrPosef & head, float dt) {
         if (kRunning == stateWas) advancedfx::Message("AFXVR: range: a round of %d.\n", kRoundTargets);
         else if (kDone == stateWas) advancedfx::Message("AFXVR: range: done in %.1f s, %d beside.\n", g_Range.score.time, g_Range.score.wrong);
     }
+    static bool outWas = false;
+    if (outWas != g_Range.bird.out) { outWas = g_Range.bird.out; advancedfx::Message("AFXVR: range: the door, %s.\n", outWas ? "out" : "home"); }
     if (litWas != g_Range.lit) { litWas = g_Range.lit; if (litWas >= 0) advancedfx::Message("AFXVR: range: target %d is lit.\n", litWas); }
     g_Scene.lightYaw = g_RangePlace.yaw * (float)(180.0 / M_PI);
 
@@ -203,6 +206,28 @@ void BuildRange(const XrPosef & head, float dt) {
             Tint(lamp, colour);
             if (lit || begin || (kCounting == state && kStart != t.kind)) { lamp->self = 1.0f; if (lit) for (float & k : lamp->size) k = 1.5f; }
         }
+    }
+
+    // The door behind the player, and who comes through it.
+    const Bird & bird = g_Range.bird;
+    put(MirvVrGear::kRangeDoor, kDoorHinge, 0, kBackWall - 0.022f, QuatAxisAngle(0.0f, 1.0f, 0.0f, 1.75f * bird.door));
+    MirvVrGear::GunPlaces none;
+    static bool asked = false;
+    // Made ahead of time, or the door opens for nobody the first time.
+    if (!asked) { asked = true; for (int thing = MirvVrGear::kBirdBody; thing <= MirvVrGear::kBirdLeg; thing++) MirvVrProps::PlacesOf(thing - MirvVrGear::kWeapon, none); }
+    if (bird.out) {
+        const XrQuaternionf looks = QuatAxisAngle(0.0f, 1.0f, 0.0f, bird.yaw);
+        const float step = sinf(bird.walked * 15.0f), walks = bird.up > 0.0f ? 0.0f : 1.0f - bird.fan;
+        const auto part = [&](int thing, float x, float y, float z, const XrQuaternionf & own) {
+            const XrVector3f on = Turned(looks, x, y, z);
+            return put(thing, bird.x + on.x, bird.up + on.y + 0.006f * fabsf(step), bird.z + on.z, QuatMul(looks, own));
+        };
+        // The head goes ahead and waits, as theirs do.
+        const float nod = 0.022f * sinf(bird.walked * 30.0f);
+        part(MirvVrGear::kBirdBody, 0, 0, 0, QuatAxisAngle(0.0f, 0.0f, 1.0f, 0.045f * step * walks));
+        part(MirvVrGear::kBirdHead, 0, 0.545f, -0.150f + nod, QuatAxisAngle(1.0f, 0.0f, 0.0f, -0.10f * bird.fan));
+        if (MirvVrProps::Item * fan = part(MirvVrGear::kBirdFan, 0, 0.465f, 0.185f, QuatAxisAngle(1.0f, 0.0f, 0.0f, (100.0f - 88.0f * bird.fan) * d2r))) fan->size[0] = 0.22f + 0.78f * bird.fan;
+        for (int s = -1; s <= 1; s += 2) part(MirvVrGear::kBirdLeg, 0.075f * (float)s, 0.276f, 0.020f, QuatAxisAngle(1.0f, 0.0f, 0.0f, 0.50f * (float)s * step * walks));
     }
 
     // The holes, the newest of them if there is not room for all.

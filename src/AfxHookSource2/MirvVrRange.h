@@ -40,6 +40,9 @@ const float kBodyRings = 1.18f, kHeadRings = 1.615f, kBoardHalf = 0.005f;
 const float kScoreWide = 3.2f, kScoreHigh = 0.80f, kScoreUp = 2.72f, kScoreAway = 6.2f, kScoreLean = 8.0f;
 const int kScorePixelsWide = 1536, kScorePixelsHigh = 384;
 
+// The door behind the player.
+const float kDoorHinge = -2.7f, kDoorWide = 1.0f, kDoorHigh = 2.1f;
+
 // Where the room stands in the player's own: a point on the floor and the way the lanes run.
 struct Place {
     float at[3] = {};
@@ -108,6 +111,80 @@ struct Swing {
 struct Mark { int target = -2; float at[3] = {}, u = 0, v = 0; int wall = 0; };
 const int kMostMarks = 64;
 
+// Three shots at the door are a knock, and somebody comes to look: once round the player, far enough
+// from them, with a stop in front, and home again. It does nobody harm, and shots do it none. It is in
+// nobody's way either: for the targets, what is shot goes on behind it.
+struct Bird {
+    bool out = false;
+    int knocks = 0;
+    float x = 0, z = 0, yaw = 0;         // yaw as in Place: 0 looks along the lanes, more is to the left
+    float walked = 0, fan = 0, door = 0, up = 0;     // metres; 0 to 1; 0 to 1; metres over the floor
+    bool Knock(double now) {
+        if (out) return false;
+        if (now - knockedAt > 6.0) knocks = 0;
+        knockedAt = now;
+        if (++knocks < 3) return false;
+        knocks = 0;
+        out = true;
+        leg = 1; at = 0; stood = 0; walked = 0; fan = 0; up = rise = 0;
+        x = Way(0)[0]; z = Way(0)[1];
+        yaw = Towards(1);
+        return true;
+    }
+    void Hop() { if (up <= 0.0f) rise = 2.3f; }
+    void Step(float dt) {
+        if (!(dt > 0.0f)) return;
+        if (dt > 0.1f) dt = 0.1f;
+        const bool byTheDoor = out && (leg <= 2 || leg >= kWay - 1);
+        door += ((byTheDoor ? 1.0f : 0.0f) - door) * (1.0f - expf(-dt * 5.0f));
+        if (!byTheDoor && door < 0.002f) door = 0.0f;
+        if (!out) return;
+        rise -= 9.8f * dt;
+        up += rise * dt;
+        if (up <= 0.0f) { up = 0.0f; rise = 0.0f; }
+        // It shows its tail while it stands before the player.
+        const bool shows = kStop == leg && at >= Length(leg) && stood < 5.0f;
+        fan += ((shows ? 1.0f : 0.0f) - fan) * (1.0f - expf(-dt * 4.0f));
+        float to = Towards(leg);
+        if (shows) { stood += dt; to = atan2f(x, z); }           // at them
+        else if (door > 0.6f || !byTheDoor) {
+            const float by = 0.75f * dt;
+            at += by; walked += by;
+            const float all = Length(leg), t = at < all ? at / all : 1.0f;
+            x = Way(leg - 1)[0] + (Way(leg)[0] - Way(leg - 1)[0]) * t;
+            z = Way(leg - 1)[1] + (Way(leg)[1] - Way(leg - 1)[1]) * t;
+            if (at >= all && (kStop != leg || stood >= 5.0f)) { at = 0; if (++leg == kWay) { out = false; fan = 0; return; } to = Towards(leg); }
+        }
+        float turn = to - yaw;
+        while (turn > 3.14159265f) turn -= 6.2831853f;
+        while (turn < -3.14159265f) turn += 6.2831853f;
+        yaw += turn * (1.0f - expf(-dt * 6.0f));
+    }
+    // Whether a line comes to it before that far.
+    bool Struck(const float from[3], const float way[3], float before) const {
+        if (!out) return false;
+        const float balls[2][3] = { { 0.44f, 0.0f, 0.22f }, { 0.78f, -0.20f, 0.09f } };      // how high, how far back, how big
+        for (const auto & b : balls) {
+            const float o[3] = { x + sinf(yaw) * b[1] - from[0], up + b[0] - from[1], z + cosf(yaw) * b[1] - from[2] };
+            const float along = o[0] * way[0] + o[1] * way[1] + o[2] * way[2];
+            if (along > 0.0f && along < before && o[0] * o[0] + o[1] * o[1] + o[2] * o[2] - along * along < b[2] * b[2]) return true;
+        }
+        return false;
+    }
+    static const int kWay = 11, kStop = 4;
+    static const float * Way(int i) {
+        static const float way[kWay][2] = { { -2.2f, 2.95f }, { -2.2f, 1.7f }, { -2.35f, 0.2f }, { -2.0f, -2.2f }, { -0.55f, -3.4f },
+            { 1.7f, -3.2f }, { 2.7f, -1.4f }, { 2.6f, 0.8f }, { 0.9f, 1.95f }, { -2.1f, 1.6f }, { -2.2f, 2.95f } };
+        return way[i];
+    }
+private:
+    static float Length(int leg) { const float a = Way(leg)[0] - Way(leg - 1)[0], b = Way(leg)[1] - Way(leg - 1)[1]; return sqrtf(a * a + b * b); }
+    static float Towards(int leg) { return atan2f(-(Way(leg)[0] - Way(leg - 1)[0]), -(Way(leg)[1] - Way(leg - 1)[1])); }
+    int leg = 1;
+    float at = 0, stood = 0, rise = 0;
+    double knockedAt = -100.0;
+};
+
 const int kRoundTargets = 10;
 enum State { kFree, kCounting, kRunning, kDone };
 
@@ -119,7 +196,7 @@ struct Score {
     int wrong = 0;                       // shots in it that did not hit the lit one
     float time = 0, best = 0;            // seconds; 0 is none yet
     bool newBest = false;
-    int lastTarget = -2, lastPoints = 0;         // -2 is nothing shot at yet, -1 a miss
+    int lastTarget = -2, lastPoints = 0;         // -2 is nothing shot at yet, -1 a miss, -3 the bird, -4 the door with the knocks as points
     float lastYards = 0;
     bool operator==(const Score & o) const {
         return hits == o.hits && misses == o.misses && points == o.points && state == o.state && count == o.count && left == o.left && wrong == o.wrong
@@ -139,6 +216,8 @@ inline std::string LastInWords(const Score & s) {
     char text[80];
     if (-2 == s.lastTarget) return "Shoot when you are ready";
     if (-1 == s.lastTarget) return "Missed";
+    if (-3 == s.lastTarget) return "Gobble gobble";
+    if (-4 == s.lastTarget) return 1 == s.lastPoints ? "Knock" : 2 == s.lastPoints ? "Knock knock" : "Who's there?";
     const int yards = (int)(s.lastYards + 0.5f);
     if (kStartPlate == s.lastTarget) return "Get ready";
     if (kPlate == kTargets[s.lastTarget].kind) snprintf(text, sizeof(text), "Steel plate, %d yards", yards);
@@ -164,7 +243,8 @@ struct Range {
     int lit = -1;                        // the one to shoot now
     unsigned dice = 0x2545f491u;
     double startsAt = 0, began = 0, shotAt = 0;
-    enum Sound { kSilent, kDing, kTick, kGo, kEnd_ };
+    Bird bird;
+    enum Sound { kSilent, kDing, kTick, kGo, kEnd_, kGobble };
 
     void Reset(unsigned seed) {
         for (Swing & s : swing) s = Swing();
@@ -172,6 +252,7 @@ struct Range {
         nextMark = 0;
         score = Score();
         lit = -1;
+        bird = Bird();
         dice = seed ? seed : 0x2545f491u;
     }
 
@@ -219,6 +300,16 @@ struct Range {
         const Hit h = Along(from, way);
         sound = kSilent;
         shotAt = now;
+        if (kFree == score.state || kDone == score.state) {
+            // Neither counts, and neither leaves a hole.
+            if (bird.Struck(from, way, h.along)) { bird.Hop(); score.lastTarget = -3; sound = kGobble; return h; }
+            if (3 == h.wall && h.at[2] > 0.0f && h.at[1] < kDoorHigh && h.at[0] > kDoorHinge && h.at[0] < kDoorHinge + kDoorWide && !bird.out) {
+                score.lastTarget = -4;
+                score.lastPoints = bird.Knock(now) ? 3 : bird.knocks;
+                if (bird.out) sound = kGobble;
+                return h;
+            }
+        }
         Mark & m = marks[nextMark++ % kMostMarks];
         m.target = h.target; m.wall = h.wall; m.u = h.u; m.v = h.v;
         for (int k = 0; k < 3; k++) m.at[k] = h.at[k];
@@ -258,6 +349,7 @@ struct Range {
     // Once a frame. Says what is to be heard.
     Sound Step(float dt, double now) {
         for (Swing & s : swing) s.Step(dt);
+        bird.Step(dt);
         if (kCounting == score.state) {
             const double wait = startsAt - now;
             if (wait <= 0.0) {

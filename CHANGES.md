@@ -150,3 +150,4 @@ change made here.
   - A headset that shows this game but gets no picture, which on a Quest looks like Meta's logo for good, gets a new connection after ten
     seconds. If Meta's own link does not get through, the window says so and what to try.
   - A headset that is connected late no longer makes the next start fall back to the Performance preset.
+- 1.7.1: a joke version. The one to use is 1.7.0, and the versions after it.

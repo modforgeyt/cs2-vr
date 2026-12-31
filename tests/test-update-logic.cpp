@@ -46,6 +46,17 @@ static void TestReleases() {
     std::string draft = R("v3.0.0", A("cs2vr-3.0.0.zip", mb)), early = R("v2.0.0", A("cs2vr-2.0.0.zip", mb));
     draft.replace(draft.find("\"draft\":false"), 13, "\"draft\":true"); early.replace(early.find("\"prerelease\":false"), 18, "\"prerelease\":true");
     CHECK(!Pick(draft + "," + early).found);
+    // One that is only for fun is marked as not finished: nobody is offered it, whoever took it by
+    // hand is not taken back, and gets the next real one like everybody else.
+    {
+        std::string joke = R("v1.7.1", A("cs2vr-1.7.1.zip", mb));
+        joke.replace(joke.find("\"prerelease\":false"), 18, "\"prerelease\":true");
+        const std::string now = joke + "," + R("v1.7.0", A("cs2vr-1.7.0.zip", mb)), later = R("v1.7.2", A("cs2vr-1.7.2.zip", mb)) + "," + now;
+        c = Pick(now, "1.6.0"); CHECK(c.found && "1.7.0" == c.release.version.Text());
+        CHECK(!Pick(now, "1.7.0").found && !Pick(now, "1.7.1").found);
+        c = Pick(later, "1.7.0"); CHECK(c.found && "1.7.2" == c.release.version.Text());
+        c = Pick(later, "1.7.1"); CHECK(c.found && "1.7.2" == c.release.version.Text());
+    }
     // The server's files are beside it.
     const std::string server = A("cs2-private-server-1.0.1.zip", mb) + "," + A("vr-addon-for-rented-servers-1.0.1.zip", mb) + "," + A("cs2_private_server_1_0_1.bin", mb) + "," + A("vr_addon_for_rented_servers_1_0_1 (1).zip", mb);
     c = Pick(R("v1.0.1", server + "," + A("cs2vr-1.0.1.zip", mb)));

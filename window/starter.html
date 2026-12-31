@@ -125,7 +125,7 @@ button:disabled,select:disabled{cursor:default;opacity:.45}
 .steps b.big,.bottom b{display:block;font:22px/1.2 var(--caps);letter-spacing:.02em;text-transform:uppercase;color:#fff}
 .line{background:rgba(0,0,0,.4);border:1px solid var(--edge);padding:9px 12px;font:13px/1.5 ui-monospace,"Cascadia Mono",Consolas,"DejaVu Sans Mono",monospace;overflow-wrap:anywhere;user-select:all;margin:8px 0}
 .bottom p{color:var(--soft);font-size:13px}
-.bottom>div{min-width:0}
+.bottom>div{min-width:0}.bottom>div:first-child{flex:1 1 0}
 .bots{display:flex;align-items:center;margin-left:auto;font:18px/36px var(--caps);letter-spacing:.03em;text-transform:uppercase;color:#fff;white-space:nowrap}
 .bots .tickbox{margin-right:9px}
 .acts{display:flex;gap:10px;align-items:center;flex:none}
@@ -133,7 +133,7 @@ pre{margin:0;max-height:260px;overflow:auto;background:rgba(0,0,0,.4);padding:10
 .under{margin-top:12px}
 .foot{color:var(--head);font-size:12.5px}
 @media (max-width:760px){.top{grid-template-columns:auto 1fr;height:auto;padding:0 12px}.who{display:none}.nav{justify-content:flex-start}.nav button{padding:0 12px;font-size:22px}.nav button[aria-selected=true]{font-size:24px}
-.bottom{flex-wrap:wrap;gap:10px 16px;padding:12px}.bots{margin-left:0}.acts,.go{flex:1 1 auto;min-width:0}.middle{padding:14px 12px 20px}}
+.bottom{flex-wrap:wrap;gap:10px 16px;padding:12px}.bottom>div:first-child{flex:1 1 100%}.bots{margin-left:0}.acts,.go{flex:1 1 auto;min-width:0}.middle{padding:14px 12px 20px}}
 </style>
 </head>
 <body>
@@ -175,7 +175,7 @@ const WHAT=[['play','A match on this PC','With bots or alone'],['join','A server
 // The same modes, maps and presets as in the mod. tests/test-window-logic.cpp compares them.
 const MODES=[['casual','Casual','Relaxed rounds'],['competitive','Competitive','5 on 5, first to 13'],['wingman','Wingman','2 on 2, short rounds'],
 ['deathmatch','Deathmatch','Come back after dying'],['armsrace','Arms Race','A new gun with every kill'],['practice','Practice','Free money, long rounds'],
-['range','Practice range','New. A room with steel plates and targets, and a score on the wall'],['stillbots','Still bots','New. They stand still and don\'t shoot']];
+['range','Practice range','A room with steel plates and targets, and a score on the wall'],['stillbots','Still bots','They stand still and don\'t shoot']];
 const USUAL='de_dust2 de_mirage de_inferno de_nuke de_ancient de_anubis de_train de_overpass de_vertigo de_cache de_cbble de_ancient_night cs_office cs_italy';
 const MAPS={casual:USUAL,competitive:USUAL,wingman:'de_inferno de_nuke de_overpass de_vertigo de_cbble de_debris de_eldorado de_poseidon',deathmatch:USUAL,
 armsrace:'ar_baggage ar_shoots ar_pool_day ar_shoots_night',practice:USUAL,range:'de_dust2',stillbots:USUAL};
@@ -269,7 +269,7 @@ function draw(){
   group('mode',MODES,want.mode,!free,choose('mode'),'mode');
   $('about').textContent=MODES.find(m=>m[0]===want.mode)[2];
   group('map',maps.map(m=>[m,mapName(m)]),want.map,!free,choose('map'),'tile map',mapTile);
-  $('bots').hidden=want.what!=='play'||want.mode==='range'||want.mode==='stillbots';$('map').hidden=want.mode==='range';$('bots').setAttribute('aria-checked',!!s.bots);$('bots').disabled=!free;
+  $('bots').hidden=!free||want.what!=='play'||want.mode==='range'||want.mode==='stillbots';$('map').hidden=want.mode==='range';$('bots').setAttribute('aria-checked',!!s.bots);$('bots').disabled=!free;
   $('server').disabled=$('password').disabled=!free;
   for(const [k,,list] of [['preset','',[[0],[1],[2],[3]]],...GRAPHICS]){const e=$('g-'+k);if(document.activeElement!==e||k==='preset'){e.value=list.reduce((a,b)=>Math.abs(b[0]-s[k])<Math.abs(a[0]-s[k])?b:a)[0];if(e.show)e.show()}e.disabled=!free}
   for(const [k] of PLAY){const b=$('p-'+k);b.setAttribute('aria-checked',!!s[k]);b.disabled=!free}
@@ -280,7 +280,7 @@ function draw(){
   $('foot').textContent='Version '+now.version+'. CS2 is always started with -insecure, so Valve\'s own servers stay out of reach.';
 }
 function drawStart(free){
-  const mark=JSON.stringify([now.state,now.steps,now.last,now.settings.bots,want,waiting]);if(mark===shown)return;shown=mark;
+  const mark=JSON.stringify([now.state,now.steps,now.title,now.last,now.settings.bots,want,waiting]);if(mark===shown)return;shown=mark;
   const steps=free&&now.steps,parts=[];$('steps').hidden=!steps;
   if(steps){
     const o=make('ol'),t=make('b','big','Two steps in Steam, once');o.append(make('li','','Right-click Counter-Strike 2, Properties, Compatibility. Tick the box that forces a tool, and pick '+now.steps.tool+'. Steam downloads the Windows half of CS2, about 1.7 GB.'),
@@ -289,11 +289,11 @@ function drawStart(free){
   }
   if(free){
     $('picked').textContent=want.what==='play'?label(MODES,want.mode)+(want.mode==='range'?'':' on '+mapName(want.map)):want.what==='join'?'A server with VAC off':'CS2\'s own menu';
-    $('hint').textContent=steps?'Do the two steps in Steam first.':'Start SteamVR'+(now.system==='linux'?'':', or the link to your Quest,')+' first, and switch both controllers on.';
+    $('hint').textContent=steps?'Do the two steps in Steam first.':now.system==='linux'?'Start SteamVR first, and switch both controllers on.':'Connect your headset now or later. The picture comes by itself.';
     const b=steps?button('Look again','go',()=>act('look')):button('Start in VR','go',start);b.disabled=waiting;parts.push(b);
   }else{
-    $('picked').textContent=now.state==='starting'?'CS2 is starting':'Put the headset on';$('hint').textContent=now.last||'This can take a minute.';
-    if(now.state==='running'){const again=button('Picture gone? Put it back','do',()=>act('again'));again.disabled=waiting;parts.push(again)}
+    $('picked').textContent=now.state==='starting'?'CS2 is starting':now.title||'Put the headset on';$('hint').textContent=now.last||'This can take a minute.';
+    if(now.state==='running'){const again=button(/^Waiting/.test(now.title||'')?'Look again now':'Picture gone? Put it back','do',()=>act('again'));again.disabled=waiting;parts.push(again)}
   }
   $('acts').replaceChildren(...parts);
 }

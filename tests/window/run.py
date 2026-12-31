@@ -105,10 +105,12 @@ if args.edge:
     # letters that Windows has. What sticks out is written into the page, and Edge prints that.
     print("- every word has room")
     keys = "preset resolution msaa shadows textures particles occlusion shaders gear showFps bots autoReload mirror seated gunShots autoUpdate".split()
-    base = {"system": "windows", "version": "9.99.99", "server": "", "settings": dict.fromkeys(keys, 1), "note": "", "speed": "", "problem": "", "last": "", "log": [], "steps": None, "state": "idle"}
+    base = {"system": "windows", "version": "9.99.99", "server": "", "settings": dict.fromkeys(keys, 1), "note": "", "speed": "", "problem": "", "title": "", "last": "", "log": [], "steps": None, "state": "idle"}
     long = "CS2 was updated after this version of the mod was made. If VR does not work now, wait for the mod's next version."
     cases = {"ready": base, "all of it": dict(base, note=long, problem=long, log=["x" * 390, "y y " * 90], speed="71 of 90 frames a second (lowest 48). The graphics card is the limit: lower the resolution."),
-             "running": dict(base, state="running", last="CS2 is loading. The picture in the headset comes in a moment."),
+             "running": dict(base, state="running", title="CS2 is loading", last="The picture in the headset comes in a moment."),
+             "closed": dict(base, state="running", title="The picture is closed", last="The button brings it back, and so does connecting the headset again."),
+             "held up": dict(base, state="running", title="Waiting for Quest Link", last="Open it in the headset. Stuck on the Meta logo? Restart the Quest and the PC, or use Steam Link."),
              "linux": dict(base, system="linux", steps={"tool": "proton-cachyos, or Proton 11.0", "line": 'bash "/home/somebody/Games/a rather long folder/cs2vr/cs2vr-linux.sh" %command%'})}
     measure = """addEventListener('load',()=>setTimeout(()=>{const out=[];for(const tab of document.querySelectorAll('#nav button')){tab.click();const walk=document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT);
       for(let t;t=walk.nextNode();){const e=t.parentElement;if(!t.data.trim()||!e.offsetParent||e.closest('script,style,option'))continue;const r=document.createRange();r.selectNodeContents(t);

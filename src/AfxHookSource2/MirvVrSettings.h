@@ -34,7 +34,7 @@ struct Settings {
     int particles = 0;          // 0 low .. 3 very high
     int occlusion = 0;          // ambient occlusion: 0 off, 2 medium, 3 high
     int shaders = 0;            // 0 low, 1 high
-    int refreshRate = 0;        // 0: leave it to SteamVR
+    int refreshRate = 0;        // 0: leave it to the headset's program
     bool showFps = false;
     bool boost = false;         // draw next to nothing in the picture the monitor gets
 
@@ -653,7 +653,7 @@ inline std::string ValueText(const Settings & s, int item, int currentRate) {
     case kItemBodyBehind: return s.bodyBehind ? "On" : "Off";
     case kItemShaders:    return s.shaders ? "High" : "Low";
     case kItemRefresh:
-        if (currentRate <= 0 && 0 == s.refreshRate) return "SteamVR";
+        if (currentRate <= 0 && 0 == s.refreshRate) return "Headset";
         snprintf(t, sizeof(t), "%d Hz", s.refreshRate ? s.refreshRate : currentRate); return t;
     case kItemShowFps:    return s.showFps ? "On" : "Off";
     case kItemHud:        return s.vrHud ? "VR" : "CS2's";

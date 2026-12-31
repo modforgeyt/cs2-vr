@@ -132,7 +132,7 @@ static void TestMenu() {
     Adjust(p, kItemRefresh, 1, std::vector<int>(), 0);
     CHECK(120 == p.refreshRate);
     CHECK_STR(ValueText(p, kItemRefresh, 0).c_str(), "120 Hz");
-    CHECK_STR(ValueText(Settings(), kItemRefresh, 0).c_str(), "SteamVR");
+    CHECK_STR(ValueText(Settings(), kItemRefresh, 0).c_str(), "Headset");
 }
 
 static void TestBody() {

@@ -32,6 +32,7 @@
 #include <sddl.h>
 #include <math.h>
 #include <string>
+#include <atomic>
 #include <vector>
 #include <mutex>
 #include <condition_variable>
@@ -43,6 +44,7 @@
 #include <openxr/openxr.h>
 #include <openxr/openxr_platform.h>
 #include "MirvVrLayers.h"
+#include "MirvVrLink.h"
 #include "MirvVrSpeed.h"
 #include "MirvVrSounds.h"
 #include "MirvVrPair.h"
@@ -73,6 +75,7 @@ XrSpace g_Space = XR_NULL_HANDLE;
 XrSpace g_StageSpace = XR_NULL_HANDLE;   // on the floor, where the runtime has one; only asked where that is
 XrSessionState g_State = XR_SESSION_STATE_UNKNOWN;
 bool g_SessionRunning = false;
+std::atomic<unsigned> g_PicturesThatArrived{0};     // that the runtime took, or did not want
 
 // 0 and 1 are the eyes. 2 is the panel: the main pass's image, which still has the HUD and
 // the demo menu composited into it, carried as a flat quad in space rather than smeared
@@ -3287,26 +3290,16 @@ void LocateViews(XrTime displayTime) {
     }
 }
 
-// SteamVR was closed, or fell over. A session does not come back from that and neither does
-// the connection it was made on, so both are thrown away; then "r" in the launcher's window,
-// or F9, makes new ones, and so does EngineThread_ComeBack once SteamVR runs again.
+// The headset or the program behind it went away. A session does not come back from that and
+// neither does the connection it was made on, so both are thrown away; new ones are made when
+// there is a headset again (EngineThread_ComeBack), or with "r" in the launcher's window, or F9.
 ULONGLONG g_GoneAt = 0;
 DWORD g_SteamVrWas = 0;        // the SteamVR that the last session was with
-bool g_ComeBack = false;
 
 void BackToTheMonitor();
 bool RunsInWine();
-
-void HeadsetIsGone(const char * why) {
-    if (g_GoneAt) return;
-    g_GoneAt = GetTickCount64();
-    g_SessionRunning = false;
-    BackToTheMonitor();
-    g_ComeBack = g_RuntimeIsSteamVr && 0 != g_SteamVrWas && !RunsInWine();
-    advancedfx::Warning("AFXVR: the headset is gone: %s. CS2 goes on, on the monitor.\n", why);
-    if (g_ComeBack) advancedfx::Message("AFXVR: start SteamVR again and the picture comes back by itself.\n");
-    else advancedfx::Message("AFXVR: start SteamVR again, then press r in the cs2vr window (or F9 in the game).\n");
-}
+void HeadsetIsGone(const char * why, AfxVrLink::Why how);
+void MarkTheFirstPicture();
 
 // The low-latency half of the split: wait for the runtime's pacing and locate the head at
 // the top of the frame that is about to be drawn, rather than a frame behind.
@@ -3326,7 +3319,12 @@ void EngineThread_WaitAndLocate() {
         // Nothing below runs, so nothing below would let go of what is held either.
         ReleaseHeldKeys();
         ReleaseGameButtons();
-        if (XR_ERROR_SESSION_LOST == waited || XR_ERROR_INSTANCE_LOST == waited) { HeadsetIsGone(ResultName(waited)); return; }
+        if (XR_ERROR_SESSION_LOST == waited || XR_ERROR_INSTANCE_LOST == waited) { HeadsetIsGone(ResultName(waited), AfxVrLink::kLost); return; }
+        // Some runtimes only ever say "failure" once the program behind them has gone.
+        static double failingSince = 0.0, failedLast = 0.0;
+        if (NowSeconds() - failedLast > 1.0) failingSince = NowSeconds();
+        failedLast = NowSeconds();
+        if (failedLast - failingSince > 5.0) { failedLast = 0.0; HeadsetIsGone(ResultName(waited), AfxVrLink::kLost); return; }
         static double nextWarning = 0.0;
         if (NowSeconds() >= nextWarning) { nextWarning = NowSeconds() + 5.0; Check(waited, "xrWaitFrame"); }
         return;
@@ -3454,17 +3452,7 @@ void PublishFrameRecord(const XrView * rendered) {
 // the session and is declining to run it - usually because the headset is not being worn,
 // or because something else owns the compositor - and reading that as a bug in the hook
 // wastes an evening.
-// Is SteamVR running?
-//
-// On a Quest over Link, SteamVR is not an alternative to the Oculus runtime - it is a
-// client of it, and while it is up it is the application the Oculus compositor is
-// scheduling. A second, native session opened underneath it gets a session that says it is
-// running and an xrWaitFrame that takes hundreds of milliseconds, until CS2's render thread
-// is parked inside the wait and the game stops responding. From the outside that looks
-// exactly like whatever shipped last being broken, which is an expensive thing for it to
-// look like.
-//
-// One snapshot at session start; nothing here runs per frame.
+
 // Linux: Proton is Valve's Wine, and Wine says so in a function Windows does not have.
 bool RunsInWine() {
     static const bool wine = [] {
@@ -3506,26 +3494,6 @@ void KeepWindowSize() {
     SetWindowPos(window, NULL, 1, 1, wanted[0], wanted[1], SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_ASYNCWINDOWPOS);
 }
 
-// The number of SteamVR's own program, 0 when it is not running. In Proton SteamVR is a Linux
-// program and is not in this list.
-DWORD SteamVrId() {
-    HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
-    if (INVALID_HANDLE_VALUE == snapshot) return 0;
-
-    DWORD found = 0;
-    PROCESSENTRY32W entry = {};
-    entry.dwSize = sizeof(entry);
-    if (Process32FirstW(snapshot, &entry)) {
-        do {
-            if (0 == _wcsicmp(entry.szExeFile, L"vrserver.exe")) { found = entry.th32ProcessID; break; }
-        } while (Process32NextW(snapshot, &entry));
-    }
-
-    CloseHandle(snapshot);
-    return found;
-}
-bool SteamVrIsRunning() { return 0 != SteamVrId(); }
-
 const char * SessionStateName(XrSessionState s) {
     switch (s) {
         case XR_SESSION_STATE_IDLE:         return "IDLE - created, but the runtime will not run it yet (headset not worn? another app in front?)";
@@ -3560,6 +3528,7 @@ void PollEvents() {
         XrEventDataBuffer ev = { XR_TYPE_EVENT_DATA_BUFFER };
         XrResult r = xrPollEvent_(g_Instance, &ev);
         if (XR_EVENT_UNAVAILABLE == r) break;
+        if (XR_ERROR_INSTANCE_LOST == r || XR_ERROR_SESSION_LOST == r) HeadsetIsGone(ResultName(r), AfxVrLink::kLost);
         if (XR_FAILED(r)) break;
 
         if (XR_TYPE_EVENT_DATA_SESSION_STATE_CHANGED == ev.type) {
@@ -3570,6 +3539,7 @@ void PollEvents() {
             if (XR_SESSION_STATE_READY == g_State && !g_SessionRunning) {
                 XrSessionBeginInfo begin = { XR_TYPE_SESSION_BEGIN_INFO };
                 begin.primaryViewConfigurationType = XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;
+                MarkTheFirstPicture();
                 if (Check(xrBeginSession_(g_Session, &begin), "xrBeginSession")) {
                     g_FrameBegun = g_FrameWaited = false;     // whatever was open went with the last one
                     g_SessionRunning = true;
@@ -3583,11 +3553,13 @@ void PollEvents() {
                 xrEndSession_(g_Session);
                 BackToTheMonitor();
                 advancedfx::Message("AFXVR: session ended by the runtime.\n");
-            } else if (XR_SESSION_STATE_EXITING == g_State || XR_SESSION_STATE_LOSS_PENDING == g_State) {
-                HeadsetIsGone("SteamVR has closed, or is closing");
+            } else if (XR_SESSION_STATE_LOSS_PENDING == g_State) {
+                HeadsetIsGone("the connection to it was lost", AfxVrLink::kLost);
+            } else if (XR_SESSION_STATE_EXITING == g_State) {
+                HeadsetIsGone("its program closes, or CS2 was closed in the headset", AfxVrLink::kToldToGo);
             }
         } else if (XR_TYPE_EVENT_DATA_INSTANCE_LOSS_PENDING == ev.type) {
-            HeadsetIsGone("the VR runtime is going away");
+            HeadsetIsGone("the VR runtime is going away", AfxVrLink::kLost);
         }
     }
 }
@@ -3635,12 +3607,10 @@ int g_AutoStartFrames = 0;
 // So: keep trying, slowly and for a bounded time. Half a minute is longer than it takes to
 // pick a headset up, and the log says one line per attempt rather than sixty a second.
 //
-// And then more slowly for ten minutes: a headset that charges, or a Quest whose link is still to
-// be made, comes later than that.
+// And then more slowly for as long as CS2 runs: a headset that charges, or a Quest whose link is
+// still to be made, comes later than that. How slowly is in MirvVrLink.h.
 int g_AutoStartAttempts = 0;
-ULONGLONG g_AutoStartLastAttempt = 0;
-const int kAutoStartQuick = 15, kAutoStartMaxAttempts = kAutoStartQuick + 40;
-const ULONGLONG kAutoStartRetryMs = 2000, kAutoStartSlowMs = 15000;
+double g_AutoStartLastAttempt = 0, g_AutoStartTook = 0;
 
 // About four seconds at a menu's frame rate. Long enough for the D3D11 device and the swap
 // chain to exist - SessionStart refuses without a device and would waste its one attempt -
@@ -3648,8 +3618,20 @@ const ULONGLONG kAutoStartRetryMs = 2000, kAutoStartSlowMs = 15000;
 // that somebody already wearing the headset does not conclude it is broken.
 const int kAutoStartMenuFrames = 240;
 
+#include "MirvVrXrLink.inl"
+
+void HeadsetIsGone(const char * why, AfxVrLink::Why how) {
+    if (g_GoneAt) return;
+    g_GoneAt = GetTickCount64();
+    g_SessionRunning = false;
+    BackToTheMonitor();
+    advancedfx::Warning("AFXVR: the headset is gone: %s. CS2 goes on, on the monitor.\n", why);
+    if (g_Runtimes.empty()) advancedfx::Message("AFXVR: start SteamVR again, then press r in the cs2vr window (or F9 in the game).\n");
+    else g_Back.Gone(how, g_LinkKind, g_SteamVrWas, NowSeconds());
+}
+
 void EngineThread_AutoStart() {
-    if (g_AutoStartDone) return;
+    if (g_AutoStartDone || g_GoneAt) return;
 
     if (-1 == g_AutoStart) {
         char value[16] = "";
@@ -3688,10 +3670,9 @@ void EngineThread_AutoStart() {
         if (g_AutoStartFrames < kAutoStartMenuFrames) return;
     }
 
-    // Slowly, so a failure reports once every two seconds rather than sixty times a second.
-    ULONGLONG now = GetTickCount64();
-    if (0 != g_AutoStartLastAttempt && now - g_AutoStartLastAttempt < (g_AutoStartAttempts < kAutoStartQuick ? kAutoStartRetryMs : kAutoStartSlowMs)) return;
-    g_AutoStartLastAttempt = now;
+    // Slowly: the game stands still while a runtime is asked.
+    const double now = NowSeconds();
+    if (0 != g_AutoStartLastAttempt && now - g_AutoStartLastAttempt < AfxVrLink::NextIn(g_AutoStartAttempts, g_AutoStartTook)) return;
     g_AutoStartAttempts++;
 
     if (1 == g_AutoStartAttempts) {
@@ -3706,51 +3687,11 @@ void EngineThread_AutoStart() {
         }
     }
 
-    if (MirvVrXr_SessionStart()) {
-        g_AutoStartDone = true;
-        return;
-    }
-
-    if (g_AutoStartAttempts < kAutoStartQuick) {
-        advancedfx::Warning(
-            "AFXVR: autostart: not yet (attempt %i). If the headset is not awake, put it on now.\n", g_AutoStartAttempts);
-        return;
-    }
-    if (kAutoStartQuick == g_AutoStartAttempts) {
-        advancedfx::Warning(
-            "AFXVR: autostart: no headset yet. This keeps trying every %i seconds for ten minutes;\n"
-            "AFXVR: r in the cs2vr window, or F9, tries at once.\n", (int)(kAutoStartSlowMs / 1000));
-    }
-    if (g_AutoStartAttempts < kAutoStartMaxAttempts) return;
-
-    g_AutoStartDone = true;
-    advancedfx::Warning(
-        "AFXVR: autostart: gave up after %i attempts. The headset was never available.\n"
-        "AFXVR: F9 tries again, and so does mirv_vr_xr start - which a launcher can send down\n"
-        "AFXVR: the pipe without anybody reaching the keyboard.\n", g_AutoStartAttempts);
-}
-
-// SteamVR went away while the headset was in use, and has been started again: a program with
-// another number. Then the picture comes back by itself. Somebody who only closed CS2 from the
-// SteamVR menu has the same SteamVR still running, and is left alone.
-void EngineThread_ComeBack() {
-    static ULONGLONG next = 0, seen = 0;
-    if (!g_ComeBack || g_GoneAt) { seen = 0; return; }
-    if (XR_NULL_HANDLE != g_Session) { g_ComeBack = false; return; }
-    const ULONGLONG now = GetTickCount64();
-    if (now < next) return;
-    next = now + 3000;
-    const DWORD id = SteamVrId();
-    if (0 == id || id == g_SteamVrWas) { seen = 0; return; }
-    // It needs a moment before there is a headset in it.
-    if (0 == seen) { seen = now; return; }
-    if (now - seen < 6000) return;
-    g_ComeBack = false;
-    advancedfx::Message("AFXVR: SteamVR is back, and so is the picture in the headset.\n");
-    g_AutoStart = 1;
-    g_AutoStartDone = false;
-    g_AutoStartAttempts = 0;
-    g_AutoStartLastAttempt = 0;
+    const bool started = MirvVrXr_SessionStart();
+    g_AutoStartLastAttempt = NowSeconds();
+    g_AutoStartTook = g_AutoStartLastAttempt - now;
+    if (started) { g_AutoStartDone = true; return; }
+    g_LinkLooked = true;
 }
 } // namespace
 
@@ -3797,7 +3738,13 @@ bool MirvVrXr_Start() {
     }
 
     if (!LoadLoader()) return false;
+    ReadRuntimesOnce();
+    return g_Runtimes.empty() ? ConnectTo() : ConnectToAny();
+}
 
+namespace {
+// One runtime: the one that the loader is pointed at.
+bool ConnectTo() {
     std::vector<const char *> extensions(1, XR_KHR_D3D11_ENABLE_EXTENSION_NAME);
     PFN_xrEnumerateInstanceExtensionProperties enumerate = nullptr;
     xrGetInstanceProcAddr_(XR_NULL_HANDLE, "xrEnumerateInstanceExtensionProperties", (PFN_xrVoidFunction*)&enumerate);
@@ -3834,7 +3781,7 @@ bool MirvVrXr_Start() {
     XrResult r = xrCreateInstance_(&createInfo, &g_Instance);
     if (XR_FAILED(r)) {
         g_Instance = XR_NULL_HANDLE;
-        advancedfx::Warning("AFXVR: xrCreateInstance failed (%i). Is a runtime installed and running?\n", (int)r);
+        SayOfLink(true, "AFXVR: xrCreateInstance failed (%i). Is a runtime installed and running?\n", (int)r);
         return false;
     }
 
@@ -3852,7 +3799,10 @@ bool MirvVrXr_Start() {
         // Narrow before printing: advancedfx::Message does not take 64-bit arguments,
         // and passing them shifts the whole list.
         g_RuntimeIsSteamVr = nullptr != strstr(instanceProps.runtimeName, "SteamVR");
-        advancedfx::Message("AFXVR: runtime \"%s\" version %u.%u.%u\n",
+        // By its own name: a file can lie anywhere and be called anything.
+        const AfxVrLink::Kind says = AfxVrLink::KindOfName(instanceProps.runtimeName);
+        if (AfxVrLink::kOther != says) g_LinkKind = says;
+        SayOfLink(false, "AFXVR: runtime \"%s\" version %u.%u.%u\n",
             instanceProps.runtimeName,
             (unsigned int)XR_VERSION_MAJOR(instanceProps.runtimeVersion),
             (unsigned int)XR_VERSION_MINOR(instanceProps.runtimeVersion),
@@ -3863,7 +3813,7 @@ bool MirvVrXr_Start() {
     systemInfo.formFactor = XR_FORM_FACTOR_HEAD_MOUNTED_DISPLAY;
     r = xrGetSystem_(g_Instance, &systemInfo, &g_SystemId);
     if (XR_FAILED(r)) {
-        advancedfx::Warning("AFXVR: no head mounted display available (%s). Is the headset connected?\n", ResultName(r));
+        SayOfLink(true, "AFXVR: %s has no headset now (%s).\n", instanceProps.runtimeName, ResultName(r));
         MirvVrXr_Stop();
         return false;
     }
@@ -3876,6 +3826,7 @@ bool MirvVrXr_Start() {
             systemProps.graphicsProperties.maxSwapchainImageHeight,
             systemProps.graphicsProperties.maxLayerCount);
         g_MostLayers = (int)systemProps.graphicsProperties.maxLayerCount;
+        g_LinkSystem = systemProps.systemName;
     }
 
     uint32_t viewCount = 0;
@@ -3910,6 +3861,7 @@ bool MirvVrXr_Start() {
     advancedfx::Message("AFXVR: instance up. Game D3D11 device: %p\n", g_pDevice);
     return true;
 }
+} // namespace
 
 bool MirvVrXr_SessionStart() {
     if (!MirvVrXr_IsRunning() && !MirvVrXr_Start()) return false;
@@ -3955,19 +3907,15 @@ bool MirvVrXr_SessionStart() {
     ReadRates();
     ApplyRate();
 
-    if (!g_RuntimeIsSteamVr && SteamVrIsRunning()) {
+    const DWORD steamVr = LookAtPrograms().steamVr;
+    if (!g_RuntimeIsSteamVr && steamVr) {
         advancedfx::Warning(
-            "AFXVR: SteamVR is running, and it is not the runtime this game was given.\n"
-            "AFXVR: On a Quest over Link, SteamVR is a client of the Oculus runtime and holds\n"
-            "AFXVR: the headset. A session opened underneath it is not scheduled: xrWaitFrame\n"
-            "AFXVR: takes hundreds of milliseconds, the frame rate collapses, and CS2 stops\n"
-            "AFXVR: responding with its render thread parked inside the wait.\n"
-            "AFXVR: Close SteamVR, then start the game again. Both launchers refuse while it\n"
-            "AFXVR: is up: cs2vr.exe in a release, scripts/start-vr.ps1 in the source tree.\n");
+            "AFXVR: SteamVR is running and has no headset, so the picture goes elsewhere. If it\n"
+            "AFXVR: stutters badly, close SteamVR: over Quest Link the two get in each other's way.\n");
     }
 
     advancedfx::Message("AFXVR: session created; waiting for the runtime to make it ready.\n");
-    g_SteamVrWas = g_RuntimeIsSteamVr ? SteamVrId() : 0;
+    g_SteamVrWas = g_RuntimeIsSteamVr ? steamVr : 0;
 
     return true;
 }
@@ -4057,8 +4005,11 @@ void MirvVrXr_EngineThread_Frame() {
         MirvVrXr_Stop();
     }
     MirvVrXrInternal::EngineThread_Pipe();
+    EngineThread_WrongLink();
+    EngineThread_NoPicture();
     EngineThread_ComeBack();
     EngineThread_AutoStart();
+    TellOfTheHeadset();
 
     TalkOrNot();
 
@@ -5298,7 +5249,7 @@ static void RenderThread_MenuFrame(ID3D11DeviceContext * pContext, ID3D11Texture
     // An empty frame is submitted deliberately when the sheet is not ready yet. Ending
     // every frame that was begun is the whole point of this function: the alternative is
     // the silence it exists to fix.
-    Check(xrEndFrame_(g_Session, &endInfo), "xrEndFrame (menu)");
+    if (Check(xrEndFrame_(g_Session, &endInfo), "xrEndFrame (menu)") && (layerCount || !g_RtFrameState.shouldRender)) g_PicturesThatArrived++;
     g_FrameBegun = false;
     g_PanelCopied = false;
 
@@ -5940,7 +5891,7 @@ void MirvVrXr_RenderThread_SubmitEye(int eyeIndex, ID3D11DeviceContext * pContex
         g_PanelCopied = false;
 
         LARGE_INTEGER endStart = StageStart();
-        Check(xrEndFrame_(g_Session, &endInfo), "xrEndFrame");
+        if (Check(xrEndFrame_(g_Session, &endInfo), "xrEndFrame") && (layerCount || !g_RtFrameState.shouldRender)) g_PicturesThatArrived++;
         g_StageEndFrame.Add(1000.0 * SecondsSince(endStart));
         g_FrameBegun = false;
 
@@ -5997,9 +5948,13 @@ CON_COMMAND(mirv_vr_xr, "cs2-vr-spectator: connect to the OpenXR runtime and sub
     if (2 <= args->ArgC()) {
         const char * arg1 = args->ArgV(1);
         if (!_stricmp(arg1, "info"))    { MirvVrXr_Start(); return; }
-        if (!_stricmp(arg1, "start"))   { MirvVrXr_SessionStart(); return; }
-        if (!_stricmp(arg1, "stop"))    { MirvVrXr_SessionStop(); advancedfx::Message("AFXVR: session stopped.\n"); return; }
-        if (!_stricmp(arg1, "quit"))    { MirvVrXr_Stop(); advancedfx::Message("AFXVR: disconnected.\n"); return; }
+        if (!_stricmp(arg1, "start"))   {
+            // Nothing there yet is no end of it: it is looked for from now on.
+            if (!MirvVrXr_SessionStart()) LookForTheHeadsetAgain();
+            return;
+        }
+        if (!_stricmp(arg1, "stop"))    { g_Back.Stop(); g_AutoStartDone = true; MirvVrXr_SessionStop(); advancedfx::Message("AFXVR: session stopped.\n"); return; }
+        if (!_stricmp(arg1, "quit"))    { g_Back.Stop(); g_AutoStartDone = true; MirvVrXr_Stop(); advancedfx::Message("AFXVR: disconnected.\n"); return; }
         if (!_stricmp(arg1, "mono")) {
             g_Monoscopic = (3 <= args->ArgC()) ? (0 != atoi(args->ArgV(2))) : !g_Monoscopic;
             advancedfx::Message(
@@ -6338,8 +6293,7 @@ CON_COMMAND(mirv_vr_autostart, "cs2-vr-spectator: start the headset session by i
         "on a quad with a controller ray. That is not a fallback, it is the only way in: a\n"
         "worn launch has no reachable console to type this into.\n"
         "\n"
-        "It fires once. If the session will not start it says so and stops trying, because\n"
-        "the person it would be complaining to has a headset on.\n"
+        "With no headset there it goes on looking for one for as long as CS2 runs.\n"
         "Current value: %i\n",
         g_AutoStart > 0 ? 1 : 0);
 }

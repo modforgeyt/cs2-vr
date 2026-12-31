@@ -16,12 +16,12 @@ struct StarterWindow {
     ULONGLONG contact = 0;                  // when the page was last heard
     bool met = false, leaving = false;
 
-    std::string state = "idle", problem, last;
+    std::string state = "idle", problem, title, last;
     std::string note, speed;                // about the CS2 that is installed, and how fast the last game was
     std::vector<std::string> log;
     HANDLE child = nullptr;
     std::thread reader;
-    std::mutex mutex;                       // for the six above, which the reader changes
+    std::mutex mutex;                       // for the seven above, which the reader changes
 };
 
 // Thirty-two letters and digits that nobody can guess.
@@ -51,7 +51,7 @@ std::string StateFor(StarterWindow & w) {
     std::string out = "{\"system\":\"windows\",\"version\":" + JsonText(CS2VR_VERSION) + ",\"server\":" + JsonText(s.server);
     std::lock_guard<std::mutex> lock(w.mutex);
     out += ",\"note\":" + JsonText(w.note) + ",\"speed\":" + JsonText(w.speed);
-    out += ",\"state\":" + JsonText(w.state) + ",\"problem\":" + JsonText(w.problem) + ",\"last\":" + JsonText(w.last) + ",\"log\":[";
+    out += ",\"state\":" + JsonText(w.state) + ",\"problem\":" + JsonText(w.problem) + ",\"title\":" + JsonText(w.title) + ",\"last\":" + JsonText(w.last) + ",\"log\":[";
     for (size_t i = 0; i < w.log.size(); i++) out += (i ? "," : "") + JsonText(w.log[i]);
     out += "],\"settings\":{";
     // Out of the file as it is written, so that no name is spelled twice.
@@ -104,9 +104,11 @@ void ReadTheChild(StarterWindow * w, HANDLE pipe) {
             w->log.push_back(line);
             if (w->log.size() > 300) w->log.erase(w->log.begin());
             if (0 == line.compare(0, 4, "STOP")) stops.push_back(line.substr(line.find_first_not_of(' ', 4)));
-            if (std::string::npos != line.find("The headset has a picture")) { w->state = "running"; w->last = "The headset has a picture."; }
-            else if (std::string::npos != line.find("CS2 is starting with the hook")) { w->state = "running"; w->last = "CS2 is loading. The picture in the headset comes in a moment."; }
-            else if (std::string::npos != line.find("Still nothing from the hook")) w->last = "Nothing in the headset yet. The messages below say why.";
+            Headset headset;
+            if (HeadsetWords(line, headset)) { w->title = headset.title; w->last = headset.text; }
+            else if (std::string::npos != line.find("The headset has a picture")) { w->state = "running"; w->title = "You're in VR"; w->last = "The headset has a picture."; }
+            else if (std::string::npos != line.find("CS2 is starting with the hook")) { w->state = "running"; w->title = "CS2 is loading"; w->last = "The picture in the headset comes in a moment."; }
+            else if (std::string::npos != line.find("Still nothing from the hook")) { w->title = "Nothing in the headset yet"; w->last = "The messages below say why."; }
         }
         if (rest.size() > 65536) rest.clear();
     }
@@ -120,6 +122,7 @@ void ReadTheChild(StarterWindow * w, HANDLE pipe) {
     for (const std::string & s : stops) w->problem += (w->problem.empty() ? "" : "\n") + s;
     if (w->problem.empty() && 0 != code) w->problem = "It did not start. The messages at the bottom say more.";
     w->state = "idle";
+    w->title.clear();
     w->last.clear();
 }
 
@@ -210,7 +213,7 @@ std::string AnswerTo(StarterWindow & w, const WebRequest & r) {
         }
     } else if ("/api/start" == r.path && "idle" == state) {
         const Press press = WordsFor(asked);
-        { std::lock_guard<std::mutex> lock(w.mutex); w.problem = press.why; if (press.why.empty()) { w.state = "starting"; w.log.clear(); w.last.clear(); } }
+        { std::lock_guard<std::mutex> lock(w.mutex); w.problem = press.why; if (press.why.empty()) { w.state = "starting"; w.log.clear(); w.title.clear(); w.last.clear(); } }
         if (press.why.empty() && !StartTheChild(w, press)) {
             std::lock_guard<std::mutex> lock(w.mutex);
             w.state = "idle";

@@ -36,6 +36,7 @@
 #include <map>
 #include <fstream>
 #include <sstream>
+#include <algorithm>
 #include <mutex>
 #include <thread>
 
@@ -150,8 +151,9 @@ bool OnLinux() {
     return wine;
 }
 
-// What cs2vr-linux.sh knows and Proton does not show: read once, and not handed on to the game.
-std::string TakeFromLinux(const wchar_t * name) {
+// Read once, and not handed on to the game: most of it is what cs2vr-linux.sh knows and Proton does
+// not show.
+std::string TakeFromEnvironment(const wchar_t * name) {
     wchar_t text[4096];
     const DWORD n = GetEnvironmentVariableW(name, text, 4096);
     SetEnvironmentVariableW(name, nullptr);
@@ -176,7 +178,10 @@ std::vector<std::string> RegValueNames(HKEY root, const wchar_t * key) {
     for (DWORD i = 0;; i++) {
         wchar_t name[4096];
         DWORD length = 4096;
-        if (ERROR_SUCCESS != RegEnumValueW(h, i, name, &length, nullptr, nullptr, nullptr, nullptr)) break;
+        DWORD type = 0, off = 0, bytes = sizeof(off);
+        const LSTATUS r = RegEnumValueW(h, i, name, &length, nullptr, &type, (BYTE *)&off, &bytes);
+        if (ERROR_SUCCESS != r && ERROR_MORE_DATA != r) break;
+        if (ERROR_SUCCESS == r && REG_DWORD == type && 0 != off) continue;      // OpenXR: anything but 0 is switched off
         names.push_back(Narrow(std::wstring(name, length)));
     }
     RegCloseKey(h);
@@ -538,21 +543,37 @@ bool RemoteCall(HANDLE process, const char * function, const std::wstring & argu
 
 // --- reading the game's log back -------------------------------------------------------
 
+const char * const kNothingFromTheHook = "Still nothing from the hook. The lines above, and game\\csgo\\console.log, say why.";
+
+// What a file has from there on: a long game writes many megabytes, and this looks every second.
+const size_t kMostAtOnce = 1u << 20;
+std::string ReadFrom(const std::string & path, std::streamoff from) {
+    std::ifstream f(Widen(path).c_str(), std::ios::binary);
+    if (!f || !f.seekg(from)) return std::string();
+    std::string out(kMostAtOnce, '\0');
+    f.read(&out[0], (std::streamsize)out.size());
+    out.resize((size_t)f.gcount());
+    return out;
+}
+
 // The hook talks through console.log and nothing else. Print its lines as they appear so
 // the person launching sees the same thing a bug report needs, and stop when the session
 // is up, the game is gone, or it has plainly taken too long.
-void FollowLog(const std::string & path, HANDLE process, int seconds) {
-    size_t seen = 0;
-    for (int i = 0; i < seconds; i++) {
-        if (WAIT_OBJECT_0 == WaitForSingleObject(process, 1000)) { Say("", "CS2 has exited."); return; }
+//
+// `stay`: until the game is gone. After the first picture only where the headset stands, which is
+// what the mod's window shows.
+void FollowLog(const std::string & path, HANDLE process, int seconds, bool stay) {
+    std::streamoff seen = 0;
+    bool pictured = false, waiting = false;
+    for (int i = 0; stay || i < seconds; i++) {
+        if (WAIT_OBJECT_0 == WaitForSingleObject(process, 1000)) { if (!stay) Say("", "CS2 has exited."); return; }
+        if (i == seconds && !pictured && !waiting) Say("", kNothingFromTheHook);
 
-        std::string text;
-        if (!ReadTextFile(path, text) || text.size() <= seen) continue;
-        std::string fresh = text.substr(seen);
+        std::string fresh = ReadFrom(path, seen);
         size_t lastNewline = fresh.rfind('\n');
-        if (std::string::npos == lastNewline) continue;
+        if (std::string::npos == lastNewline) { if (fresh.size() >= kMostAtOnce) seen += (std::streamoff)fresh.size(); continue; }
         fresh.resize(lastNewline + 1);
-        seen += fresh.size();
+        seen += (std::streamoff)fresh.size();
 
         std::istringstream lines(fresh);
         std::string line;
@@ -562,13 +583,21 @@ void FollowLog(const std::string & path, HANDLE process, int seconds) {
             if (std::string::npos == at) continue;
             while (!line.empty() && '\r' == line.back()) line.pop_back();
             line = PlainLine(line.substr(at));
+            Headset headset;
+            if (HeadsetWords(line, headset)) waiting = true;
+            else if (pictured) continue;
             Say("  ", line);
             if (std::string::npos != line.find("submitting frames to the headset")) done = true;
             if (std::string::npos != line.find("showing the menu")) done = true;
         }
-        if (done) { Say("", "The headset has a picture. Put it on."); return; }
+        if (done && !pictured) {
+            pictured = true;
+            Say("", "The headset has a picture. Put it on.");
+            if (!stay) return;
+        }
     }
-    Say("", "Still nothing from the hook. The lines above, and game\\csgo\\console.log, say why.");
+    if (waiting) Say("", "No headset yet. Connect it, and the picture comes by itself.");
+    else Say("", kNothingFromTheHook);
 }
 
 // --- talking to a session that is already running ----------------------------------------
@@ -888,7 +917,7 @@ void PrintHelp() {
         "  --no-bots  --bots      an empty match, or one with bots, whatever the setting says\n"
         "  --width N --height N   pixels per eye, instead of the resolution in the VR menu\n"
         "  --fps N                frame cap, never off (default 200)\n"
-        "  --runtime steamvr|meta which VR runtime the game gets (default: SteamVR if it runs)\n"
+        "  --runtime steamvr|meta only this VR runtime (default: whichever has the headset)\n"
         "  --cs2 <folder>         the game's folder, if Steam does not know where it is\n"
         "  --keep-steamvr         start even though SteamVR runs and another runtime was chosen\n"
         "  --no-autostart         do not start the VR session by itself (F9 in the game does)\n"
@@ -966,11 +995,11 @@ int wmain(int argc, wchar_t ** argv) {
     if (!args.chosen && !args.text && ((!OnLinux() && HaveConsoleInput()) || WindowIsTested()) && RunWindow(here, true)) { pause.on = false; return 0; }
 
     // After the update, because a new version that was started there needs them as well.
-    const std::string linuxSteamVr = OnLinux() ? TakeFromLinux(L"CS2VR_STEAMVR") : std::string();
+    const std::string linuxSteamVr = OnLinux() ? TakeFromEnvironment(L"CS2VR_STEAMVR") : std::string();
     // From cs2vr-linux.sh, or from the window: never on a command line, which other programs can read.
-    const std::string linuxPassword = TakeFromLinux(L"CS2VR_PASSWORD");
-    const bool fromWindow = !TakeFromLinux(L"CS2VR_FROM_WINDOW").empty();
-    if (OnLinux()) g_LinuxSteam = FromLinuxPath(TakeFromLinux(L"CS2VR_STEAM"));
+    const std::string linuxPassword = TakeFromEnvironment(L"CS2VR_PASSWORD");
+    const bool fromWindow = !TakeFromEnvironment(L"CS2VR_FROM_WINDOW").empty();
+    if (OnLinux()) g_LinuxSteam = FromLinuxPath(TakeFromEnvironment(L"CS2VR_STEAM"));
 
     const std::string hookDll = JoinPath(hookDir, "AfxHookSource2.dll");
     const std::string cfgSource = JoinPath(here, "cfg");
@@ -1012,17 +1041,24 @@ int wmain(int argc, wchar_t ** argv) {
             if (FileExists(manifest)) { runtimes.push_back(manifest); steamListed = true; }
         }
     }
-    int chosen = ChooseRuntime(runtimes, activeRuntime, machine.steamVrRunning, machine.metaServiceRunning, args.runtime);
-    if (chosen < 0 && args.runtime.empty() && activeRuntime.empty() && !runtimes.empty()) chosen = (int)runtimes.size() - 1;
-    std::string runtimeJson = chosen >= 0 ? runtimes[(size_t)chosen] : std::string();
-    if (!args.runtime.empty() && chosen < 0 && FileExists(args.runtime)) runtimeJson = args.runtime; // a manifest, named outright
-    Say("OpenXR    ", runtimeJson.empty()
-        ? (activeRuntime.empty() ? "no runtime registered on this machine" : "the machine's active runtime: " + activeRuntime)
-        : runtimeJson + "  (for the game only)");
+    // A program that starts this one may have named a runtime for it: Virtual Desktop does.
+    const std::string givenRuntime = machine.onLinux ? std::string() : TakeFromEnvironment(L"XR_RUNTIME_JSON");
+    for (const std::string & one : { givenRuntime, activeRuntime })
+        if (!one.empty() && FileExists(one) && std::none_of(runtimes.begin(), runtimes.end(), [&](const std::string & had) { return LowerAscii(had) == LowerAscii(one); })) runtimes.push_back(one);
+    const bool forced = !args.runtime.empty();
+    if (forced) {
+        std::string one = RuntimeByName(runtimes, args.runtime);
+        if (one.empty() && FileExists(args.runtime)) one = args.runtime;    // a manifest, named outright
+        if (one.empty()) { Say("STOP  ", "There is no VR runtime " + args.runtime + " on this PC."); return 1; }
+        runtimes.assign(1, one);
+    }
+    if (runtimes.empty()) Say("OpenXR    ", "no runtime registered on this machine");
+    for (size_t i = 0; i < runtimes.size(); i++) Say(i ? "" : "OpenXR    ", (i ? "          " : "") + runtimes[i] + (LowerAscii(runtimes[i]) == LowerAscii(activeRuntime) ? "  (chosen in Windows)" : ""));
     Say("SteamVR   ", machine.steamVrRunning ? "RUNNING" : "not running");
+    if (!machine.onLinux) Say("Quest Link  ", machine.metaServiceRunning ? "Meta's program is running" : "Meta's program is not running");
     printf("\n");
 
-    std::vector<Problem> problems = Preflight(machine, runtimeJson.empty() ? activeRuntime : runtimeJson, args.keepSteamVr);
+    std::vector<Problem> problems = Preflight(machine, runtimes.empty() ? std::string() : runtimes[0], forced, args.keepSteamVr);
     bool blocked = false;
     for (size_t i = 0; i < problems.size(); i++) {
         Say(problems[i].blocking ? "STOP  " : "note  ", problems[i].text);
@@ -1164,16 +1200,20 @@ int wmain(int argc, wchar_t ** argv) {
         if (std::string("range") == mode.name) Say("", "Practice range, in a room of its own");
         else Say("", std::string(mode.title) + " on " + args.options.map + (BotsIn(mode, settings.bots) ? ", filled up to " + std::to_string(players) + " players with bots" : std::string(", no bots")));
     }
-    // With SteamVR not up yet, a start that never reaches the headset says nothing about the
-    // graphics settings.
-    if (machine.steamVrRunning) WriteTextFile(startMark, "");
-    else DeleteFileW(Widen(startMark).c_str());
+    // The hook writes it anew right before the first picture: a start without a headset says nothing
+    // about the graphics settings.
+    DeleteFileW(Widen(startMark).c_str());
 
     // A fresh log, so what is read back afterwards belongs to this launch.
     DeleteFileW(Widen(cs2.consoleLog).c_str());
 
     std::map<std::wstring, std::wstring, CaseInsensitiveLess> env;
-    if (!runtimeJson.empty()) env[L"XR_RUNTIME_JSON"] = Widen(runtimeJson);
+    if (machine.onLinux) { if (!runtimes.empty()) env[L"XR_RUNTIME_JSON"] = Widen(runtimes[0]); }
+    else {
+        env[L"AFXVR_RUNTIMES"] = Widen(RuntimeList(runtimes));
+        env[L"AFXVR_RUNTIME_ACTIVE"] = Widen(activeRuntime);
+        env[L"AFXVR_RUNTIME_GIVEN"] = Widen(givenRuntime);
+    }
     env[L"AFXVR_AUTOSTART"] = args.autostart ? L"1" : L"0";
     env[L"USRLOCALCSGO"] = Widen(settingsDir);
     env[L"AFXVR_SETTINGS"] = Widen(settingsDir);
@@ -1206,7 +1246,6 @@ int wmain(int argc, wchar_t ** argv) {
                         CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT | CREATE_NEW_PROCESS_GROUP | DETACHED_PROCESS,
                         environment.data(), Widen(cs2.workingDir).c_str(), &startup, &child)) {
         Say("STOP  ", "Could not start cs2.exe: " + LastErrorText(GetLastError()));
-        DeleteFileW(Widen(startMark).c_str());
         return 1;
     }
 
@@ -1225,19 +1264,20 @@ int wmain(int argc, wchar_t ** argv) {
         CloseHandle(child.hThread);
         CloseHandle(child.hProcess);
         Say("STOP  ", "The hook did not go in: " + why);
-        DeleteFileW(Widen(startMark).c_str());     // not the graphics settings' doing
         return 1;
     }
 
     ResumeThread(child.hThread);
     Say("", "CS2 is starting with the hook in it.");
-    if (args.follow) FollowLog(cs2.consoleLog, child.hProcess, 240);
+    // The window and Linux stay until the game is gone, and go on telling where the headset is.
+    std::thread follower;
+    if (args.follow && (fromWindow || OnLinux())) follower = std::thread(FollowLog, cs2.consoleLog, child.hProcess, 240, true);
+    else if (args.follow) FollowLog(cs2.consoleLog, child.hProcess, 240, false);
 
     // Stay, and be the one thing the person in the headset can be helped with.
     //
-    // A headset session can end without the game ending: the runtime takes the session
-    // away when the headset sleeps or its dashboard comes up, and autostart only tries for
-    // the first half minute. Until now the only way back was a keypress into a window whose
+    // A headset session can end without the game ending, and not every end is one that the hook
+    // comes back from by itself. Without this the only way back is a keypress into a window whose
     // console cannot be reached, or somebody writing to the named pipe by hand - which is
     // exactly what had to be done, twice, on the day this was first worn. Nobody who
     // downloaded a zip could have done either.
@@ -1295,11 +1335,13 @@ int wmain(int argc, wchar_t ** argv) {
     // In a console not waited for: closing it early leaves the game running, and the settings it
     // uses are not the player's own anyway. The mod's window shows how the game is, so for that
     // this one stays until the end.
-    if (WAIT_OBJECT_0 == WaitForSingleObject(child.hProcess, fromWindow ? INFINITE : 0)) {
+    const bool ended = WAIT_OBJECT_0 == WaitForSingleObject(child.hProcess, fromWindow ? INFINITE : 0);
+    if (follower.joinable()) follower.join();
+    if (ended) {
         PutPlayerFilesBack(playerFiles);
-        DWORD ended = 0;
+        DWORD how = 0;
         bool shots = false;
-        const bool crashed = GetExitCodeProcess(child.hProcess, &ended) && WasCrash(ended);
+        const bool crashed = GetExitCodeProcess(child.hProcess, &how) && WasCrash(how);
         if (FileExists(shotsMark)) {
             DeleteFileW(Widen(shotsMark).c_str());
             if (crashed) {
@@ -1314,7 +1356,7 @@ int wmain(int argc, wchar_t ** argv) {
         }
         if (crashed) {
             char number[16];
-            snprintf(number, sizeof(number), "0x%08lx", (unsigned long)ended);
+            snprintf(number, sizeof(number), "0x%08lx", (unsigned long)how);
             Say("STOP  ", std::string("CS2 crashed (") + number + (shots
                 ? ") while your shots started at the barrel, so that is off now. Copy a report in the mod's window and send it."
                 : "). If it does that again, copy a report in the mod's window and send it."));

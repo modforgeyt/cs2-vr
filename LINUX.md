@@ -18,7 +18,7 @@ On CachyOS, Hello has "Install Gaming packages", or: `sudo pacman -S cachyos-gam
 
 ## Once
 
-1. Unzip all of `cs2vr-1.6.0.zip` into a folder in your home folder, like `~/cs2vr`.
+1. Unzip all of `cs2vr-1.7.0.zip` into a folder in your home folder, like `~/cs2vr`.
 2. In Steam, right-click Counter-Strike 2, Properties, **Compatibility**. Tick the box that forces a compatibility
    tool and pick **Proton 11.0**. On CachyOS `proton-cachyos` is as good: its OpenXR part already has a fix that
    the mod works around in Proton 11.0. Steam now downloads the Windows half of CS2, about 1.7 GB, and not the whole game again.
@@ -66,7 +66,7 @@ plain Wine only. If it does not work in Proton, it says so in one line and start
       floating_maximum_size -1 x -1
 
   Proton may give the window another class, `steam_app_730`. `swaymsg -t get_tree` shows it.
-- **Nothing in the headset:** SteamVR has to run before CS2 starts. In SteamVR's settings, OpenXR, make SteamVR the
+- **Nothing in the headset:** on Linux SteamVR has to run before CS2 starts, and Quest Link does not exist: use Steam Link. In SteamVR's settings, OpenXR, make SteamVR the
   OpenXR runtime. Then try Proton Experimental.
 - **SteamVR itself does not show the headset:** that comes before the mod. On an Index, try another DisplayPort
   and fewer USB devices.

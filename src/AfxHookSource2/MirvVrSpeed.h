@@ -14,7 +14,7 @@ inline const char * Advice(float fps, float rate, float gameMs, float cardMs) {
     const float room = 1000.0f / rate;
     if (cardMs >= 0.85f * room && cardMs >= gameMs) return "The graphics card is the limit: lower the resolution.";
     if (gameMs >= 0.85f * room) return "The processor is the limit: fewer bots or a lower refresh rate.";
-    if (fps > 0.45f * rate && fps < 0.55f * rate) return "Held at half: turn off Motion Smoothing in SteamVR.";
+    if (fps > 0.45f * rate && fps < 0.55f * rate) return "Held at half: turn off Motion Smoothing or ASW.";
     return "";
 }
 

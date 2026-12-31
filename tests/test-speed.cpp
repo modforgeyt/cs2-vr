@@ -11,7 +11,7 @@ static void RunTests() {
     CHECK_STR("Fast enough.", Advice(89, 90, 5, 9));
     CHECK_STR("The graphics card is the limit: lower the resolution.", Advice(71, 90, 5, 13));
     CHECK_STR("The processor is the limit: fewer bots or a lower refresh rate.", Advice(71, 90, 12, 6));
-    CHECK_STR("Held at half: turn off Motion Smoothing in SteamVR.", Advice(45, 90, 5, 6));
+    CHECK_STR("Held at half: turn off Motion Smoothing or ASW.", Advice(45, 90, 5, 6));
     CHECK_STR("The graphics card is the limit: lower the resolution.", Advice(45, 90, 5, 14));
     CHECK_STR("", Advice(70, 90, 4, 5));
     CHECK_STR("", Advice(70, 0, 4, 5));

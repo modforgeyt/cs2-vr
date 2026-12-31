@@ -146,6 +146,25 @@ def clean(line):
     return re.sub(r'(?<![\d.])\d{1,3}(?:\.\d{1,3}){3}(?!\d|\.\d)(?::\d+)?', '(address)', line)
 
 
+def headset_words(line):
+    """What the mod says of the headset, for the player: HeadsetWords in LauncherLogic.h has the same."""
+    said = re.search(r'AFXVR: headset: (.*?)[ .]*$', line)
+    said = said.group(1) if said else ''
+    if said.startswith('none yet'):
+        return 'Waiting for a headset', 'Connect it, and the picture comes by itself.'
+    if said.startswith('found '):
+        return 'Headset found', 'Connected %s. Put it on.' % said[6:]
+    if said.startswith('on, '):
+        return 'You\'re in VR', 'Connected %s.' % said[4:]
+    if said.startswith('gone'):
+        return 'The headset is gone', 'Connect it again, and the picture comes back by itself.'
+    if said.startswith('held up'):
+        return 'Waiting for Quest Link', 'Open it in the headset. Stuck on the Meta logo? Restart the Quest and the PC, or use Steam Link.'
+    if said.startswith('closed'):
+        return 'The picture is closed', 'The button brings it back, and so does connecting the headset again.'
+    return None
+
+
 def mod_lines(log):
     found = [clean(line[line.index('AFXVR'):]) for line in log.splitlines() if 'AFXVR' in line]
     return found if len(found) <= 400 else found[:150] + ['... %d more ...' % (len(found) - 400)] + found[-250:]
@@ -199,7 +218,7 @@ class Window:
         self.contact = time.monotonic()
         self.met = self.leaving = False
         self.end = threading.Event()
-        self.state, self.problem, self.last, self.log = 'idle', '', '', []
+        self.state, self.problem, self.title, self.last, self.log = 'idle', '', '', '', []
         self.steps = None
         self.child = None
         self.game = self.build = self.note = self.speed = ''
@@ -208,7 +227,7 @@ class Window:
         found, server = settings()
         with self.lock:
             return {'system': 'linux', 'version': version(), 'server': server, 'settings': found, 'state': self.state,
-                    'note': self.note, 'speed': self.speed, 'problem': self.problem, 'last': self.last, 'log': list(self.log), 'steps': self.steps}
+                    'note': self.note, 'speed': self.speed, 'problem': self.problem, 'title': self.title, 'last': self.last, 'log': list(self.log), 'steps': self.steps}
 
     def cs2(self):
         """What the installed CS2 is, and what the last game left in its console.log."""
@@ -271,19 +290,22 @@ class Window:
                 stop = re.match(r'\s*STOP\s+(.*)', line)
                 if stop:
                     stops.append(stop.group(1))
-                if 'The headset has a picture' in line:
-                    self.state, self.last = 'running', 'The headset has a picture.'
+                headset = headset_words(line)
+                if headset:
+                    self.title, self.last = headset
+                elif 'The headset has a picture' in line:
+                    self.state, self.title, self.last = 'running', 'You\'re in VR', 'The headset has a picture.'
                 elif 'CS2 is starting with the hook' in line:
-                    self.state, self.last = 'running', 'CS2 is loading. The picture in the headset comes in a moment.'
+                    self.state, self.title, self.last = 'running', 'CS2 is loading', 'The picture in the headset comes in a moment.'
                 elif 'Still nothing from the hook' in line:
-                    self.last = 'Nothing in the headset yet. The messages below say why.'
+                    self.title, self.last = 'Nothing in the headset yet', 'The messages below say why.'
                 elif self.state == 'starting' and re.match(r'\s*(Asking Steam|SteamVR is not running|Still waiting|Switch on)', line):
                     self.last = line.strip()
         code = child.wait()
         self.cs2()
         with self.lock:
             self.problem = '\n'.join(stops) or ('It did not start. The messages at the bottom say more.' if code else '')
-            self.state, self.last, self.child = 'idle', '', None
+            self.state, self.title, self.last, self.child = 'idle', '', '', None
 
     def press(self, name, body):
         self.leaving = name == 'bye'
@@ -306,7 +328,7 @@ class Window:
             with self.lock:
                 self.problem = why
                 if not why:
-                    self.state, self.log, self.last = 'starting', [], ''
+                    self.state, self.log, self.title, self.last = 'starting', [], '', ''
             if not why:
                 self.start(words, password)
         elif name == 'again' and self.state == 'running':

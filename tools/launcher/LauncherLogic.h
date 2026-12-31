@@ -205,6 +205,26 @@ inline bool IsSteamVrRuntime(const std::string & manifest) {
     return std::string::npos != LowerAscii(manifest).find("steamxr");
 }
 
+// What the hook says of the headset ("AFXVR: headset: ...", from MirvVrXrLink.inl), for the
+// player: a few words for the top and a sentence below. window/starter.py has the same ones.
+struct Headset { std::string title, text; };
+inline bool HeadsetWords(const std::string & line, Headset & out) {
+    const std::string mark = "AFXVR: headset: ";
+    const size_t at = line.find(mark);
+    if (std::string::npos == at) return false;
+    std::string said = line.substr(at + mark.size());
+    while (!said.empty() && (' ' == said.back() || '\r' == said.back() || '.' == said.back())) said.pop_back();
+    const auto is = [&](const char * start) { return 0 == said.compare(0, strlen(start), start); };
+    if (is("none yet")) out = { "Waiting for a headset", "Connect it, and the picture comes by itself." };
+    else if (is("found ")) out = { "Headset found", "Connected " + said.substr(6) + ". Put it on." };
+    else if (is("on, ")) out = { "You're in VR", "Connected " + said.substr(4) + "." };
+    else if (is("gone")) out = { "The headset is gone", "Connect it again, and the picture comes back by itself." };
+    else if (is("held up")) out = { "Waiting for Quest Link", "Open it in the headset. Stuck on the Meta logo? Restart the Quest and the PC, or use Steam Link." };
+    else if (is("closed")) out = { "The picture is closed", "The button brings it back, and so does connecting the headset again." };
+    else return false;
+    return true;
+}
+
 // Proton's own OpenXR, which hands everything on to SteamVR on the Linux side.
 const char * const kProtonRuntime = "C:\\openxr\\wineopenxr64.json";
 
@@ -220,36 +240,21 @@ inline bool IsMetaRuntime(const std::string & manifest) {
     return std::string::npos != LowerAscii(manifest).find("oculus");
 }
 
-// Which runtime manifest to hand the game, out of the ones registered on the machine.
-//
-// SteamVR when SteamVR is up: a Valve Index has no other runtime, and somebody who started
-// SteamVR first has already answered the question. Otherwise the machine's own active one,
-// except that a Quest over Link goes to Meta's while Meta's service is running and SteamVR
-// is not - opening SteamVR on top of Link freezes the game.
-//
-// Returns an index into `available`, or -1 to leave the choice to the OpenXR loader.
-inline int ChooseRuntime(const std::vector<std::string> & available, const std::string & active,
-                         bool steamVrRunning, bool metaServiceRunning, const std::string & wanted) {
-    auto first = [&](bool (*matches)(const std::string &)) {
-        for (size_t i = 0; i < available.size(); i++) if (matches(available[i])) return (int)i;
-        return -1;
-    };
+// The runtime that was asked for by name (--runtime), out of the ones on the machine; "" when it is
+// not there. Without that nothing is chosen here: the hook gets them all, and takes the one that has
+// a headset in it at that moment. See MirvVrLink.h.
+inline std::string RuntimeByName(const std::vector<std::string> & available, const std::string & wanted) {
+    const bool meta = "meta" == wanted || "oculus" == wanted;
+    if (!meta && "steamvr" != wanted) return std::string();
+    for (const std::string & one : available) if (meta ? IsMetaRuntime(one) : IsSteamVrRuntime(one)) return one;
+    return std::string();
+}
 
-    if (!wanted.empty()) {
-        if ("meta" == wanted || "oculus" == wanted) return first(IsMetaRuntime);
-        if ("steamvr" == wanted) return first(IsSteamVrRuntime);
-        return -1;
-    }
-
-    if (steamVrRunning) {
-        int i = first(IsSteamVrRuntime);
-        if (i >= 0) return i;
-    } else if (metaServiceRunning) {
-        int i = first(IsMetaRuntime);
-        if (i >= 0) return i;
-    }
-    for (size_t i = 0; i < available.size(); i++) if (available[i] == active) return (int)i;
-    return -1;
+// What the hook is handed: with '|' between them, which no path can hold.
+inline std::string RuntimeList(const std::vector<std::string> & available) {
+    std::string out;
+    for (const std::string & one : available) if (!one.empty() && std::string::npos == one.find('|')) out += (out.empty() ? "" : "|") + one;
+    return out;
 }
 
 // ---------------------------------------------------------------------------------
@@ -578,8 +583,8 @@ inline bool HasWord(const std::string & line, const std::string & word) {
 // What is wrong with starting now, each with the reason it matters - the reasons are the
 // support channel. Blocking problems stop the launch; the rest are said and passed.
 //
-// `runtimeManifest` is the runtime the game is about to be given.
-inline std::vector<Problem> Preflight(const Machine & m, const std::string & runtimeManifest, bool keepSteamVr) {
+// `runtimeManifest` is the runtime the game is about to be given; `forced`: by name, with --runtime.
+inline std::vector<Problem> Preflight(const Machine & m, const std::string & runtimeManifest, bool forced, bool keepSteamVr) {
     std::vector<Problem> p;
     if (!m.hookPresent) {
         p.push_back({ true, "hook\\x64\\AfxHookSource2.dll is not next to this program. Unpack the whole"
@@ -608,22 +613,14 @@ inline std::vector<Problem> Preflight(const Machine & m, const std::string & run
         return p;
     }
     const bool steamVrRuntime = IsSteamVrRuntime(runtimeManifest);
-    if (m.steamVrRunning && !runtimeManifest.empty() && !steamVrRuntime) {
+    if (forced && m.steamVrRunning && !runtimeManifest.empty() && !steamVrRuntime) {
         p.push_back({ !keepSteamVr, "SteamVR is running but the game would be given another VR runtime, and"
                                     " two of them fight over the headset until the game freezes. Close"
-                                    " SteamVR, or add --runtime steamvr." });
-    }
-    if (IsMetaRuntime(runtimeManifest) && !m.steamVrRunning) {
-        p.push_back({ false, "The game gets Meta's own link to the headset. If your Quest comes in over Steam Link or"
-                             " Virtual Desktop, connect it and start SteamVR first, then start this again." });
-    }
-    if (steamVrRuntime && !m.steamVrRunning) {
-        p.push_back({ false, "SteamVR is not running yet. Start it and put the headset on; the game keeps"
-                             " looking for the headset for ten minutes." });
+                                    " SteamVR, or leave --runtime out." });
     }
     if (runtimeManifest.empty()) {
-        p.push_back({ false, "No VR runtime was found. Install SteamVR from Steam and start it once."
-                             " Without it the game starts normally and the headset stays dark." });
+        p.push_back({ false, "No VR program was found. Install SteamVR from Steam, or the Meta Horizon Link app"
+                             " for a Quest. Without one the game starts normally and the headset stays dark." });
     }
     return p;
 }

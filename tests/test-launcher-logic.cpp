@@ -6,6 +6,7 @@
 
 #include "check.h"
 #include "../tools/launcher/LauncherLogic.h"
+#include "../src/AfxHookSource2/MirvVrLink.h"
 
 using namespace Cs2VrLauncher;
 
@@ -135,38 +136,48 @@ static void TestCheckBuild() {
     CHECK(std::string::npos != unknown.message.find("2000908"));
 }
 
-static void TestChooseRuntime() {
-    check::Case("an Index gets SteamVR, and a Quest on Link still gets Meta's runtime");
+static void TestRuntimes() {
+    check::Case("the VR programs on the PC are all handed over, and one of them alone when asked by name");
 
     std::vector<std::string> both;
     both.push_back("D:\\SteamLibrary\\steamapps\\common\\SteamVR\\steamxr_win64.json");
     both.push_back("C:\\Program Files\\Meta Horizon\\Support\\oculus-runtime\\oculus_openxr_64.json");
-    const std::string steam = both[0], meta = both[1];
-
-    // SteamVR is up: that is the headset, whatever the registry says.
-    CHECK(0 == ChooseRuntime(both, steam, true, false, ""));
-    CHECK(0 == ChooseRuntime(both, meta, true, false, ""));
-    CHECK(0 == ChooseRuntime(both, meta, true, true, ""));
-    // SteamVR is not up and Meta's service is: Link.
-    CHECK(1 == ChooseRuntime(both, steam, false, true, ""));
-    // Neither: respect what the machine is set to.
-    CHECK(0 == ChooseRuntime(both, steam, false, false, ""));
-    CHECK(1 == ChooseRuntime(both, meta, false, false, ""));
-    // Asked for by name, whatever is running.
-    CHECK(0 == ChooseRuntime(both, meta, false, true, "steamvr"));
-    CHECK(1 == ChooseRuntime(both, steam, true, false, "meta"));
-    CHECK(1 == ChooseRuntime(both, steam, true, false, "oculus"));
-    // Asked for something that is not installed: leave it to the loader, do not guess.
-    std::vector<std::string> onlySteam(1, steam);
-    CHECK(-1 == ChooseRuntime(onlySteam, steam, false, false, "meta"));
-    // Meta's service is up but its runtime is not registered: fall back to the active one.
-    CHECK(0 == ChooseRuntime(onlySteam, steam, false, true, ""));
-    // Nothing registered at all.
-    CHECK(-1 == ChooseRuntime(std::vector<std::string>(), "", true, true, ""));
+    CHECK_STR(RuntimeByName(both, "steamvr").c_str(), both[0].c_str());
+    CHECK_STR(RuntimeByName(both, "meta").c_str(), both[1].c_str());
+    CHECK_STR(RuntimeByName(both, "oculus").c_str(), both[1].c_str());
+    // Asked for something that is not installed, or for a file: not guessed.
+    CHECK_STR(RuntimeByName(std::vector<std::string>(1, both[0]), "meta").c_str(), "");
+    CHECK_STR(RuntimeByName(both, "C:\\oculus.json").c_str(), "");
+    CHECK_STR(RuntimeByName(both, "").c_str(), "");
+    // The hook reads the same ones back.
+    both.push_back("");
+    both.push_back("C:\\a|b.json");
+    const std::vector<std::string> read = AfxVrLink::Split(RuntimeList(both));
+    CHECK(2 == read.size() && read[0] == both[0] && read[1] == both[1]);
+    CHECK_STR(RuntimeList(std::vector<std::string>()).c_str(), "");
 
     CHECK(IsSteamVrRuntime("E:\\games\\SteamVR\\SteamXR_win64.json"));
     // A Meta runtime inside a folder called Steam is still Meta's.
     CHECK(!IsSteamVrRuntime("D:\\Steam\\oculus_openxr_64.json"));
+}
+
+static void TestHeadsetWords() {
+    check::Case("what the hook says of the headset, in the window's words");
+    Headset h;
+    CHECK(HeadsetWords("  AFXVR: headset: none yet. Connect it, and the picture comes by itself.", h));
+    CHECK_STR(h.title.c_str(), "Waiting for a headset");
+    CHECK(HeadsetWords("AFXVR: headset: found over Quest Link.\r", h));
+    CHECK_STR(h.title.c_str(), "Headset found");
+    CHECK_STR(h.text.c_str(), "Connected over Quest Link. Put it on.");
+    CHECK(HeadsetWords("AFXVR: headset: on, through SteamVR.", h));
+    CHECK_STR(h.title.c_str(), "You're in VR");
+    CHECK_STR(h.text.c_str(), "Connected through SteamVR.");
+    CHECK(HeadsetWords("AFXVR: headset: gone. The picture comes back by itself.", h));
+    CHECK_STR(h.title.c_str(), "The headset is gone");
+    CHECK(HeadsetWords("AFXVR: headset: held up by Quest Link.", h));
+    CHECK_STR(h.title.c_str(), "Waiting for Quest Link");
+    CHECK(HeadsetWords("AFXVR: headset: closed.", h));
+    CHECK(!HeadsetWords("AFXVR: headset: something new.", h) && !HeadsetWords("AFXVR: submitting frames to the headset.", h) && !HeadsetWords("", h));
 }
 
 static void TestServer() {
@@ -339,13 +350,13 @@ static void TestLinux() {
     check::Case("may it start on Linux");
     Machine m;
     m.onLinux = m.steamRunning = m.hookPresent = m.cs2Found = m.steamVrRunning = true;
-    CHECK(Preflight(m, kProtonRuntime, false).empty());
+    CHECK(Preflight(m, kProtonRuntime, false, false).empty());
     m.steamVrRunning = false;                              // Proton asks SteamVR before CS2 starts
-    CHECK(1 == Preflight(m, kProtonRuntime, false).size() && Preflight(m, kProtonRuntime, true)[0].blocking);
+    CHECK(1 == Preflight(m, kProtonRuntime, false, false).size() && Preflight(m, kProtonRuntime, false, true)[0].blocking);
     m.steamVrRunning = true;
-    CHECK(1 == Preflight(m, "", false).size() && Preflight(m, "", false)[0].blocking);
+    CHECK(1 == Preflight(m, "", false, false).size() && Preflight(m, "", false, false)[0].blocking);
     m.cs2Found = false;                                    // started by hand and not by the script
-    CHECK(1 == Preflight(m, kProtonRuntime, false).size() && std::string::npos != Preflight(m, kProtonRuntime, false)[0].text.find("cs2vr-linux.sh"));
+    CHECK(1 == Preflight(m, kProtonRuntime, false, false).size() && std::string::npos != Preflight(m, kProtonRuntime, false, false)[0].text.find("cs2vr-linux.sh"));
     CHECK(!IsSteamVrRuntime(kProtonRuntime) && !IsMetaRuntime(kProtonRuntime));
 
     check::Case("the graphics card a video file is from");
@@ -361,38 +372,37 @@ static void TestPreflight() {
     const std::string meta = "C:\\Meta\\oculus_openxr_64.json";
     Machine ready;
     ready.hookPresent = true; ready.cs2Found = true; ready.steamVrRunning = true; ready.steamRunning = true;
-    CHECK(Preflight(ready, steam, false).empty());
+    CHECK(Preflight(ready, steam, false, false).empty());
 
-    // Two runtimes fighting over one headset stops the launch, unless somebody insists.
-    std::vector<Problem> p = Preflight(ready, meta, false);
-    CHECK(1 == p.size() && p[0].blocking);
-    p = Preflight(ready, meta, true);
-    CHECK(1 == p.size() && !p[0].blocking);
-
-    // SteamVR not started yet is worth saying and no reason to refuse.
+    // Whatever else is running, and whether or not a headset is there: the hook finds it.
     Machine early = ready; early.steamVrRunning = false;
-    p = Preflight(early, steam, false);
+    CHECK(Preflight(ready, meta, false, false).empty() && Preflight(early, steam, false, false).empty() && Preflight(early, meta, false, false).empty());
+
+    // Asked for by name, two runtimes fight over one headset. That stops the launch, unless somebody insists.
+    std::vector<Problem> p = Preflight(ready, meta, true, false);
+    CHECK(1 == p.size() && p[0].blocking);
+    p = Preflight(ready, meta, true, true);
     CHECK(1 == p.size() && !p[0].blocking);
-    CHECK(1 == Preflight(early, meta, false).size() && !Preflight(early, meta, false)[0].blocking);     // a Quest over Steam Link needs SteamVR first
+    CHECK(Preflight(ready, steam, true, false).empty() && Preflight(early, meta, true, false).empty());
 
     Machine running = ready; running.cs2Running = true;
-    p = Preflight(running, steam, false);
+    p = Preflight(running, steam, false, false);
     CHECK(1 == p.size() && p[0].blocking);
 
     Machine noHook = ready; noHook.hookPresent = false;
-    p = Preflight(noHook, steam, false);
+    p = Preflight(noHook, steam, false, false);
     CHECK(1 == p.size() && p[0].blocking);
 
     Machine noGame = ready; noGame.cs2Found = false;
-    p = Preflight(noGame, steam, false);
+    p = Preflight(noGame, steam, false, false);
     CHECK(1 == p.size() && p[0].blocking);
 
     Machine noSteam = ready; noSteam.steamRunning = false;
-    p = Preflight(noSteam, steam, false);
+    p = Preflight(noSteam, steam, false, false);
     CHECK(1 == p.size() && p[0].blocking);
 
     // No runtime at all is a warning, not a refusal.
-    p = Preflight(early, "", false);
+    p = Preflight(early, "", false, false);
     CHECK(1 == p.size() && !p[0].blocking);
 }
 
@@ -409,7 +419,8 @@ static void RunTests() {
     TestInfValue();
     TestPaths();
     TestCheckBuild();
-    TestChooseRuntime();
+    TestRuntimes();
+    TestHeadsetWords();
     TestServer();
     TestServerInfo();
     TestMatchConfig();

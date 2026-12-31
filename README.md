@@ -3,36 +3,43 @@
 Play Counter-Strike 2 in PC VR, against bots or on a private server. For Windows 10 and 11, and for
 Linux that runs Steam and SteamVR.
 
-**Version 1.1.0 has run in a real CS2 on a Quest 3. This one, 1.6.0, has not yet.** It has what came out of
+**Version 1.1.0 has run in a real CS2 on a Quest 3. This one, 1.7.0, has not yet.** It has what came out of
 that first run, and more. It builds and passes its tests against a stand-in for the game; how it feels in a headset
 is what your test is for. See What has been tried, below. On Linux read `LINUX.md` first: starting is a
 little different there.
 
 ## Headsets
 
-Any headset that SteamVR runs. The mod is a PC program: a Quest shows it over a link and does not
-run it by itself.
+Any headset that SteamVR runs, and a Quest over Quest Link or Virtual Desktop without SteamVR. The mod is a PC
+program: a Quest shows it over a link and does not run it by itself.
 
 | Headset | How | Buttons |
 |---|---|---|
 | Valve Index | SteamVR | its own layout |
-| Quest 2, 3, 3S, Pro | Steam Link or Virtual Desktop with SteamVR; on Windows also Meta's own Link | its own layout |
+| Quest 2, 3, 3S, Pro | Quest Link by cable or Air Link (Windows), Steam Link, Virtual Desktop | its own layout |
 | Vive, Vive Pro | SteamVR | its own layout, on the wands' trackpads |
 | Vive Cosmos, Focus 3 | SteamVR | the Quest's |
 | Windows Mixed Reality, Odyssey, Reverb G2 | SteamVR | their own layout |
 | Pico 4, Neo 3 | SteamVR | the Quest's |
 | PS VR2 with the PC adapter, Steam Frame, others | SteamVR | SteamVR fits them to one of these by itself, or you do it in SteamVR's controller settings |
 
-**A Quest over Steam Link:** put the headset on, open Steam Link and connect to the PC. SteamVR comes up
-by itself. Then start the mod. Use a cable or 5 GHz Wi-Fi with the PC on a cable. If Meta's own Link is on the PC too,
-SteamVR has to run before the mod does, or the game goes to Meta's.
+**On Windows the mod finds the headset by itself.** Connect it before or after you press Start in VR, over whichever
+link you like: there is nothing to pick. The window says which one it found, or that it waits for one. If the link drops, connect
+again and the picture comes back. The mod starts none of these programs for you, except that Windows starts SteamVR for a
+connected Index, and it changes nothing about which VR program your PC normally uses. On Linux, SteamVR has to run first.
+
+- **Quest Link:** the Meta Horizon Link app on the PC, then Quest Link in the headset's settings, by cable or Air Link.
+  SteamVR is not needed. If Meta's app keeps the mod out of the headset, allow Unknown Sources in its settings, under General.
+- **Steam Link:** open Steam Link in the headset and connect to the PC. SteamVR comes up by itself.
+- **Wi-Fi:** use 5 GHz or better, with the PC on a cable.
+- **One at a time:** while SteamVR has the headset, the picture goes there, also over Quest Link.
 
 ## What has been tried
 
 | | Tried | Not tried |
 |---|---|---|
 | Real CS2 | version 1.1.0, once | everything that is new since |
-| Headsets | version 1.1.0 on a Quest 3; 1.6.0 on a pretend one, with Index, Quest, Vive and Windows MR controllers | an Index, a Quest 2 and all others |
+| Headsets | version 1.1.0 on a Quest 3; 1.7.0 on a pretend one, with Index, Quest, Vive and Windows MR controllers, over a pretend Quest Link, Steam Link and SteamVR, connected late and dropped | an Index, a Quest 2 and all others |
 | Windows | the starter, the updater and the unit tests, on GitHub's Windows Server 2022 and 2025, close relatives of Windows 10 and 11 | Windows 10 and 11 themselves |
 | Linux | the starter in Ubuntu 24.04's own Wine, with a pretend Steam and a pretend CS2; window sizes under KDE's, GNOME's and Sway's window managers | Proton, SteamVR on Linux, any real Linux PC |
 
@@ -58,10 +65,10 @@ SteamVR has to run before the mod does, or the game goes to Meta's.
 
 This is for Windows. For Linux see `LINUX.md`.
 
-1. Close CS2. Download `cs2vr-1.6.0.zip` and unzip all of it into a folder of its own, somewhere you can write to, like Documents.
-2. Turn on the headset and start SteamVR. Wait until both controllers show as on.
-3. Run `cs2vr.exe`. Its window opens: pick a mode and a map, switch bots on or off, and press Start.
-4. Put the headset on once the window says that it has a picture.
+1. Close CS2. Download `cs2vr-1.7.0.zip` and unzip all of it into a folder of its own, somewhere you can write to, like Documents.
+2. Run `cs2vr.exe`. Its window opens: pick a mode and a map, switch bots on or off, and press Start in VR.
+3. Connect the headset, before that or after: Quest Link, Steam Link, Virtual Desktop, or SteamVR for an Index. Switch both controllers on.
+4. Put the headset on once the window says that it found it.
 5. The first time, the mod asks you to stand straight, hold your arms out and pull both triggers. That gives
    your body its height and the length of your arms.
 
@@ -102,7 +109,7 @@ folder into it if you want to keep it.
 
 ## The practice range
 
-**New in 1.6.0, and not tried in real CS2.** Pick **Practice range** in the window, and a side in the headset. You stand
+**Not tried in real CS2 yet.** Pick **Practice range** in the window, and a side in the headset. You stand
 in a shooting range that the mod draws around you: four steel plates and three boards, 7 to 23 yards away, and a score
 over the lanes. CS2 runs underneath and does everything about the gun: its sound, its recoil, its rounds and
 reloading by hand. You are alone in it, spare magazines never run out, and B on the left hand opens CS2's buy menu for any gun.
@@ -478,9 +485,12 @@ models or the mod's. **Play page:** stop showing your hands to others, or take t
 
 Start a match in Practice, first with bots off, and stop at the first check that fails.
 
-*New in 1.6.0, the practice range:* does the room stay still around you while you look, turn and crouch, with the floor
+*The practice range:* does the room stay still around you while you look, turn and crouch, with the floor
 under your feet? Do shots hit where the gun points, near and far? Then shoot a short spray at a wall in a normal match and at the end
 wall of the range from the same distance: does it climb as much? Do the still bots really stand still?
+
+*Quest Link, SteamVR closed:* press Start in VR with the headset off, then connect. Does the picture come by itself, and does the
+  window say "Connected over Quest Link"? Pull the cable or stop Air Link, and connect again: is it back?
 
 0. Picking your side: do a T and a CT stand in front of you, as big as people? Does pointing at one and
    pulling the trigger join it?
@@ -534,8 +544,8 @@ addresses, so look it over first.
 ## Known limits
 
 - Every CS2 update can break this. It was made for the 16 December 2026 build (2000955).
-- The picture is made at the Index's size and shape, 2016 x 2240 for each eye at 100%. On another headset SteamVR
-  fits it; Resolution in the VR menu makes it finer or lighter.
+- The picture is made at the Index's size and shape, 2016 x 2240 for each eye at 100%. On another headset it is
+  fitted; Resolution in the VR menu makes it finer or lighter.
 - 80 fps is a target. Nobody has measured it yet. The log has a line a minute that starts with `AFXVR: speed`.
 - Spread is off in bot matches the starter program sets up (`weapon_accuracy_nospread 1`),
   so shots go where the gun points. The gun still climbs.
@@ -581,9 +591,18 @@ addresses, so look it over first.
 
 ## If something goes wrong
 
-- Nothing in the headset: close CS2, check SteamVR shows the headset, run `cs2vr.exe check`.
-- SteamVR closed or crashed: start it again, and the picture comes back by itself. On Linux, or if it does not, press
-  `r` and Enter in the cs2vr window.
+- Nothing in the headset: look at what the window says. "Waiting for a headset" means that no VR program on the PC has one
+  right now, so check that Meta's app, SteamVR or Virtual Desktop shows it as connected. `cs2vr.exe check` lists what is there.
+- The Quest stays on the Meta logo: before CS2 has a picture, that is Meta's own link not getting through, and the mod cannot
+  repair it. It keeps waiting and shows its picture as soon as the link is up. Restart the Quest and the PC with the cable in,
+  and update the graphics card's driver. On a PC with a second graphics chip in the processor, players report that switching that
+  one off helps. Or connect with Steam Link instead, without restarting CS2. If the logo comes while you play, the mod makes a
+  new connection by itself after about ten seconds.
+- The link dropped, or SteamVR closed or crashed: connect again, and the picture comes back by itself. If you closed CS2
+  in the headset's own menu it stays closed: press Picture gone? Put it back. On Linux press that too, or `r` and Enter
+  in the terminal.
+- It picks the wrong one: `cs2vr.exe --text --runtime meta` or `--runtime steamvr` uses only that one.
+- Quest Link stutters: close SteamVR. Over Link the two get in each other's way.
 - Game too slow: the bottom of the VR menu's Graphics page says what holds it back. Preset, Performance is the first try. That also makes the belt simpler. It starts on
   Balanced on every card. An RTX 3090 has less to spare than an RTX 4080, so try Performance there first if it stutters.
   Some settings need a restart.

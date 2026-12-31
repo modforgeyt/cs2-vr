@@ -142,3 +142,11 @@ change made here.
     of ten targets on time. CS2 runs underneath and does the shooting; what is hit is worked out from where the barrel points.
   - Still bots: a match on any of the usual maps with bots that stand still and don't shoot.
   - Both are modes of the starter and its window, in the player's own offline match only.
+- 1.7.0:
+  - On Windows the headset is found by itself, over Quest Link without SteamVR, Steam Link, Virtual Desktop or SteamVR, and may be connected
+    before or after CS2 starts. Before, one VR program was picked at the start and kept. The PC's own choice of VR program is not changed.
+  - The picture comes back by itself after any link has dropped, not only after SteamVR was closed, and also over another link than before.
+  - The window says which link the headset came in over, that it waits for one, or that it is gone.
+  - A headset that shows this game but gets no picture, which on a Quest looks like Meta's logo for good, gets a new connection after ten
+    seconds. If Meta's own link does not get through, the window says so and what to try.
+  - A headset that is connected late no longer makes the next start fall back to the Performance preset.

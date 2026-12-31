@@ -110,6 +110,17 @@ endif()
 
 add_test(NAME range COMMAND test-range)
 
+# Which way the headset comes in, and when it is looked for again.
+add_executable(test-link test-link.cpp)
+
+if(MSVC)
+    target_compile_options(test-link PRIVATE /W4)
+else()
+    target_compile_options(test-link PRIVATE -Wall -Wextra)
+endif()
+
+add_test(NAME link COMMAND test-link)
+
 # The rounds in the gun, on a server in the player's own CS2.
 add_executable(test-own-server test-own-server.cpp)
 

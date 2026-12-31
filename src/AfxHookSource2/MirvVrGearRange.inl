@@ -140,25 +140,51 @@ void Egg(const Pen & p, float r, float half, float lean = 0.0f) {
     }
     p.Lathe(line, 28);
 }
+// One with a size of its own each way.
+void Blob(const Pen & p, float rx, float ry, float rz, int sides = 24, int rows = 14) {
+    const Pen::Whole whole(p.out);
+    std::vector<Corner> sheet;
+    for (int j = 0; j <= rows; j++) for (int i = 0; i < sides; i++) {
+        const float a = kPi * (float)j / (float)rows, b = 2 * kPi * (float)i / (float)sides, r = 0 == j || rows == j ? 0.0f : sinf(a);
+        Corner c;
+        c.at = V3(rx * r * cosf(b), ry * r * sinf(b), -rz * cosf(a));
+        c.uv = V2(2 * rx * (float)i / (float)sides * kPi, 2 * rz * (float)j / (float)rows);
+        c.wear = 0;
+        sheet.push_back(c);
+    }
+    p.Sheet(sheet, sides, true);
+}
 void BirdBody(const Pen & p) {
-    // Broad at the breast, which it carries high, and thin at the tail.
-    Egg(p.In(Shift(0, 0.430f, 0)).In(About(0, -62)).With(kCloth, 0x5b3a22), 0.178f, 0.262f, 0.20f);
-    Egg(p.In(Shift(0, 0.500f, -0.115f)).With(kCloth, 0x40281a), 0.138f, 0.142f);
-    // Feathers in rows, like tiles, over the back.
-    for (int row = 0; row < 6; row++) {
-        const float z = -0.15f + 0.062f * (float)row, r = 0.172f * sqrtf(1.0f - 5.7f * z * z);
-        for (int k = -5; k <= 5; k++) {
-            const float a = (float)k * 0.27f + (row % 2 ? 0.13f : 0.0f), up = 0.445f - 0.30f * z;
-            const Pen f = p.In(Shift(r * sinf(a), up + 0.92f * r * cosf(a), z)).In(About(2, -a * 180.0f / kPi)).In(About(0, 26));
-            f.With(kCloth, (row + k) % 2 ? 0x7a4d2a : 0x67401f).Box(0, -0.004f, 0, 0.026f, 0.005f, 0.040f, 0.004f, 1, 2);
-            f.With(kCloth, 0xc79a5a).Box(0, -0.003f, 0.036f, 0.022f, 0.004f, 0.005f, 0.003f, 1, 1);
+    const float rx = 0.172f, ry = 0.166f, rz = 0.250f;
+    // Carried high in front, with a full breast.
+    const Pen body = p.In(Shift(0, 0.430f, 0.010f)).In(About(0, 24));
+    Blob(body.With(kCloth, 0x54341f), rx, ry, rz, 36, 24);
+    Blob(p.In(Shift(0, 0.480f, -0.125f)).With(kCloth, 0x40281a), 0.128f, 0.140f, 0.118f);
+    // Feathers in rows, like tiles, from the shoulders to the tail and down the sides.
+    for (int row = 0; row < 9; row++) {
+        const float t = -0.62f + 0.165f * (float)row, thin = sqrtf(1.0f - t * t);
+        const int many = 4 + (int)(5.0f * thin);
+        for (int k = -many; k <= many; k++) {
+            const float a = ((float)k + (row % 2 ? 0.5f : 0.0f)) * 1.65f / (float)many;
+            const float lies = atanf(0.5f * (rx + ry) * t / (rz * thin)) * 180.0f / kPi - 7.0f;
+            const Pen f = body.In(Shift(rx * thin * sinf(a), ry * thin * cosf(a), rz * t)).In(About(2, -a * 180.0f / kPi)).In(About(0, lies));
+            const float wide = 0.62f * 1.65f * rx * thin / (float)many + 0.006f;
+            Blob(f.In(Shift(0, 0, 0.012f)).With(kCloth, 0xc08f52), wide, 0.0050f, 0.0350f, 12, 6);
+            Blob(f.In(Shift(0, 0.0016f, 0.005f)).With(kCloth, (row + k) & 1 ? 0x7a4d2a : 0x683f20), wide * 0.96f, 0.0055f, 0.0350f, 12, 6);
         }
     }
-    // The wings, folded, with their pale bars.
+    // The wings, folded: a shoulder, and long barred feathers that lie over one another.
     for (int s = -1; s <= 1; s += 2) {
-        const Pen wing = p.In(Shift((float)s * 0.166f, 0.420f, 0.030f)).In(About(0, 18)).In(About(2, (float)s * -9.0f));
-        wing.With(kCloth, 0x4d3120).Box(0, 0, 0, 0.020f, 0.098f, 0.170f, 0.019f, 1, 4);
-        for (int i = 0; i < 5; i++) wing.With(kCloth, i % 2 ? 0x2c1c12 : 0xd8c4a0).Box((float)s * 0.017f, -0.052f + 0.004f * (float)i, 0.010f + 0.030f * (float)i, 0.006f, 0.044f, 0.011f, 0.005f, 1, 2);
+        const Pen wing = body.In(Shift((float)s * 0.158f, -0.010f, 0.010f)).In(About(2, (float)s * 6.0f)).In(About(1, (float)s * 5.0f));
+        Blob(wing.In(Shift(0, 0.020f, -0.070f)).With(kCloth, 0x5e3a20), 0.030f, 0.080f, 0.100f);
+        for (int i = 0; i < 5; i++) {
+            const Pen f = wing.In(Shift((float)s * (0.012f - 0.0020f * (float)i), 0.050f - 0.027f * (float)i, 0.045f)).In(About(0, 9.0f - 5.0f * (float)i));
+            Blob(f.With(kCloth, 0x3a2416), 0.0100f, 0.0230f, 0.1600f, 14, 16);
+            for (int b = 0; b < 5; b++) {
+                const float z = -0.030f + 0.034f * (float)b, thin = sqrtf(1.0f - z * z / 0.0256f);
+                Blob(f.In(Shift(0, 0, z)).With(kCloth, 0xd8c4a0), 0.0100f * thin + 0.0008f, 0.0230f * thin + 0.0008f, 0.0055f, 14, 6);
+            }
+        }
     }
 }
 void BirdHead(const Pen & p) {

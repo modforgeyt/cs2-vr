@@ -106,7 +106,7 @@ void ReadTheChild(StarterWindow * w, HANDLE pipe) {
             if (0 == line.compare(0, 4, "STOP")) stops.push_back(line.substr(line.find_first_not_of(' ', 4)));
             Headset headset;
             if (HeadsetWords(line, headset)) { w->title = headset.title; w->last = headset.text; }
-            else if (std::string::npos != line.find("The headset has a picture")) { w->state = "running"; w->title = "You're in VR"; w->last = "The headset has a picture."; }
+            else if (std::string::npos != line.find("The headset has a picture")) { w->state = "running"; if ("You're in VR" != w->title) { w->title = "You're in VR"; w->last = "The headset has a picture."; } }
             else if (std::string::npos != line.find("CS2 is starting with the hook")) { w->state = "running"; w->title = "CS2 is loading"; w->last = "The picture in the headset comes in a moment."; }
             else if (std::string::npos != line.find("Still nothing from the hook")) { w->title = "Nothing in the headset yet"; w->last = "The messages below say why."; }
         }

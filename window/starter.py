@@ -294,7 +294,9 @@ class Window:
                 if headset:
                     self.title, self.last = headset
                 elif 'The headset has a picture' in line:
-                    self.state, self.title, self.last = 'running', 'You\'re in VR', 'The headset has a picture.'
+                    self.state = 'running'
+                    if self.title != 'You\'re in VR':
+                        self.title, self.last = 'You\'re in VR', 'The headset has a picture.'
                 elif 'CS2 is starting with the hook' in line:
                     self.state, self.title, self.last = 'running', 'CS2 is loading', 'The picture in the headset comes in a moment.'
                 elif 'Still nothing from the hook' in line:

@@ -1055,7 +1055,7 @@ int wmain(int argc, wchar_t ** argv) {
     if (runtimes.empty()) Say("OpenXR    ", "no runtime registered on this machine");
     for (size_t i = 0; i < runtimes.size(); i++) Say(i ? "" : "OpenXR    ", (i ? "          " : "") + runtimes[i] + (LowerAscii(runtimes[i]) == LowerAscii(activeRuntime) ? "  (chosen in Windows)" : ""));
     Say("SteamVR   ", machine.steamVrRunning ? "RUNNING" : "not running");
-    if (!machine.onLinux) Say("Quest Link  ", machine.metaServiceRunning ? "Meta's program is running" : "Meta's program is not running");
+    if (!machine.onLinux) Say("Meta      ", machine.metaServiceRunning ? "Meta's program is running" : "Meta's program is not running");
     printf("\n");
 
     std::vector<Problem> problems = Preflight(machine, runtimes.empty() ? std::string() : runtimes[0], forced, args.keepSteamVr);

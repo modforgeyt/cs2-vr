@@ -103,6 +103,9 @@ enum Thing {
     kTargetHole,                     // what a shot leaves, lying on z with its face to the back
     kRangeRoom,                      // the room of MirvVrRange.h, nought on its floor
     kRangeScore,                     // the picture on its wall, 1 wide and 1 high, facing back
+    kRangeDoor,                      // the door behind the player, nought at its hinge on the floor
+    kBirdBody, kBirdHead,            // who lives behind it: standing on nought and looking to -z; the head from the foot of its neck
+    kBirdFan, kBirdLeg,              // its tail from where that grows, spread; a leg from the hip down
     kWeapon = 100,                   // and CS2's item number
     kMagazine = 1000,                // the same
     kBlock = 1999,                   // from -1 to 1 each way

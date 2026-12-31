@@ -91,10 +91,9 @@ void RangeRoom(const Pen & p) {
         }
     }
 
-    // Behind the player, a door that leads nowhere; ahead, the trap that takes the bullets.
+    // Behind the player, the dark that a door is in front of; ahead, the trap that takes the bullets.
     Flat(wall, V3(w, 0, back), V3(-2 * w, 0, 0), V3(0, high, 0), 18, 7);
-    p.With(kPaint, 0x3d4a56).Box(-2.2f, 1.05f, back - 0.02f, 0.50f, 1.05f, 0.02f, 0.006f);
-    p.With(kBare).Rod(V3(-1.85f, 1.02f, back - 0.07f), V3(-1.70f, 1.02f, back - 0.07f), 0.010f, 12, 0.002f);
+    Flat(p.With(kPaper, 0x0b0d10), V3(kDoorHinge + kDoorWide, 0, back - 0.004f), V3(-kDoorWide, 0, 0), V3(0, kDoorHigh, 0), 2, 4);
     Flat(p.With(kPaper, 0x4a4030), V3(-w, 0, end), V3(2 * w, 0, 0), V3(0, high, 0), 18, 7);
     for (int i = 0; i < 9; i++) for (int j = 0; j < 3; j++)
         p.With(kPaper, (i + j) % 2 ? 0x8f7c5c : 0x877453).Box(-w + 0.5f + (float)i, 0.5f * high / 3 + (float)j * high / 3, end + 0.030f, 0.485f, 0.5f * high / 3 - 0.015f, 0.030f, 0.012f, 2);
@@ -124,6 +123,83 @@ void RangeRoom(const Pen & p) {
         sheet.With(kPolymer, 0x565c63).Box(0, (float)s * (hh + 0.018f), 0, hw + 0.030f, 0.018f, 0.014f, 0.004f);
         steel.Rod(V3((float)s * (hw - 0.25f), kScoreUp + hh - 0.05f, -kScoreAway - 0.03f), V3((float)s * (hw - 0.25f), high, -kScoreAway - 0.03f), 0.012f, 12);
     }
+}
+
+void RangeDoor(const Pen & p) {
+    using namespace AfxVrRange;
+    p.With(kPaint, 0x3d4a56).Box(0.5f * kDoorWide, 0.5f * kDoorHigh, 0, 0.5f * kDoorWide, 0.5f * kDoorHigh, 0.02f, 0.006f);
+    for (int s = -1; s <= 1; s += 2) p.With(kBare).Rod(V3(kDoorWide - 0.15f, 1.02f, 0.05f * (float)s), V3(kDoorWide - 0.03f, 1.02f, 0.05f * (float)s), 0.010f, 12, 0.002f);
+}
+
+// Who lives behind it. A ball is a line on the lathe, longer one way if it is to be an egg.
+void Egg(const Pen & p, float r, float half, float lean = 0.0f) {
+    std::vector<V2> line;
+    for (int i = 0; i <= 18; i++) {
+        const float a = kPi * (float)i / 18.0f, y = -cosf(a);
+        line.push_back(V2(0 == i || 18 == i ? 0.0f : r * sinf(a) * (1.0f + lean * y), half * y));
+    }
+    p.Lathe(line, 28);
+}
+void BirdBody(const Pen & p) {
+    // Broad at the breast, which it carries high, and thin at the tail.
+    Egg(p.In(Shift(0, 0.430f, 0)).In(About(0, -62)).With(kCloth, 0x5b3a22), 0.178f, 0.262f, 0.20f);
+    Egg(p.In(Shift(0, 0.500f, -0.115f)).With(kCloth, 0x40281a), 0.138f, 0.142f);
+    // Feathers in rows, like tiles, over the back.
+    for (int row = 0; row < 6; row++) {
+        const float z = -0.15f + 0.062f * (float)row, r = 0.172f * sqrtf(1.0f - 5.7f * z * z);
+        for (int k = -5; k <= 5; k++) {
+            const float a = (float)k * 0.27f + (row % 2 ? 0.13f : 0.0f), up = 0.445f - 0.30f * z;
+            const Pen f = p.In(Shift(r * sinf(a), up + 0.92f * r * cosf(a), z)).In(About(2, -a * 180.0f / kPi)).In(About(0, 26));
+            f.With(kCloth, (row + k) % 2 ? 0x7a4d2a : 0x67401f).Box(0, -0.004f, 0, 0.026f, 0.005f, 0.040f, 0.004f, 1, 2);
+            f.With(kCloth, 0xc79a5a).Box(0, -0.003f, 0.036f, 0.022f, 0.004f, 0.005f, 0.003f, 1, 1);
+        }
+    }
+    // The wings, folded, with their pale bars.
+    for (int s = -1; s <= 1; s += 2) {
+        const Pen wing = p.In(Shift((float)s * 0.166f, 0.420f, 0.030f)).In(About(0, 18)).In(About(2, (float)s * -9.0f));
+        wing.With(kCloth, 0x4d3120).Box(0, 0, 0, 0.020f, 0.098f, 0.170f, 0.019f, 1, 4);
+        for (int i = 0; i < 5; i++) wing.With(kCloth, i % 2 ? 0x2c1c12 : 0xd8c4a0).Box((float)s * 0.017f, -0.052f + 0.004f * (float)i, 0.010f + 0.030f * (float)i, 0.006f, 0.044f, 0.011f, 0.005f, 1, 2);
+    }
+}
+void BirdHead(const Pen & p) {
+    const Pen skin = p.With(kSkin, 0xc4574a), blue = p.With(kSkin, 0x86a6c4), red = p.With(kSkin, 0xc8261c), dark = p.With(kCloth, 0x40281a);
+    // The neck goes up in a bow, bare and knobbly.
+    const V3 way[5] = { V3(0, -0.020f, 0.020f), V3(0, 0.050f, -0.020f), V3(0, 0.115f, -0.035f), V3(0, 0.175f, -0.030f), V3(0, 0.225f, -0.042f) };
+    const float thick[5] = { 0.062f, 0.046f, 0.034f, 0.028f, 0.027f };
+    for (int i = 0; i < 4; i++) for (int k = 0; k < 4; k++) {
+        const float t = (float)k / 4.0f, r = thick[i] + (thick[i + 1] - thick[i]) * t;
+        const Pen & stuff = i < 1 ? dark : (i + k) % 2 ? skin : red;
+        Egg(stuff.In(Shift(0, way[i].y + (way[i + 1].y - way[i].y) * t, way[i].z + (way[i + 1].z - way[i].z) * t)), r, r * 0.72f);
+    }
+    Egg(blue.In(Shift(0, 0.245f, -0.050f)).In(About(0, -78)), 0.0330f, 0.0440f);
+    p.With(kPlastic, 0xe2b04a).In(Shift(0, 0.236f, -0.084f)).In(About(0, -100)).Lathe({ V2(0.0150f, 0), V2(0.0120f, 0.014f), V2(0.0050f, 0.034f), V2(0, 0.040f) }, 18);
+    for (int s = -1; s <= 1; s += 2) {
+        Egg(p.With(kPlastic, 0xf2ead8).In(Shift((float)s * 0.0265f, 0.254f, -0.062f)), 0.0085f, 0.0085f);
+        Egg(p.With(kPlastic, 0x0c0a08).In(Shift((float)s * 0.0318f, 0.254f, -0.0645f)), 0.0050f, 0.0050f);
+    }
+    // What hangs over the beak, and what hangs under it.
+    Egg(red.In(Shift(0.004f, 0.232f, -0.103f)).In(About(2, 8)), 0.0080f, 0.0300f, -0.25f);
+    Egg(red.In(Shift(0, 0.195f, -0.072f)), 0.0170f, 0.0360f, -0.30f);
+    Egg(red.In(Shift(0, 0.150f, -0.062f)), 0.0140f, 0.0220f);
+}
+void BirdFan(const Pen & p) {
+    const int many = 15;
+    for (int i = 0; i < many; i++) {
+        const float a = -84.0f + 168.0f * (float)i / (float)(many - 1);
+        const Pen f = p.In(About(2, a)).In(Shift(0, 0, 0.0022f * (float)(i % 2)));
+        f.With(kCloth, 0x6b4327).Box(0, 0.150f, 0, 0.0230f, 0.130f, 0.0030f, 0.0028f, 1, 2);
+        f.With(kCloth, 0x2a1a10).Box(0, 0.285f, 0, 0.0310f, 0.028f, 0.0032f, 0.0030f, 1, 2);
+        f.With(kCloth, 0xb06a30).Box(0, 0.316f, 0, 0.0315f, 0.010f, 0.0034f, 0.0030f, 1, 2);
+        f.With(kCloth, 0xf0e2c2).Box(0, 0.334f, 0, 0.0300f, 0.013f, 0.0032f, 0.0030f, 1, 2);
+        f.With(kPlastic, 0xd9bf98).Rod(V3(0, 0.02f, 0), V3(0, 0.320f, 0), 0.0036f, 8);
+    }
+}
+void BirdLeg(const Pen & p) {
+    Egg(p.With(kCloth, 0x4d3120).In(Shift(0, -0.045f, 0)), 0.050f, 0.085f);
+    const Pen bone = p.With(kSkin, 0xd08a6a);
+    bone.Rod(V3(0, -0.10f, 0.004f), V3(0, -0.268f, 0.0f), 0.0105f, 12, 0.002f);
+    for (int k = -1; k <= 1; k++) bone.Rod(V3(0, -0.268f, 0), V3(0.040f * (float)k, -0.268f, -0.075f), 0.0080f, 10, 0.003f);
+    bone.Rod(V3(0, -0.268f, 0), V3(0, -0.268f, 0.040f), 0.0070f, 10, 0.003f);
 }
 
 // The picture itself is put on it as it is drawn.

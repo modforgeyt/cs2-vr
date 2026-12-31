@@ -1220,6 +1220,11 @@ bool Draw(int thing, const Pen & p) {
     case kTargetHole: TargetHole(p); return true;
     case kRangeRoom: RangeRoom(p); return true;
     case kRangeScore: RangeScore(p); return true;
+    case kRangeDoor: RangeDoor(p); return true;
+    case kBirdBody: BirdBody(p); return true;
+    case kBirdHead: BirdHead(p); return true;
+    case kBirdFan: BirdFan(p); return true;
+    case kBirdLeg: BirdLeg(p); return true;
     case kPin:
         // A ring to put a finger through, in the plane of x and y, and the pin behind it.
         p.With(kBare).Wire(Circle(V3(0, 0, 0), V3(1, 0, 0), V3(0, 1, 0), 0.0155f, 28), 0.0014f, true, 10);

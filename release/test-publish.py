@@ -28,7 +28,7 @@ elif path.startswith('releases/'):
     if method == 'DELETE': s['releases'].remove(r)
     elif method == 'PATCH':
         if s.get('refuse') == 'show': done(1)
-        assert 'draft=false' in a; r['draft'] = False; s['tags'].append(r['tag_name'])
+        assert 'draft=false' in a; r['draft'] = False; r['prerelease'] = 'prerelease=true' in a; r['latest'] = 'make_latest=true' in a; assert r['latest'] or 'make_latest=false' in a; s['tags'].append(r['tag_name'])
     else: say(r)
 elif path.endswith('/zip'): sys.stdout.buffer.write(open(s['zip'], 'rb').read())
 elif path.endswith('/artifacts'): say({'artifacts': s['artifacts']})
@@ -47,11 +47,11 @@ def zipped(text, inside='1.0.0'):
 
 def git(*a, repo): return subprocess.run(['git', '-c', 'user.name=t', '-c', 'user.email=t@t', *a], cwd=repo, check=True, capture_output=True, text=True).stdout.strip()
 
-def case(name, want, say='', mode='publish', files=None, after=None, server='1.0.0', inside=None, **state):
+def case(name, want, say='', mode='publish', files=None, after=None, server='1.0.0', inside=None, joke=False, **state):
     global fails, checks
     repo = os.path.join(base, 'repo'); shutil.rmtree(repo, ignore_errors=True); os.makedirs(repo + '/release'); os.makedirs(repo + '/src'); os.makedirs(repo + '/bin')
     open(repo + '/bin/gh', 'w').write(GH); os.chmod(repo + '/bin/gh', 0o755)
-    git('init', '-q', repo=repo); open(repo + '/src/a.cpp', 'w').write('1'); git('add', 'src', repo=repo); git('commit', '-qm', '1', repo=repo); source = git('rev-parse', 'HEAD', repo=repo)
+    git('init', '-q', repo=repo); open(repo + '/src/a.cpp', 'w').write('1'); open(repo + '/VERSION', 'w').write('1.0.0\n'); git('add', 'src', 'VERSION', repo=repo); git('commit', '-qm', '1', repo=repo); source = git('rev-parse', 'HEAD', repo=repo)
     data = {'cs2vr-1.0.0.zip': zipped('cs2vr')}
     data.update({'%s-%s.zip' % (n, server): zipped(n, inside or server) for n in ('cs2-private-server', 'vr-addon-for-rented-servers')})
     sha = {n: hashlib.sha256(d).hexdigest() for n, d in data.items()}
@@ -70,7 +70,7 @@ def case(name, want, say='', mode='publish', files=None, after=None, server='1.0
     shown = [r for r in s['releases'] if not r['draft'] and r not in before]; changed = any('-X' in c or c[0] == 'release' for c in s['calls'])
     if want == 'published':
         r = shown[0] if shown else {}
-        ok = p.returncode == 0 and len(s['releases']) == 1 and r.get('tag_name') == 'v1.0.0' and r['title'] == 'CS2 VR 1.0.0' and r['notes'] == 'Hello **there**\n' and r['target'] == head and {x['name']: x['digest'][7:] for x in r['assets']} == sha
+        ok = p.returncode == 0 and len(s['releases']) == 1 and r.get('tag_name') == 'v1.0.0' and r['title'] == 'CS2 VR 1.0.0' + (' (a joke)' if joke else '') and r['prerelease'] == joke and r['latest'] != joke and r['notes'] == 'Hello **there**\n' and r['target'] == (source if joke else head) and {x['name']: x['digest'][7:] for x in r['assets']} == sha
     elif want == 'checked': ok = p.returncode == 0 and not changed and 'nothing was published' in out
     else: ok = p.returncode != 0 and 'Nothing was published' in out and s['releases'] == before and not shown and (want == 'undone' or not changed)
     checks += 1
@@ -101,6 +101,13 @@ case('the build is gone', 'stopped', '30 days', artifacts=[{'id': 9, 'name': 'cs
 case('a build without the mod', 'stopped', 'no single', artifacts=[])
 case('the code changed since', 'stopped', 'src/a.cpp', after=lambda r: open(r + '/src/a.cpp', 'w').write('2'))
 case('the Linux start file changed since', 'stopped', 'cs2vr-linux.sh', after=lambda r: open(r + '/cs2vr-linux.sh', 'w').write('2'))
+# One for fun has its code on a branch of its own, so main may be different.
+beside = lambda l, r: l[:1] + ['kind joke'] + l[1:]
+case('a joke version', 'published', joke=True, files=beside)
+case('a joke version whose code is not on main', 'published', joke=True, files=beside, after=lambda r: open(r + '/src/a.cpp', 'w').write('2'))
+case('a check of one', 'checked', 'no updater offers', mode='check', joke=True, files=beside)
+case('another kind', 'stopped', 'only "joke"', files=lambda l, r: l[:1] + ['kind fun'] + l[1:])
+case('the code is of another version', 'stopped', 'is not version', files=lambda l, r: [x.replace('version 1.0.0', 'version 1.0.1').replace('cs2vr-1.0.0', 'cs2vr-1.0.1') for x in l])
 case('GitHub does not list tags', 'stopped', 'which tags', down='git/')
 case('GitHub does not list releases', 'stopped', 'which releases', down='releases')
 case('the download breaks', 'stopped', 'could not be downloaded', down='actions/artifacts/')

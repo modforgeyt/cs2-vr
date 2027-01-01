@@ -18,6 +18,11 @@ version=$(value version) build=$(value build) source=$(value source)
 [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || stop "files.txt has no version"
 [[ $build =~ ^[0-9]+$ && $source =~ ^[0-9a-f]{40}$ ]] || stop "files.txt has no build or no source"
 tag=v$version title="CS2 VR $version" mod=cs2vr-$version.zip
+# "kind joke" is a version beside the others: marked as a prerelease and never as the latest, so
+# that no updater offers it. Its code is on a branch of its own, and the tag goes there.
+kind=$(value kind) target=$GITHUB_SHA pre=false latest=true
+[[ -z $kind || $kind == joke ]] || stop "files.txt says \"kind $kind\", and there is only \"joke\""
+if [[ $kind == joke ]]; then title+=" (a joke)" target=$source pre=true latest=false; fi
 mapfile -t hashes < <(grep -E '^[0-9a-f]{64}  [A-Za-z0-9._-]+\.zip$' "$list")
 [[ ${#hashes[@]} -eq 3 ]] || stop "files.txt lists ${#hashes[@]} files and not 3"
 # The mod is this version. A server zip that did not change keeps its own number, the one inside it.
@@ -36,7 +41,8 @@ if cut -f1 <<< "$releases" | grep -qx "$tag"; then stop "there is a release or a
 
 # --- the code the tag will show is the code the mod was built from ---
 git cat-file -e "$source^{commit}" 2>/dev/null || stop "commit $source is not here"
-changed=$(git diff --name-only "$source" "$GITHUB_SHA" -- src tools window docs/patches scripts cs2vr-linux.sh README.md LINUX.md CHANGES.md THIRD-PARTY.md LICENSE NOTICE VERSION)
+[[ $(git show "$source:VERSION" 2>/dev/null) == "$version" ]] || stop "commit $source is not version $version"
+changed=$(git diff --name-only "$source" "$target" -- src tools window docs/patches scripts cs2vr-linux.sh README.md LINUX.md CHANGES.md THIRD-PARTY.md LICENSE NOTICE VERSION)
 [[ -z $changed ]] || stop "changed since the mod was built: $(tr '\n' ' ' <<< "$changed")"
 
 # --- the three files ---
@@ -65,7 +71,8 @@ done
 
 {
   echo "## $title"
-  echo "Tag \`$tag\` on commit \`${GITHUB_SHA:0:7}\`, with these files:"
+  if [[ $kind == joke ]]; then echo "A prerelease: the latest stays what it is, and no updater offers this one."; fi
+  echo "Tag \`$tag\` on commit \`${target:0:7}\`, with these files:"
   for line in "${hashes[@]}"; do echo "- \`${line:66}\`: \`${line:0:64}\`"; done
 } | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"
 
@@ -80,14 +87,14 @@ undo() {
   left=$(gh api "$api/releases?per_page=100" --jq ".[] | select(.draft and .tag_name == \"$tag\") | .id") || true
   for id in $left; do gh api -X DELETE "$api/releases/$id" > /dev/null || true; done
 }
-gh release create "$tag" "${files[@]}" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "$title" --notes-file "$here/description.md" --draft > /dev/null \
+gh release create "$tag" "${files[@]}" --repo "$GITHUB_REPOSITORY" --target "$target" --title "$title" --notes-file "$here/description.md" --draft > /dev/null \
   || { undo; stop "GitHub did not take the files"; }
 draft=$(gh api "$api/releases?per_page=100" --jq ".[] | select(.draft and .tag_name == \"$tag\") | .id") || true
 [[ $draft =~ ^[0-9]+$ ]] || { undo; stop "the draft cannot be found again"; }
 want=$(for line in "${hashes[@]}"; do echo "${line:66} sha256:${line:0:64}"; done | sort)
 got=$(gh api "$api/releases/$draft" --jq '.assets[] | "\(.name) \(.digest)"' | sort) || true
 [[ $got == "$want" ]] || { undo; stop "GitHub's own list of the files is not right: $got"; }
-gh api -X PATCH "$api/releases/$draft" -F draft=false -f make_latest=true > /dev/null || { undo; stop "GitHub did not show the release"; }
+gh api -X PATCH "$api/releases/$draft" -F draft=false -F prerelease=$pre -f make_latest=$latest > /dev/null || { undo; stop "GitHub did not show the release"; }
 page="https://github.com/$GITHUB_REPOSITORY/releases/tag/$tag"
 echo "Published: $page" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
 echo "::notice::$title is on the Releases page: $page"

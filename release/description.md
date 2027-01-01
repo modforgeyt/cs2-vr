@@ -1,20 +1,11 @@
-Play Counter-Strike 2 in VR on private servers, against bots or alone, on Windows and Linux.
+**This is a joke version. The one to use is 1.7.0.** No updater offers this one, so you only get it if you download it yourself.
 
-**Download:** `cs2vr-1.7.0.zip` under Assets below. It's the same file for both. Unzip it, then:
+**Download:** `cs2vr-1.7.1.zip` under Assets below. Unzip it into a folder of its own, then run `cs2vr.exe` on Windows or `./cs2vr-linux.sh` on Linux.
 
-- **Windows 10 and 11:** run `cs2vr.exe`, press **Start in VR**, and connect your headset before or after that.
-- **Linux:** start SteamVR first, then run `./cs2vr-linux.sh`. `LINUX.md` in the zip has the steps.
+It's 1.7.0 with one secret added. The secret is harmless: it can't hurt you, it isn't in any match, and nobody else sees it. Finding it is up to you.
 
-**New: your headset connects by itself on Windows.**
+The next real version replaces this one by itself.
 
-- **Any link:** Quest Link by cable or Air Link, Steam Link, Virtual Desktop, or SteamVR for an Index. There's nothing to pick, and Quest Link doesn't need SteamVR.
-- **Any time:** connect late, or lose the link and connect again. The picture comes by itself.
-- **Meta logo:** if CS2 runs and the Quest shows only the logo, the mod connects again after ten seconds. If Meta's own link hangs before that, the mod can't fix it, but the window says what to try.
-
-**This hasn't been tried with a real Quest or in the real game yet,** only with a pretend headset. The practice range, still bots and shots from the gun are just as untried.
-
-**Want your own server?** Get `cs2-private-server` for your own PC, or `vr-addon-for-rented-servers` for a rented one. Neither has changed.
-
-Needs CS2 and a PC VR headset. Any server with VAC off works. The mod turns VAC off, so matchmaking won't work.
+It hasn't been tried in the real game yet, and neither has 1.7.0. The two server files haven't changed.
 
 Unofficial, not connected with Valve or Meta. Built on CS2 VR Spectator and HLAE.
